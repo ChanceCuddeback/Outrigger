@@ -3,7 +3,7 @@
     MYOASSIST=../../myoassist python -m bench.tune walker.txt
 
 It moves the weight from that of the tutorial to that of the device in small steps, and searches again after each one (CMA-ES). This
-takes about an hour on two cores.
+took 5 minutes on two cores for the first device.
 """
 
 import multiprocessing

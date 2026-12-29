@@ -20,7 +20,10 @@ python -m bench.compare
 | --- | --- | --- |
 | `python -m bench.compare` | Walks with each controller, and prints a table | 3 minutes |
 | `python -m bench.record ../data/simulated` | Records a walk that `cargo run --bin steps` can read | 10 seconds |
-| `python -m bench.tune walker.txt` | Lets the person learn to walk with another device's weight | Up to an hour |
+| `python -m bench.tune walker.txt` | Lets the person learn to walk with another device's weight | 5 minutes to an hour |
+
+`bench.compare` takes a file of `bench.tune` as well. `bench/ankle.txt` is one for the first device: a guess of 1.5 kg on the right leg, with
+friction and a delay of 4 ms.
 
 ## What it can and cannot show
 

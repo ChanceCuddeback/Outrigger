@@ -1,15 +1,18 @@
 """How the simulated person walks with each controller, compared to a device that never pushes.
 
-    MYOASSIST=../../myoassist python -m bench.compare
+    MYOASSIST=../../myoassist python -m bench.compare              # the light device of MyoAssist's tutorial, on both legs
+    MYOASSIST=../../myoassist python -m bench.compare bench/ankle.txt  # ours, with a walker of `bench.tune`
 
 The muscles do not learn to use the help. So this shows whether a controller disturbs the walk, and which torque and heat the motor
 sees. It cannot show how much a real person would gain.
 """
 
+import sys
+
 import numpy as np
 import outrigger_python as outrigger
 
-from bench.walker import TUTORIAL, Walker, column, touches
+from bench.walker import TUTORIAL, Device, Walker, column, touches
 
 # Of the CubeMars AK80-8: 25 N·m at most, 10 N·m forever. The time to warm up is a guess, and so is the rate.
 LIMITS = [25.0, 10.0, 20.0, 500.0]
@@ -25,9 +28,9 @@ CONTROLLERS = {
 }
 
 
-def fitting(device=TUTORIAL, seconds=20):
+def fitting(device=TUTORIAL, numbers=None, seconds=20):
     """Walks once without help, to find out how the IMUs sit."""
-    log, _ = Walker(seconds, device).walk()
+    log, _ = Walker(seconds, device, numbers=numbers).walk()
     fit = outrigger.Fitting()
     for row in log:
         fit.add(row[1:7].tolist(), row[7:13].tolist())
@@ -37,9 +40,9 @@ def fitting(device=TUTORIAL, seconds=20):
     return hinge
 
 
-def trial(hinge, law, numbers, device=TUTORIAL, seed=0, seconds=SECONDS):
-    exo = outrigger.Exo(hinge, law, numbers, LIMITS)
-    walker = Walker(seconds, device, seed)
+def trial(hinge, controller, device=TUTORIAL, numbers=None, seed=0, seconds=SECONDS):
+    exo = outrigger.Exo(hinge, *controller, LIMITS)
+    walker = Walker(seconds, device, seed, numbers)
     walker.controller = exo.step
     log, fell = walker.walk()
     time, torque = column(log, "time"), column(log, "torque")
@@ -63,12 +66,13 @@ def trial(hinge, law, numbers, device=TUTORIAL, seed=0, seconds=SECONDS):
 
 
 def main():
-    hinge = fitting()
+    device, numbers = (Device(), np.loadtxt(sys.argv[1])) if len(sys.argv) > 1 else (TUTORIAL, None)
+    hinge = fitting(device, numbers)
     print("| Controller | Falls in 40 s | Steps | Speed | Peak torque | Average torque | Torque in the air | Work each step | Calf effort |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     rest = None
-    for name, (law, numbers) in CONTROLLERS.items():
-        all_ = [trial(hinge, law, numbers, seed=seed) for seed in range(3)]
+    for name, controller in CONTROLLERS.items():
+        all_ = [trial(hinge, controller, device, numbers, seed) for seed in range(3)]
         mean = {key: np.nanmean([one[key] for one in all_]) for key in ("strikes", "speed", "peak", "rms", "air", "work", "effort")}
         rest = rest or mean
         falls = [f"{one['fell']:.0f} s" for one in all_ if one["fell"]]
