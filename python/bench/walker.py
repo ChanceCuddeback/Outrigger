@@ -95,6 +95,7 @@ class Sensor:
 PLACES = np.linspace(-0.04, 0.19, 8)
 # How far the ankle is in front of the origin of the heel bone, in m.
 ANKLE = 0.0488
+ENCODER_NOISE = 0.0005  # rad
 
 
 class ForceSensors:
@@ -149,6 +150,7 @@ class Walker(myoLeg_reflex):
             device_key="Tutorial_L1",
         )
         self.random = np.random.default_rng(seed)
+        self.encoder_random = np.random.default_rng(seed + 1000)
         self.device = device
         # Mounted differently on each leg, because nobody straps them on the same way twice.
         self.imus = {
@@ -158,6 +160,9 @@ class Walker(myoLeg_reflex):
         self.insoles = {side: ForceSensors(self.random) for side in SIDES}
         # For each leg: called with foot, shank, insole and s since the last reading. Gives N·m that push the toes down.
         self.controllers = {}
+        # The angle of each ankle in rad as the encoder of the motor reads it, for controllers that need it. The motor sits right on the
+        # joint here, so there is no slack.
+        self.encoders = {side: 0.0 for side in SIDES}
         self.log = []
         # How active the calf muscles of both legs are, 100 times per second, from 0 to 1.
         self.effort = []
@@ -188,6 +193,36 @@ class Walker(myoLeg_reflex):
         model, data = self.env.sim.model.ptr, self.env.sim.data.ptr
         return getattr(model, "_model", model), getattr(data, "_data", data)
 
+    def standing(self, side):
+        """What foot, shank, insole and encoder read while the person stands upright on both feet, without noise."""
+        model, _ = self.physics()
+        data = mujoco.MjData(model)
+        data.qpos[:] = model.qpos0
+        mujoco.mj_forward(model, data)
+        imus = []
+        for sensor, bone in zip(self.imus[side], ("calcn", "tibia")):
+            up = data.body(f"{bone}_{side}").xmat.reshape(3, 3).T @ [0, 0, GRAVITY]
+            imus.append([*np.full(3, sensor.gyro_offset), *(sensor.matrix @ up)])
+        # Half of the weight in the middle between heel and ball.
+        half = self.weight() * GRAVITY / 2
+        cells = np.interp(np.arange(len(PLACES)), [1, 2, 3, 4], [0.25, 0.25, 0.25, 0.25], left=0, right=0) * half
+        return *imus, (self.insoles[side].gain * cells).tolist(), float(data.joint(f"ankle_angle_{side}").qpos[0])
+
+    def weight(self):
+        """Of the person with both devices, in kg."""
+        return float(self.physics()[0].body_mass.sum())
+
+    def ankle_height(self):
+        """How far the ankle is above the sole, in m."""
+        model, _ = self.physics()
+        data = mujoco.MjData(model)
+        data.qpos[:] = model.qpos0
+        mujoco.mj_forward(model, data)
+        shape = model.geom("calcn_r_geom_1")
+        first, count = model.mesh_vertadr[shape.dataid[0]], model.mesh_vertnum[shape.dataid[0]]
+        corners = data.geom("calcn_r_geom_1").xmat.reshape(3, 3) @ model.mesh_vert[first : first + count].T
+        return float(data.joint("ankle_angle_r").xanchor[2] - data.geom("calcn_r_geom_1").xpos[2] - corners[2].min())
+
     def _step_env(self, muscles):
         model, data = self.physics()
         sim = self.env.sim
@@ -209,6 +244,7 @@ class Walker(myoLeg_reflex):
                     foot = self.imus[side][0].read(model, data, model.body(f"calcn_{side}").id, self.random)
                     shank = self.imus[side][1].read(model, data, model.body(f"tibia_{side}").id, self.random)
                     insole = self.insoles[side].read(model, data, side, self.random)
+                self.encoders[side] = data.joint(f"ankle_angle_{side}").qpos[0] + self.encoder_random.normal(0, ENCODER_NOISE)
                 controller = self.controllers.get(side)
                 wanted = controller(foot, shank, insole, seconds) if controller else 0.0
                 waiting = self.waiting[side]

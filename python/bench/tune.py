@@ -55,7 +55,7 @@ def cost(job):
     return 100 * np.mean(walker.muscles[300:]) / max(speed, 0.1) + 200 * max(abs(speed - goal.speed) - spare, 0)
 
 
-def walk_towards(numbers, start, end, pool, say, rounds=10):
+def walk_towards(numbers, start, end, pool, say, rounds=10, seed=1):
     """Goes from one goal to the other. Takes smaller steps where it is hard."""
     share, step = 0.0, 0.25
     while share < 1:
@@ -68,7 +68,7 @@ def walk_towards(numbers, start, end, pool, say, rounds=10):
             end.amount * to,
             end.hinges,
         )
-        search = cma.CMAEvolutionStrategy(numbers, SPREAD, {"popsize": 16, "verbose": -9, "seed": 1})
+        search = cma.CMAEvolutionStrategy(numbers, SPREAD, {"popsize": 16, "verbose": -9, "seed": seed})
         found = None
         for round_ in range(25 if to < 1 else 30 + rounds):
             tried = search.ask()
@@ -94,9 +94,10 @@ def main():
     parser.add_argument("--start", help="a file of this program, for level ground at 1.25 m/s with our device")
     parser.add_argument("--speed", type=float, default=1.25)
     parser.add_argument("--slope", type=float, default=0.0)
-    parser.add_argument("--help-from", default="", help="timed, shaping or insole")
+    parser.add_argument("--help-from", default="", help="timed, shaping, insole, pjmc or reactive")
     parser.add_argument("--amount", type=float, default=0.0)
     parser.add_argument("--rounds", type=int, default=10)
+    parser.add_argument("--seed", type=int, default=1, help="another one learns another way to walk")
     args = parser.parse_args()
     numbers = np.loadtxt(args.start) if args.start else Walker(1).numbers
     start = Goal(Device() if args.start else TUTORIAL, 1.25, 0.0)
@@ -106,7 +107,7 @@ def main():
     began = time.time()
     with multiprocessing.Pool() as pool:
         found = walk_towards(
-            numbers, start, end, pool, lambda text: print(f"{time.time() - began:4.0f} s, {text}", flush=True), args.rounds
+            numbers, start, end, pool, lambda text: print(f"{time.time() - began:4.0f} s, {text}", flush=True), args.rounds, args.seed
         )
     if found is None:
         parser.exit(1, "It did not learn that.\n")

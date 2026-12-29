@@ -93,8 +93,8 @@ python -m unittest test_module test_bench
 
 | Command | What it does | How long |
 | --- | --- | --- |
-| `python -m bench.compare` | Walks with each controller on both legs, and prints a table | 1 minute |
-| `python -m bench.compare --used` | The same for walkers that got used to each controller | 1 minute |
+| `python -m bench.compare` | Walks with each controller on both legs, and prints a table | 2 minutes |
+| `python -m bench.compare --used` | The same for walkers that got used to each controller | 2 minutes |
 | `python -m bench.record ../data/simulated` | Records walks at three speeds, uphill and downhill, for `steps` and `shape` | 1 minute |
 | `MUJOCO_GL=egl python -m bench.film walk.mp4` | A video of two walks next to each other | 4 minutes |
 | `python -m bench.tune walker.txt` | Lets the person learn to walk with another device, speed or slope, or with help | 5 to 15 minutes |
@@ -122,6 +122,25 @@ insole. Even without any training, the force of the floor times its distance to 
 
 > Commit `bf5386f` said that the insole made no difference. That was wrong. The simulated insole read forces that did not belong to the
 > contacts, up to 680 000 N. `test_bench.py` guards against that now.
+
+**The reactive controller works on this walker without any change.** Its correction was learned on the people of `course`. With the motors off, its
+estimate had the shape of the muscles' torque (0.99), and 0.87 to 1.05 times its size, at three speeds and 2° up and down. It was never unsure.
+
+With motors on, two walkers got used to each controller, in two different ways. Each one then walked 60 s with three sets of sensor errors. Nobody
+fell. The first number is for the first walker, and all are compared to the average of the two with motors off, which differ by 8 %.
+
+| Controller | Calf effort | Calf's own peak torque | Motor (RMS) | Shape |
+| --- | --- | --- | --- | --- |
+| Energy shaping, 15 % | -30 %, -31 % | -16 %, -18 % | 6.1, 7.4 N·m | 0.98 |
+| Reactive, 15 % | -22 %, -28 % | -11 %, -17 % | 5.3, 5.3 N·m | 0.97 |
+| PJMC, 0.26 N·m/kg | -21 %, -24 % | -11 %, -15 % | 4.9, 4.9 N·m | 0.95, 0.97 |
+
+- How the walker got used to it changes as much as which controller it was. So this does not show which one is better.
+- Energy shaping was trained on the torques of this very walker, and pushes harder.
+- **When the insole was unplugged,** the right motor let go within 12 ms, and the left one 0.6 to 0.8 s later. One walker went on. The other one fell 6 to
+  13 s later, each of three times. Losing the help all at once is a danger of its own.
+- **Without getting used to it,** the walker fell with 15 % after 3 to 6 s on level ground, fast, and downhill. It stayed up for 60 s when slow and uphill.
+  It also falls without help when slow, fast, or downhill, only later.
 
 ### Train the energy shaping
 

@@ -17,7 +17,7 @@ from bench.exos import fitting, put_on
 from bench.record import SLOPES, WALKERS
 from bench.walker import SIDES, Device, Walker, column, person, touches
 
-SECONDS = 25
+SECONDS = 60
 FRESH = {
     "motors off": ("timed", 0),
     "timed push, 10 N·m": ("timed", 10),
@@ -28,6 +28,10 @@ FRESH = {
     "with insole, 5 %": ("insole", 0.05),
     "with insole, 10 %": ("insole", 0.10),
     "with insole, 15 %": ("insole", 0.15),
+    "PJMC": ("pjmc", 0.26),
+    "reactive, 5 %": ("reactive", 0.05),
+    "reactive, 10 %": ("reactive", 0.10),
+    "reactive, 15 %": ("reactive", 0.15),
 }
 # With the walker that got used to each one.
 USED = {
@@ -35,6 +39,13 @@ USED = {
     "timed push, 20 N·m": ("timed", 20, "used_timed"),
     "shaping, 15 %": ("shaping", 0.15, "used_shaping"),
     "with insole, 15 %": ("insole", 0.15, "used_insole"),
+    "PJMC": ("pjmc", 0.26, "used_pjmc"),
+    "reactive, 15 %": ("reactive", 0.15, "used_reactive"),
+    # The same walker, but it got used to them in another way.
+    "motors off, second": ("timed", 0, "used_off_2"),
+    "shaping, 15 %, second": ("shaping", 0.15, "used_shaping_2"),
+    "PJMC, second": ("pjmc", 0.26, "used_pjmc_2"),
+    "reactive, 15 %, second": ("reactive", 0.15, "used_reactive_2"),
 }
 
 
@@ -64,6 +75,9 @@ def trial(job):
         # The highest torque of the calf in each step.
         peaks = [-own[(time >= a) & (time < b)].min() / kg for a, b in zip(strikes[:-1], strikes[1:]) if a > start]
         steps = max(np.sum(strikes > start), 1)
+        # How much the push looks like what the ankle has to hold, calf and motor together. 1 is the same shape at any size.
+        needs = np.maximum(torque - own, 0)[late]
+        size = np.sqrt((torque[late] @ torque[late]) * (needs @ needs))
         sides.append(
             {
                 "peak": np.abs(torque[late]).max(),
@@ -71,6 +85,7 @@ def trial(job):
                 "gives": np.sum(np.maximum(power, 0)[late]) * 0.002 / steps,
                 "takes": np.sum(np.maximum(-power, 0)[late]) * 0.002 / steps,
                 "own": np.mean(peaks) if peaks else np.nan,
+                "shape": torque[late] @ needs / size if size else 0.0,
             }
         )
     return out | {key: np.mean([side[key] for side in sides]) for key in sides[0]}
@@ -78,8 +93,8 @@ def trial(job):
 
 def table(title, names, results):
     print(f"\n{title}\n")
-    print("| Controller | Falls | Speed | Highest torque | Average (RMS) | Gives, takes each step | Calf's own peak | Calf effort | All muscles |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    print("| Controller | Falls | Speed | Highest torque | Average (RMS) | Shape | Gives, takes each step | Calf's own peak | Calf effort | All muscles |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     off = None
     for name, one in zip(names, results):
         off = off or one
@@ -87,7 +102,7 @@ def table(title, names, results):
         change = {key: 100 * (one[key] / off[key] - 1) for key in ("own", "calf", "effort")}
         print(
             f"| {name} | {fell} | {one['speed']:.2f} m/s | {one['peak']:.1f} N·m | {one['rms']:.1f} N·m "
-            f"| {one['gives']:.1f} J, {one['takes']:.1f} J | {one['own']:.2f} N·m/kg ({change['own']:+.0f} %) "
+            f"| {one['shape']:.2f} | {one['gives']:.1f} J, {one['takes']:.1f} J | {one['own']:.2f} N·m/kg ({change['own']:+.0f} %) "
             f"| {change['calf']:+.0f} % | {change['effort']:+.0f} % |",
             flush=True,
         )

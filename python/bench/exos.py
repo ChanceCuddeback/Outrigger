@@ -1,11 +1,18 @@
-"""The controllers on trial, on both legs."""
+"""The controllers on trial, on both legs.
+
+`reactive` and `pjmc` are the same as in `course`, with the same limits and the same correction. That one was learned on other people there, and
+nothing about them was fitted to this walker.
+"""
 
 import pathlib
+import types
 
 import numpy as np
 import outrigger_python as outrigger
 
 from bench.walker import PLACES, SIDES, Walker, readings
+from course import exos as course
+from course.learn import FILE
 
 # Of the CubeMars AK80-8: 25 N·m at most, 10 N·m forever. The time to warm up is a guess, and so is the rate.
 LIMITS = [25.0, 10.0, 20.0, 500.0]
@@ -16,7 +23,7 @@ INSOLE = HERE / "insole.txt"
 
 
 def controller(kind, amount):
-    """`amount` is N·m at the peak for a timed push, and a share of the ankle's own torque for shaping and insole."""
+    """`amount` is N·m at the peak for a timed push, N·m/kg for PJMC, and a share of the ankle's own torque for the others."""
     if amount == 0:
         return "rest", []
     if kind == "timed":
@@ -30,8 +37,31 @@ def controller(kind, amount):
 
 
 def put_on(walker, fits, kind, amount):
+    if kind == "pjmc" and amount:
+        both = course.pjmc(None, fits, amount * KG)
+        walker.controllers = {side: lambda f, s, insole, seconds, side=side: both[side](f, s, insole, None, seconds) for side in SIDES}
+        return
+    if kind in ("reactive", "physics") and amount:
+        person = types.SimpleNamespace(body=types.SimpleNamespace(ankle=walker.ankle_height()), weight=walker.weight(), places=PLACES)
+        correction = np.loadtxt(FILE) if kind == "reactive" else [0.0] * 8
+        both, walker.devices = course.reactive(person, fits, amount, correction)
+        # The person stands still for 2 s first, so that the devices know where 0 is. Then the simulation begins in the middle of a step.
+        still = {side: walker.standing(side) for side in SIDES}
+        for _ in range(1000):
+            for side in SIDES:
+                both[side](*still[side], 0.002)
+        first = dict.fromkeys(SIDES, True)
+
+        def step(side, foot, shank, insole, seconds):
+            # The jump from standing to walking is a gap in time.
+            seconds, first[side] = (0.2 if first[side] else seconds), False
+            return both[side](foot, shank, insole, walker.encoders[side], seconds)
+
+        walker.controllers = {side: lambda *readings, side=side: step(side, *readings) for side in SIDES}
+        return
+
     def controller_for(side):
-        hinge, scale = fits[side]
+        hinge, scale, _ = fits[side]
         exo = outrigger.Exo(hinge, *controller(kind, amount), LIMITS, (PLACES.tolist(), scale))
         return lambda foot, shank, insole, seconds: exo.step(foot, shank, seconds, insole)
 
@@ -47,7 +77,9 @@ def fitting(numbers, device, seconds=20):
         for foot, shank, insole in zip(*readings(log, side)):
             fit.add(foot.tolist(), shank.tolist())
             fit.add_insole(insole.tolist(), 0.002)
-        fits[side] = fit.hinge(), fit.scale()
+        # What the toes push in an average step, for PJMC.
+        toes = np.mean([part.max() for part in np.array_split(readings(log, side)[2][1000:, -3:].sum(1), 8)])
+        fits[side] = fit.hinge(), fit.scale(), toes
         if None in fits[side]:
             raise RuntimeError("the walker did not walk well enough to find out how the sensors sit")
     return fits
