@@ -6,6 +6,7 @@ use outrigger::{
     ankle::{Ankle, FindHinge, Hinge},
     assist::{Assist, Follow, Law, Profile, Rest},
     limits::Limits,
+    shaping::{Shaping, TERMS},
     steps::{Gait, Phase},
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
@@ -27,6 +28,7 @@ enum Any {
     Rest,
     Profile(Profile),
     Follow(Follow),
+    Shaping(Shaping),
 }
 
 impl Law for Any {
@@ -35,6 +37,7 @@ impl Law for Any {
             Self::Rest => Rest.torque(gait, ankle),
             Self::Profile(law) => law.torque(gait, ankle),
             Self::Follow(law) => law.torque(gait, ankle),
+            Self::Shaping(law) => law.torque(gait, ankle),
         }
     }
 }
@@ -91,7 +94,8 @@ struct Exo {
 
 #[pymethods]
 impl Exo {
-    /// `hinge` comes from `Fitting`. `law` is `rest`, `profile` with torque, start, peak and end, or `follow` with stiffness and tilt.
+    /// `hinge` comes from `Fitting`. `law` is `rest`, `profile` with torque, start, peak and end, or `follow` with stiffness and tilt,
+    /// or `shaping` with a scale in kg, 19 numbers for the stance and 19 for the swing.
     /// `limits` are the strongest torque, the average one, seconds to warm up, and the fastest change in N·m/s.
     #[new]
     fn new(hinge: [[f32; 3]; 4], law: &str, numbers: Vec<f32>, limits: [f32; 4]) -> PyResult<Self> {
@@ -104,6 +108,13 @@ impl Exo {
                 end,
             }),
             ("follow", &[stiffness, from]) => Any::Follow(Follow { stiffness, from }),
+            ("shaping", [scale, numbers @ ..]) if numbers.len() == 2 * TERMS => {
+                Any::Shaping(Shaping {
+                    stance: core::array::from_fn(|i| numbers[i]),
+                    swing: core::array::from_fn(|i| numbers[TERMS + i]),
+                    scale: *scale,
+                })
+            }
             _ => {
                 return Err(PyValueError::new_err(format!(
                     "no law {law} with {} numbers",

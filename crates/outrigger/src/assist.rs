@@ -8,8 +8,11 @@
 //! | [`Rest`] | Never pushes | What the others have to beat |
 //! | [`Profile`] | By how much of the step is over | Expects a step like the last ones |
 //! | [`Follow`] | By how far the shank leans forward | Follows the person, also if a step takes longer |
+//! | [`Shaping`](crate::shaping::Shaping) | By where the whole leg is | Trained on the torques of healthy ankles |
 //!
-//! All torques here push the toes **down**, and are positive.
+//! All torques here push the toes **down** if they are positive.
+//!
+//! For two legs, take one [`Assist`] for each.
 //!
 //! These laws are simple, and a person may walk worse with them than without the device. Nothing here is safe to wear.
 

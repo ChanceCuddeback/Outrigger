@@ -1,86 +1,107 @@
-"""How the simulated person walks with each controller, compared to a device that never pushes.
+"""How the simulated person walks with each controller on both legs, compared to motors that never push.
 
-    MYOASSIST=../../myoassist python -m bench.compare              # the light device of MyoAssist's tutorial, on both legs
-    MYOASSIST=../../myoassist python -m bench.compare bench/ankle.txt  # ours, with a walker of `bench.tune`
+    MYOASSIST=../../myoassist python -m bench.compare            # on level ground
+    MYOASSIST=../../myoassist python -m bench.compare slow fast  # for these walkers of bench/walkers
+    MYOASSIST=../../myoassist python -m bench.compare --used     # for walkers that got used to each controller, see bench.tune
 
-The muscles do not learn to use the help. So this shows whether a controller disturbs the walk, and which torque and heat the motor
-sees. It cannot show how much a real person would gain.
+This shows whether a controller disturbs the walk, and which torque and heat the motors see. It cannot show how much a real person
+would gain.
 """
 
+import multiprocessing
 import sys
 
 import numpy as np
-import outrigger_python as outrigger
 
-from bench.walker import TUTORIAL, Device, Walker, column, touches
+from bench.exos import fitting, put_on
+from bench.record import SLOPES, WALKERS
+from bench.walker import SIDES, Device, Walker, column, person, touches
 
-# Of the CubeMars AK80-8: 25 N·m at most, 10 N·m forever. The time to warm up is a guess, and so is the rate.
-LIMITS = [25.0, 10.0, 20.0, 500.0]
-SECONDS = 40
-CONTROLLERS = {
-    "rest": ("rest", []),
-    "profile, 5 N·m": ("profile", [5.0, 0.5, 0.85, 0.95]),
-    "profile, 10 N·m": ("profile", [10.0, 0.5, 0.85, 0.95]),
-    "profile, 20 N·m": ("profile", [20.0, 0.5, 0.85, 0.95]),
-    "follow, 20 N·m/rad": ("follow", [20.0, 0.0]),
-    "follow, 40 N·m/rad": ("follow", [40.0, 0.0]),
-    "follow, 60 N·m/rad": ("follow", [60.0, 0.0]),
+SECONDS = 25
+FRESH = {
+    "motors off": ("timed", 0),
+    "timed push, 10 N·m": ("timed", 10),
+    "timed push, 20 N·m": ("timed", 20),
+    "shaping, 5 %": ("shaping", 0.05),
+    "shaping, 10 %": ("shaping", 0.10),
+    "shaping, 15 %": ("shaping", 0.15),
+}
+# With the walker that got used to each one.
+USED = {
+    "motors off": ("timed", 0, "used_off"),
+    "timed push, 20 N·m": ("timed", 20, "used_timed"),
+    "shaping, 15 %": ("shaping", 0.15, "used_shaping"),
 }
 
 
-def fitting(device=TUTORIAL, numbers=None, seconds=20):
-    """Walks once without help, to find out how the IMUs sit."""
-    log, _ = Walker(seconds, device, numbers=numbers).walk()
-    fit = outrigger.Fitting()
-    for row in log:
-        fit.add(row[1:7].tolist(), row[7:13].tolist())
-    hinge = fit.hinge()
-    if hinge is None:
-        raise RuntimeError("the walker did not walk well enough to find the hinge")
-    return hinge
-
-
-def trial(hinge, controller, device=TUTORIAL, numbers=None, seed=0, seconds=SECONDS):
-    exo = outrigger.Exo(hinge, *controller, LIMITS)
-    walker = Walker(seconds, device, seed, numbers)
-    walker.controller = exo.step
+def trial(job):
+    hinges, kind, amount, numbers, slope, seconds = job
+    walker = Walker(seconds, Device(), numbers=numbers, slope=slope)
+    put_on(walker, hinges, kind, amount)
     log, fell = walker.walk()
-    time, torque = column(log, "time"), column(log, "torque")
-    strikes, lifts = touches(time, column(log, "load"))
-    # From each toe-off to the next strike. While the toes roll off, the contact flickers, and that is not the air.
-    air = np.zeros(len(time), bool)
-    for lift in lifts:
-        air |= (time > lift) & (time < min(strikes[strikes > lift], default=lift))
-    power = -torque * column(log, "ankle_rate")
-    late = time > 5
-    return {
+    time = column(log, "time")
+    start = min(8, time[-1] / 2)
+    late = time > start
+    kg = person(walker.physics()[0])
+    skip = len(walker.muscles) // 3
+    speed = np.mean(column(log, "speed")[late])
+    out = {
         "fell": fell,
-        "strikes": len(strikes),
-        "speed": np.mean(column(log, "speed")[late]) if late.any() else np.nan,
-        "peak": torque.max(),
-        "rms": np.sqrt(np.mean(torque**2)),
-        "air": torque[air].max(initial=0),
-        "work": np.sum(np.maximum(power, 0)) * 0.002 / max(len(strikes), 1),
-        "effort": np.mean(np.square(walker.effort)[len(walker.effort) // 8 :]) if walker.effort else np.nan,
+        "speed": speed,
+        "calf": np.mean(np.square(walker.effort)[skip:]),
+        # Of all muscles, for each m.
+        "effort": np.mean(walker.muscles[skip:]) / speed,
     }
+    sides = []
+    for side in SIDES:
+        torque, own = column(log, f"{side}_torque"), column(log, f"{side}_own")
+        strikes, _ = touches(time, column(log, f"{side}_load"))
+        power = -torque * column(log, f"{side}_ankle_rate")
+        # The highest torque of the calf in each step.
+        peaks = [-own[(time >= a) & (time < b)].min() / kg for a, b in zip(strikes[:-1], strikes[1:]) if a > start]
+        steps = max(np.sum(strikes > start), 1)
+        sides.append(
+            {
+                "peak": np.abs(torque[late]).max(),
+                "rms": np.sqrt(np.mean(torque[late] ** 2)),
+                "gives": np.sum(np.maximum(power, 0)[late]) * 0.002 / steps,
+                "takes": np.sum(np.maximum(-power, 0)[late]) * 0.002 / steps,
+                "own": np.mean(peaks) if peaks else np.nan,
+            }
+        )
+    return out | {key: np.mean([side[key] for side in sides]) for key in sides[0]}
+
+
+def table(title, names, results):
+    print(f"\n{title}\n")
+    print("| Controller | Falls | Speed | Highest torque | Average (RMS) | Gives, takes each step | Calf's own peak | Calf effort | All muscles |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    off = None
+    for name, one in zip(names, results):
+        off = off or one
+        fell = f"after {one['fell']:.0f} s" if one["fell"] else f"not in {SECONDS} s"
+        change = {key: 100 * (one[key] / off[key] - 1) for key in ("own", "calf", "effort")}
+        print(
+            f"| {name} | {fell} | {one['speed']:.2f} m/s | {one['peak']:.1f} N·m | {one['rms']:.1f} N·m "
+            f"| {one['gives']:.1f} J, {one['takes']:.1f} J | {one['own']:.2f} N·m/kg ({change['own']:+.0f} %) "
+            f"| {change['calf']:+.0f} % | {change['effort']:+.0f} % |",
+            flush=True,
+        )
 
 
 def main():
-    device, numbers = (Device(), np.loadtxt(sys.argv[1])) if len(sys.argv) > 1 else (TUTORIAL, None)
-    hinge = fitting(device, numbers)
-    print("| Controller | Falls in 40 s | Steps | Speed | Peak torque | Average torque | Torque in the air | Work each step | Calf effort |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
-    rest = None
-    for name, controller in CONTROLLERS.items():
-        all_ = [trial(hinge, controller, device, numbers, seed) for seed in range(3)]
-        mean = {key: np.nanmean([one[key] for one in all_]) for key in ("strikes", "speed", "peak", "rms", "air", "work", "effort")}
-        rest = rest or mean
-        falls = [f"{one['fell']:.0f} s" for one in all_ if one["fell"]]
-        print(
-            f"| {name} | {', '.join(falls) or 'none of 3'} | {mean['strikes']:.0f} | {mean['speed']:.2f} m/s | {mean['peak']:.1f} N·m "
-            f"| {mean['rms']:.1f} N·m | {mean['air']:.1f} N·m | {mean['work']:.1f} J | {100 * (mean['effort'] / rest['effort'] - 1):+.0f} % |",
-            flush=True,
-        )
+    def load(name):
+        return np.loadtxt(WALKERS / f"{name}.txt")
+
+    hinges = fitting(load("level"), Device())
+    with multiprocessing.Pool() as pool:
+        if sys.argv[1:] == ["--used"]:
+            jobs = [(hinges, kind, amount, load(walker), 0.0, SECONDS) for kind, amount, walker in USED.values()]
+            table("Level, after getting used to it", USED, pool.imap(trial, jobs))
+            return
+        for task in sys.argv[1:] or ["level"]:
+            jobs = [(hinges, *help_, load(task), SLOPES.get(task, 0.0), SECONDS) for help_ in FRESH.values()]
+            table(f"{task}, without getting used to it", FRESH, pool.imap(trial, jobs))
 
 
 if __name__ == "__main__":

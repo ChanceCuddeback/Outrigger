@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 outrigger.workspace = true
+skeg-lab-optimal.workspace = true
 thiserror = "2"
 trimline.workspace = true
 

@@ -18,17 +18,29 @@ python -m bench.compare
 
 | Command | What it does | How long |
 | --- | --- | --- |
-| `python -m bench.compare` | Walks with each controller, and prints a table | 3 minutes |
-| `python -m bench.record ../data/simulated` | Records a walk that `cargo run --bin steps` can read | 10 seconds |
-| `python -m bench.tune walker.txt` | Lets the person learn to walk with another device's weight | 5 minutes to an hour |
+| `python -m bench.compare` | Walks with each controller on both legs, and prints a table | 1 minute |
+| `python -m bench.compare --used` | The same for walkers that got used to each controller | 1 minute |
+| `python -m bench.record ../data/simulated` | Records walks at three speeds, for `steps` and `shape` | 1 minute |
+| `python -m bench.tune walker.txt` | Lets the person learn to walk with another device, speed or slope, or with help | 5 to 15 minutes |
 
-`bench.compare` takes a file of `bench.tune` as well. `bench/ankle.txt` is one for the first device: a guess of 1.5 kg on the right leg, with
-friction and a delay of 4 ms.
+Both legs carry the first device: a guess of 1.5 kg on each, with friction in the motor and a delay of 4 ms. The files in `bench/walkers` are
+walkers that learned to walk with it.
+
+## Train the energy shaping
+
+`bench/shaping.txt` has the numbers of the [energy shaping](../crates/outrigger/src/shaping.rs), first those for the stance, then those for the
+swing. To find new ones, record walks, and then in the main folder:
+
+```sh
+cargo run --release --bin shape -- data/simulated python/bench/shaping.txt
+```
+
+They are only right for this simulated person. For real people, the same command works on the recordings that [`tools`](../tools) converts.
 
 ## What it can and cannot show
 
 - **It shows** whether a controller makes this walker stumble, whether it pushes at the wrong time, and what torque and heat the motor sees.
-- **It does not show** how much a person would gain. The muscles follow fixed reflexes and do not learn to use the help.
+- **It does not show** how much a person would gain. The muscles follow fixed reflexes. They only learn to use the help in `bench.tune`, and not like people do.
 - The walker is not very human. It hits the floor with 4.6 times its weight, where people reach about 1.2, and bends its knees too far.
 - It falls easily if anything about it changes, such as the weight on its legs. `bench.tune` is for that.
 - `Device` in `bench/walker.py` has guesses for weight, friction and delay. Replace them once the device exists.
@@ -40,6 +52,7 @@ import outrigger_python as outrigger
 
 fit = outrigger.Fitting()
 # For about 10 s of walking: fit.add(foot, shank), each with 6 numbers in rad/s and m/s²
+# One for each leg.
 exo = outrigger.Exo(fit.hinge(), "profile", [10, 0.5, 0.85, 0.95], [25, 10, 20, 500])
 torque = exo.step(foot, shank, 0.002)  # N·m that push the toes down
 ```

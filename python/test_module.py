@@ -34,6 +34,9 @@ class Module(unittest.TestCase):
         hinge = [[0, 1, 0], [0, 1, 0], [0, 0, 1], [0, 0, 1]]
         with self.assertRaisesRegex(ValueError, "no law push with 1 numbers"):
             outrigger.Exo(hinge, "push", [1], LIMITS)
+        with self.assertRaisesRegex(ValueError, "no law shaping with 38 numbers"):
+            outrigger.Exo(hinge, "shaping", [1] * 38, LIMITS)
+        outrigger.Exo(hinge, "shaping", [1] * 39, LIMITS)
         exo = outrigger.Exo(hinge, "rest", [], LIMITS)
         with self.assertRaisesRegex(ValueError, "no time"):
             exo.step([0] * 6, [0] * 6, float("nan"))

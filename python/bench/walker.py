@@ -23,12 +23,13 @@ except ImportError as error:
 GRAVITY = 9.81
 # The foot is on the floor if the floor pushes harder than this, in N. Labs use the same.
 TOUCH = 20.0
-CALF = ("soleus_r", "gastroc_r")
+CALF = ("soleus", "gastroc")
+SIDES = "rl"
 
 
 @dataclasses.dataclass
 class Device:
-    """What the exoskeleton adds to the right leg. Its motor only pushes the toes down."""
+    """What the exoskeleton adds to a leg. The numbers are for one side."""
 
     motor: float = 0.75  # kg on the shank, at the ankle: motor, its board and a bracket. A guess
     cuff: float = 0.25  # kg on the shank. A guess
@@ -36,11 +37,11 @@ class Device:
     strongest: float = 25.0  # N·m, the peak of the CubeMars AK80-8
     drag: float = 0.75  # N·m of friction in motor and gears if nothing makes up for it. From its datasheet
     delay: float = 0.004  # s from a reading until the motor pushes. A guess
-    left: float = 0.0  # the weight of the left leg's device, as a share of the right one's. Its motor never runs
+    left: float = 1.0  # what the left leg's device has of the right one's weight and friction. 0 is a device for one leg
 
 
 # What MyoAssist's tutorial has on both legs. Its muscles are tuned for that, and fall over with other weights.
-TUTORIAL = Device(motor=0.325, cuff=0.09, foot=0.75, drag=0.0, left=1.0)
+TUTORIAL = Device(motor=0.325, cuff=0.09, foot=0.75, drag=0.0)
 
 
 def between(one, other, share):
@@ -50,6 +51,11 @@ def between(one, other, share):
         a, b = getattr(one, field.name), getattr(other, field.name)
         mix[field.name] = a + (b - a) * share
     return Device(**mix)
+
+
+def cross(a, b):
+    (a, b, c), (x, y, z) = a, b
+    return np.array((b * z - c * y, c * x - a * z, a * y - b * x))
 
 
 @dataclasses.dataclass
@@ -76,17 +82,20 @@ class Sensor:
         kind = mujoco.mjtObj.mjOBJ_XBODY
         mujoco.mj_objectVelocity(model, data, kind, bone, speed, 1)
         mujoco.mj_objectAcceleration(model, data, kind, bone, change, 1)
-        turn, r = speed[:3], np.array(self.place)
-        push = change[3:] + np.cross(change[:3], r) + np.cross(turn, np.cross(turn, r))
-        gyro = self.matrix @ turn + self.gyro_offset + random.normal(0, self.gyro_noise, 3)
-        accel = self.matrix @ push + random.normal(0, self.accel_noise, 3)
+        turn = speed[:3]
+        # Written out, because this runs 2000 times for each second.
+        push = change[3:] + cross(change[:3], self.place) + cross(turn, cross(turn, self.place))
+        noise = random.standard_normal(6)
+        gyro = self.matrix @ turn + self.gyro_offset + self.gyro_noise * noise[:3]
+        accel = self.matrix @ push + self.accel_noise * noise[3:]
         return [*gyro, *np.clip(accel, -self.range, self.range)]
 
 
 class Walker(myoLeg_reflex):
-    """Walks with the reflexes of MyoAssist's tutorial, and wears a `Device` on the right leg."""
+    """Walks with the reflexes of MyoAssist's tutorial, and wears a `Device` on each leg."""
 
-    def __init__(self, seconds, device=TUTORIAL, seed=0, numbers=None, sensors=True):
+    def __init__(self, seconds, device=TUTORIAL, seed=0, numbers=None, sensors=True, slope=0.0):
+        """`slope` is in degrees, and positive uphill."""
         found = glob.glob(str(HOME / "ctrl_optim/results/optim_results/tutorial_example/*BestLast.txt"))
         # 81 numbers say how strong each reflex is. Without IMUs, it runs about twice as fast.
         self.numbers = np.loadtxt(found[0]) if numbers is None else np.asarray(numbers)
@@ -107,18 +116,22 @@ class Walker(myoLeg_reflex):
         )
         self.random = np.random.default_rng(seed)
         self.device = device
-        self.foot_imu = Sensor(place=(0.12, 0.05, 0.0), turned=(0.4, -1.1, 0.3))
-        self.shank_imu = Sensor(place=(0.04, -0.2, 0.0), turned=(-0.7, 2.0, 0.5))
-        # Called with foot, shank and s since the last reading. Gives N·m of push-off.
-        self.controller = lambda foot, shank, seconds: 0.0
+        # Mounted differently on each leg, because nobody straps them on the same way twice.
+        self.imus = {
+            "r": (Sensor(place=(0.12, 0.05, 0.0), turned=(0.4, -1.1, 0.3)), Sensor(place=(0.04, -0.2, 0.0), turned=(-0.7, 2.0, 0.5))),
+            "l": (Sensor(place=(0.12, 0.05, 0.0), turned=(-0.3, 0.8, 0.1)), Sensor(place=(0.05, -0.18, 0.0), turned=(0.2, -0.4, 2.9))),
+        }
+        # For each leg: called with foot, shank and s since the last reading. Gives N·m that push the toes down.
+        self.controllers = {}
         self.log = []
-        self.waiting = []
-        # How active the calf muscles of the right leg are, 100 times per second, from 0 to 1.
+        # How active the calf muscles of both legs are, 100 times per second, from 0 to 1.
         self.effort = []
         # The average of the squares of all muscles' activity, 100 times per second.
         self.muscles = []
 
         model, _ = self.physics()
+        # Uphill, gravity also pulls back. That is the same as a tilted floor, and does not change how the feet touch it.
+        model.opt.gravity[:] = [-GRAVITY * np.sin(np.radians(slope)), 0, -GRAVITY * np.cos(np.radians(slope))]
         for side in "rl":
             carries = 1.0 if side == "r" else device.left
             for part, mass in (("actuator", self.device.motor), ("shin_cuff", self.device.cuff), ("foot_attachment", self.device.foot)):
@@ -128,8 +141,12 @@ class Walker(myoLeg_reflex):
                 model.body_mass[body] *= share
                 model.body_inertia[body] *= share
         mujoco.mj_setConst(model, mujoco.MjData(model))
-        ankle = model.joint("ankle_angle_r")
-        model.dof_frictionloss[ankle.dofadr[0]] += self.device.drag
+        # The tutorial's motors only push the toes down. A motor that drives the ankle directly can lift them, too.
+        self.lever = model.actuator_gear[:, 0].copy()
+        for side in SIDES:
+            model.actuator_ctrlrange[self.torque_dict[f"Exo_{side.upper()}"][0]] = [-1, 1]
+        for side, carries in (("r", 1.0), ("l", device.left)):
+            model.dof_frictionloss[model.joint(f"ankle_angle_{side}").dofadr[0]] += device.drag * carries
 
     def physics(self):
         """The model and the state of MuJoCo itself."""
@@ -141,37 +158,41 @@ class Walker(myoLeg_reflex):
         sim = self.env.sim
         seconds = model.opt.timestep
         sim.data.ctrl[:] = muscles
-        right, left = (self.torque_dict[name][0] for name in ("Exo_R", "Exo_L"))
-        sim.data.ctrl[left] = 0
+        late = round(self.device.delay / seconds)
         for _ in range(round(self.env.dt / seconds)):
-            foot = shank = [0.0] * 6
+            row = [data.time, data.joint("pelvis_tx").qvel[0]]
             if self.sensors:
                 mujoco.mj_rnePostConstraint(model, data)
-                foot = self.foot_imu.read(model, data, model.body("calcn_r").id, self.random)
-                shank = self.shank_imu.read(model, data, model.body("tibia_r").id, self.random)
-            wanted = self.controller(foot, shank, seconds)
-            self.waiting.append(wanted)
-            late = round(self.device.delay / seconds)
-            torque = self.waiting.pop(0) if len(self.waiting) > late else 0.0
-            torque = min(max(torque, 0.0), self.device.strongest)
-            # The motor of the model pushes with 100 N·m at -1.
-            sim.data.ctrl[right] = -torque / model.actuator_gainprm[right][0]
-            load = data.sensor("r_foot").data[0] + data.sensor("r_toes").data[0]
-            other = data.sensor("l_foot").data[0] + data.sensor("l_toes").data[0]
-            ankle = data.joint("ankle_angle_r")
-            speed = data.joint("pelvis_tx").qvel[0]
-            self.log.append((data.time, *foot, *shank, ankle.qpos[0], ankle.qvel[0], load, other, torque, wanted, speed))
+            for side in SIDES:
+                foot = shank = [0.0] * 6
+                if self.sensors:
+                    foot = self.imus[side][0].read(model, data, model.body(f"calcn_{side}").id, self.random)
+                    shank = self.imus[side][1].read(model, data, model.body(f"tibia_{side}").id, self.random)
+                controller = self.controllers.get(side)
+                wanted = controller(foot, shank, seconds) if controller else 0.0
+                waiting = self.waiting[side]
+                waiting.append(wanted)
+                torque = waiting.pop(0) if len(waiting) > late else 0.0
+                torque = min(max(torque, -self.device.strongest), self.device.strongest)
+                motor = self.torque_dict[f"Exo_{side.upper()}"][0]
+                ankle = data.joint(f"ankle_angle_{side}")
+                # What the muscles did in the last step. Toes up is positive, for both.
+                own = data.qfrc_actuator[model.joint(f"ankle_angle_{side}").dofadr[0]] - data.actuator_force[motor] * self.lever[motor]
+                # The motor of the model pushes the toes down with 100 N·m at -1.
+                sim.data.ctrl[motor] = -torque / model.actuator_gainprm[motor][0]
+                load = data.sensor(f"{side}_foot").data[0] + data.sensor(f"{side}_toes").data[0]
+                row += [*foot, *shank, ankle.qpos[0], ankle.qvel[0], load, torque, wanted, own]
+            self.log.append(row)
             sim.advance(substeps=1, render=False)
         self.env.forward()
-        calf = [data.act[model.actuator(name).actadr[0]] for name in CALF]
-        self.effort.append(calf)
+        self.effort.append([data.act[model.actuator(f"{name}_{side}").actadr[0]] for side in SIDES for name in CALF])
         self.muscles.append(np.mean(np.square(data.act)))
 
     def walk(self):
         """Walks until the time is over or it falls. Gives the log, and when it fell or `None`."""
         self.reset(self.numbers)
         self.log.clear()
-        self.waiting.clear()
+        self.waiting = {side: [] for side in SIDES}
         self.effort.clear()
         self.muscles.clear()
         for _ in range(self.timestep_limit):
@@ -182,15 +203,26 @@ class Walker(myoLeg_reflex):
         return log, log[-1, 0] if fell else None
 
 
-COLUMNS = [
-    "time",
+PARTS = [
     *(f"{part}_{kind}_{axis}" for part in ("foot", "shank") for kind in ("gyro", "accel") for axis in "xyz"),
-    *("ankle", "ankle_rate", "load", "other_load", "torque", "wanted", "speed"),
+    *("ankle", "ankle_rate", "load", "torque", "wanted", "own"),
 ]
+COLUMNS = ["time", "speed", *(f"{side}_{part}" for side in SIDES for part in PARTS)]
+
+
+def person(model):
+    """How heavy the person is without the device, in kg."""
+    return sum(model.body_mass[i] for i in range(model.nbody) if not model.body(i).name.startswith("Tutorial"))
 
 
 def column(log, name):
     return log[:, COLUMNS.index(name)]
+
+
+def readings(log, side):
+    """Foot and shank, six numbers each, for every row."""
+    start = COLUMNS.index(f"{side}_foot_gyro_x")
+    return log[:, start : start + 6], log[:, start + 6 : start + 12]
 
 
 def touches(time, load, shortest=0.1):
