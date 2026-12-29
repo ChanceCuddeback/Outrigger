@@ -54,9 +54,9 @@ fn trial(walker: Walker, seconds: f64, speed: f32) -> Trial {
     }
     let strikes = |share: f64| {
         let first = 2.0 + (share - 0.2) * walker.stride;
-        (0..)
+        let count = ((seconds - first) / walker.stride).ceil() as u32;
+        (0..count)
             .map(|i| first + f64::from(i) * walker.stride)
-            .take_while(|t| *t < seconds)
             .collect::<Vec<_>>()
     };
     (trial.heel_strikes, trial.toe_offs) = (strikes(1.0), strikes(TOE_OFF));
