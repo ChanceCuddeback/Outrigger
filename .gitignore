@@ -1,2 +1,5 @@
 /target
 /output
+/data
+__pycache__/
+/.superpowers
