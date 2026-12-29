@@ -2,4 +2,6 @@
 #![no_std]
 
 pub mod ankle;
+pub mod assist;
+pub mod limits;
 pub mod steps;

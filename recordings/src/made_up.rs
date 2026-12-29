@@ -38,12 +38,8 @@ pub const TOE_OFF: f64 = 0.6;
 
 /// Movements of the foot and of the shank: when they start and end, as a share of the stride, and how far they go, in rad.
 ///
-/// The foot still swings a little when it begins to slap down, so that it never stops in the air. People do that, too.
-const FOOT: [[f64; 3]; 3] = [
-    [-0.34, 0.03, 1.3],
-    [-0.02, 0.08, -0.35],
-    [0.35, 0.66, -0.95],
-];
+/// The foot begins to turn with the toes down a moment before the heel touches the floor, and never stops in the air. People do that.
+const FOOT: [[f64; 3]; 3] = [[-0.34, 0.0, 1.3], [-0.05, 0.08, -0.35], [0.35, 0.66, -0.95]];
 const SHANK: [[f64; 3]; 2] = [[-0.03, 0.66, -1.1], [0.66, 0.97, 1.1]];
 
 /// Goes smoothly from 0 to 1, and its slope.

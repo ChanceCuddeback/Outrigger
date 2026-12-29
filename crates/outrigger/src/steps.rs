@@ -12,11 +12,11 @@
 //!
 //! # What does not work
 //!
-//! - **It only knows the past.** It notices a heel strike once the foot turns with the toes down. [`Gait::since_strike`] counts from when
-//!   that began. People may begin a few hundredths of a second before the heel touches the floor. Recordings have to show how many.
+//! - **It only knows the past.** It takes the heel strike to be 35 ms after the foot has begun to turn with the toes down. That fitted
+//!   one recorded person and one simulated one to about 10 ms. Others may lower their foot sooner or later.
 //! - It cannot see the floor. A leg that swings in the air and stops looks like a step.
 //! - Steps in which the shank turns forward with less than 1 rad/s, such as shuffling, are not found.
-//! - It has not been tried with real sensors yet.
+//! - It has only been tried in simulation, and not with real sensors yet.
 
 use trimline::skeg::{Controller, Elapsed};
 
@@ -98,6 +98,9 @@ const LONGEST_GAP: f32 = 0.1;
 const FORGET: f32 = 3.0;
 /// The shank turns at least this fast in a swing, in rad/s.
 const SLOWEST_SWING: f32 = 1.0;
+/// So many s before the heel touches the floor, the foot already begins to turn with the toes down. It was about 0.03 in a recording
+/// of one person, and 0.04 in a simulated one.
+const LOWERING: f32 = 0.035;
 /// If the foot hardly turns for so many s after a swing, it is on the floor. Before a heel strike it does so for a moment, too.
 const FLAT_LANDING: f32 = 0.1;
 /// How much the last step counts among the usual ones.
@@ -153,8 +156,8 @@ impl StepsState {
                 }
                 let swung = self.swing > 0.0 && shank < 0.25 * self.swing;
                 // The foot slaps down, or it was put down flat and lies still.
-                if swung && foot < -slow {
-                    self.strike(self.down);
+                if swung && foot < -slow && self.down > LOWERING {
+                    self.strike(self.down - LOWERING);
                 } else if swung && self.quiet > FLAT_LANDING {
                     self.strike(self.quiet);
                 } else if self.swing == 0.0 && self.quiet > 0.1 {
