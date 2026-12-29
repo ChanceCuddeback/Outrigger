@@ -91,6 +91,41 @@ class Sensor:
         return [*gyro, *np.clip(accel, -self.range, self.range)]
 
 
+# Where the force sensors of the insole are, in m in front of the ankle. As many as in the lab of Robert Gregg.
+PLACES = np.linspace(-0.04, 0.19, 8)
+# How far the ankle is in front of the origin of the heel bone, in m.
+ANKLE = 0.0488
+
+
+class ForceSensors:
+    """Cheap force sensors under a foot. Each one is off by up to 15 %, bends at high forces, and has noise. In any unit."""
+
+    def __init__(self, random):
+        self.gain = random.uniform(0.85, 1.15, len(PLACES))
+
+    def read(self, model, data, side, random):
+        heel, toes = model.body(f"calcn_{side}").id, model.body(f"toes_{side}").id
+        cells, force = np.zeros(len(PLACES)), np.zeros(6)
+        turn, origin = data.xmat[heel].reshape(3, 3), data.xpos[heel]
+        for i in range(data.ncon):
+            contact = data.contact[i]
+            bodies = model.geom_bodyid[contact.geom1], model.geom_bodyid[contact.geom2]
+            if heel not in bodies and toes not in bodies:
+                continue
+            mujoco.mj_contactForce(model, data, i, force)
+            # Rarely, MuJoCo has no number for a contact that has just begun.
+            if not np.isfinite(force[0]):
+                continue
+            # Between two sensors, both feel a part of it.
+            place = np.clip(turn[:, 0] @ (contact.pos - origin) - ANKLE, PLACES[0], PLACES[-1])
+            at = min(int((place - PLACES[0]) / (PLACES[1] - PLACES[0])), len(PLACES) - 2)
+            share = (place - PLACES[at]) / (PLACES[1] - PLACES[0])
+            cells[at] += force[0] * (1 - share)
+            cells[at + 1] += force[0] * share
+        cells = self.gain * cells / (1 + cells / 3000)
+        return np.maximum(cells + random.normal(0, 3, len(cells)), 0).tolist()
+
+
 class Walker(myoLeg_reflex):
     """Walks with the reflexes of MyoAssist's tutorial, and wears a `Device` on each leg."""
 
@@ -121,7 +156,8 @@ class Walker(myoLeg_reflex):
             "r": (Sensor(place=(0.12, 0.05, 0.0), turned=(0.4, -1.1, 0.3)), Sensor(place=(0.04, -0.2, 0.0), turned=(-0.7, 2.0, 0.5))),
             "l": (Sensor(place=(0.12, 0.05, 0.0), turned=(-0.3, 0.8, 0.1)), Sensor(place=(0.05, -0.18, 0.0), turned=(0.2, -0.4, 2.9))),
         }
-        # For each leg: called with foot, shank and s since the last reading. Gives N·m that push the toes down.
+        self.insoles = {side: ForceSensors(self.random) for side in SIDES}
+        # For each leg: called with foot, shank, insole and s since the last reading. Gives N·m that push the toes down.
         self.controllers = {}
         self.log = []
         # How active the calf muscles of both legs are, 100 times per second, from 0 to 1.
@@ -164,12 +200,13 @@ class Walker(myoLeg_reflex):
             if self.sensors:
                 mujoco.mj_rnePostConstraint(model, data)
             for side in SIDES:
-                foot = shank = [0.0] * 6
+                foot, shank, insole = [0.0] * 6, [0.0] * 6, [0.0] * len(PLACES)
                 if self.sensors:
                     foot = self.imus[side][0].read(model, data, model.body(f"calcn_{side}").id, self.random)
                     shank = self.imus[side][1].read(model, data, model.body(f"tibia_{side}").id, self.random)
+                    insole = self.insoles[side].read(model, data, side, self.random)
                 controller = self.controllers.get(side)
-                wanted = controller(foot, shank, seconds) if controller else 0.0
+                wanted = controller(foot, shank, insole, seconds) if controller else 0.0
                 waiting = self.waiting[side]
                 waiting.append(wanted)
                 torque = waiting.pop(0) if len(waiting) > late else 0.0
@@ -181,7 +218,7 @@ class Walker(myoLeg_reflex):
                 # The motor of the model pushes the toes down with 100 N·m at -1.
                 sim.data.ctrl[motor] = -torque / model.actuator_gainprm[motor][0]
                 load = data.sensor(f"{side}_foot").data[0] + data.sensor(f"{side}_toes").data[0]
-                row += [*foot, *shank, ankle.qpos[0], ankle.qvel[0], load, torque, wanted, own]
+                row += [*foot, *shank, *insole, ankle.qpos[0], ankle.qvel[0], load, torque, wanted, own]
             self.log.append(row)
             sim.advance(substeps=1, render=False)
         self.env.forward()
@@ -205,6 +242,7 @@ class Walker(myoLeg_reflex):
 
 PARTS = [
     *(f"{part}_{kind}_{axis}" for part in ("foot", "shank") for kind in ("gyro", "accel") for axis in "xyz"),
+    *(f"insole_{1000 * place:.0f}mm" for place in PLACES),
     *("ankle", "ankle_rate", "load", "torque", "wanted", "own"),
 ]
 COLUMNS = ["time", "speed", *(f"{side}_{part}" for side in SIDES for part in PARTS)]
@@ -220,9 +258,9 @@ def column(log, name):
 
 
 def readings(log, side):
-    """Foot and shank, six numbers each, for every row."""
+    """Foot and shank, six numbers each, and the insole, for every row."""
     start = COLUMNS.index(f"{side}_foot_gyro_x")
-    return log[:, start : start + 6], log[:, start + 6 : start + 12]
+    return log[:, start : start + 6], log[:, start + 6 : start + 12], log[:, start + 12 : start + 12 + len(PLACES)]
 
 
 def touches(time, load, shortest=0.1):

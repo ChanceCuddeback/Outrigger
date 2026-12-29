@@ -15,11 +15,11 @@ import sys
 
 import numpy as np
 
-from bench.walker import SIDES, Device, Walker, column, person, readings, touches
+from bench.walker import PLACES, SIDES, Device, Walker, column, person, readings, touches
 
 SECONDS = 40
 WALKERS = pathlib.Path(__file__).parent / "walkers"
-SLOPES = {"up": 3.0, "down": -3.0}  # degrees
+SLOPES = {"up": 2.0, "down": -2.0}  # degrees
 
 
 def share_since(time, events):
@@ -41,6 +41,7 @@ def record(job):
     time = column(log, "time")
     speed = np.convolve(column(log, "speed"), np.ones(500) / 500, "same")
     names = [f"{part}_{kind}_{axis}" for part in ("foot", "shank") for kind in ("gyro", "accel") for axis in "xyz"]
+    names += [f"insole_{1000 * place:.0f}mm" for place in PLACES]
     header = ",".join(["time", *names, "ankle", "ankle_torque", "stride", "since_toe_off", "speed"])
     for side in SIDES:
         strikes, lifts = touches(time, column(log, f"{side}_load"))

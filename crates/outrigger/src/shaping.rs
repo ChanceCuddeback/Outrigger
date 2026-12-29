@@ -26,7 +26,8 @@
 //! # What is different from the papers
 //!
 //! - They measure how hard the foot pushes on the floor, with an insole, and make the torque follow it. This device has two IMUs only, so
-//!   these terms are missing. The papers say that angles alone cannot tell stairs from level ground.
+//!   these terms are missing here. The papers say that angles alone cannot tell stairs from level ground. With an insole, take
+//!   [`Amplified`](crate::insole::Amplified).
 //! - They tell stance from swing with that insole, too. Here, [`Steps`](crate::steps::Steps) does it.
 //! - Nothing pushes until there was a step. The numbers know nothing about standing yet.
 
@@ -125,22 +126,26 @@ pub struct Shaping {
     pub scale: f32,
 }
 
-impl Law for Shaping {
-    /// Negative if it lifts the toes.
-    fn torque(&self, gait: &Gait, ankle: &Ankle) -> f32 {
-        let numbers = match gait.phase {
-            _ if gait.since_strike.is_none() => return 0.0,
-            Phase::Unknown => return 0.0,
-            Phase::Swing => &self.swing,
-            Phase::HeelStrike | Phase::Flat | Phase::HeelOff => &self.stance,
-        };
+impl Shaping {
+    /// The torque for each kg of the person, in N·m/kg, without the scale.
+    pub(crate) fn sum(&self, on_floor: bool, ankle: &Ankle) -> f32 {
+        let numbers = if on_floor { &self.stance } else { &self.swing };
         // The papers count everything the other way round.
         let terms = terms(-ankle.angle, -ankle.shank_tilt, -ankle.turning[1]);
-        let sum: f32 = numbers
+        numbers
             .iter()
             .zip(terms)
             .map(|(number, term)| number * term)
-            .sum();
-        self.scale * sum
+            .sum()
+    }
+}
+
+impl Law for Shaping {
+    /// Negative if it lifts the toes.
+    fn torque(&self, gait: &Gait, ankle: &Ankle) -> f32 {
+        if gait.since_strike.is_none() || gait.phase == Phase::Unknown {
+            return 0.0;
+        }
+        self.scale * self.sum(gait.phase != Phase::Swing, ankle)
     }
 }

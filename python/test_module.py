@@ -37,10 +37,23 @@ class Module(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no law shaping with 38 numbers"):
             outrigger.Exo(hinge, "shaping", [1] * 38, LIMITS)
         outrigger.Exo(hinge, "shaping", [1] * 39, LIMITS)
+        # This law needs an insole.
+        insole = ([0.03 * i - 0.04 for i in range(8)], 0.01)
+        with self.assertRaisesRegex(ValueError, "no law amplified"):
+            outrigger.Exo(hinge, "amplified", [1] * 61, LIMITS)
+        outrigger.Exo(hinge, "amplified", [1] * 61, LIMITS, insole)
         exo = outrigger.Exo(hinge, "rest", [], LIMITS)
         with self.assertRaisesRegex(ValueError, "no time"):
             exo.step([0] * 6, [0] * 6, float("nan"))
         self.assertEqual(exo.step([float("nan")] * 6, [0] * 6, 0.002), 0)
+
+    def test_learns_the_scale_of_an_insole(self):
+        fit = outrigger.Fitting()
+        self.assertIsNone(fit.scale())
+        # Half of the time in the air, and 800 otherwise.
+        for i in range(10_000):
+            fit.add_insole([100.0 if i % 500 < 250 else 0.0] * 8, 0.002)
+        self.assertAlmostEqual(fit.scale() * 800, 9.81, places=2)
 
 
 if __name__ == "__main__":

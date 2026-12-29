@@ -20,7 +20,8 @@ python -m bench.compare
 | --- | --- | --- |
 | `python -m bench.compare` | Walks with each controller on both legs, and prints a table | 1 minute |
 | `python -m bench.compare --used` | The same for walkers that got used to each controller | 1 minute |
-| `python -m bench.record ../data/simulated` | Records walks at three speeds, for `steps` and `shape` | 1 minute |
+| `python -m bench.record ../data/simulated` | Records walks at three speeds, uphill and downhill, for `steps` and `shape` | 1 minute |
+| `MUJOCO_GL=egl python -m bench.film walk.mp4` | A video of two walks next to each other | 4 minutes |
 | `python -m bench.tune walker.txt` | Lets the person learn to walk with another device, speed or slope, or with help | 5 to 15 minutes |
 
 Both legs carry the first device: a guess of 1.5 kg on each, with friction in the motor and a delay of 4 ms. The files in `bench/walkers` are
@@ -47,6 +48,8 @@ swing. To find new ones, record walks, and then in the main folder:
 ```sh
 cargo run --release --bin shape -- data/simulated python/bench/shaping.txt
 ```
+
+`bench/insole.txt` has two more lines, for the force terms that need an insole. For those, add `--insole`.
 
 They are only right for this simulated person. For real people, the same command works on the recordings that [`tools`](../tools) converts.
 

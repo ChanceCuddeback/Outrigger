@@ -23,7 +23,12 @@ pub struct Moment {
     pub stride: f32,
     /// How fast the person walks, in m/s.
     pub speed: f32,
+    /// What the force sensors of an insole read, from heel to toes, in any unit. `None` without an insole.
+    pub insole: Option<[f32; CELLS]>,
 }
+
+/// How many force sensors an insole has here. As many as that of Robert Gregg's lab.
+pub const CELLS: usize = 8;
 
 /// A recording of a few seconds to several minutes.
 #[derive(Clone, Debug)]
@@ -36,6 +41,8 @@ pub struct Trial {
     pub heel_strikes: Vec<f64>,
     /// When it left the floor, in s.
     pub toe_offs: Vec<f64>,
+    /// How far in front of the ankle each force sensor of the insole is, in m. `None` without an insole.
+    pub insole_places: Option<[f32; CELLS]>,
 }
 
 /// Why a file is not a trial.
@@ -129,11 +136,30 @@ impl Trial {
                 })?;
         }
 
+        // Such as `insole_-40mm`, or none of them.
+        let mut cells: Vec<(usize, f32)> = header
+            .iter()
+            .enumerate()
+            .filter_map(|(i, name)| {
+                Some((
+                    i,
+                    name.strip_prefix("insole_")?
+                        .strip_suffix("mm")?
+                        .parse::<f32>()
+                        .ok()?
+                        / 1000.0,
+                ))
+            })
+            .collect();
+        cells.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let cells: Option<[(usize, f32); CELLS]> = cells.try_into().ok();
+
         let mut trial = Self {
             name: name.to_owned(),
             moments: Vec::new(),
             heel_strikes: Vec::new(),
             toe_offs: Vec::new(),
+            insole_places: cells.map(|cells| cells.map(|(_, place)| place)),
         };
         let mut last = [f64::NAN; COLUMNS.len()];
         for (i, line) in lines.enumerate() {
@@ -142,10 +168,10 @@ impl Trial {
                 line: i + 2,
                 problem,
             };
-            let cells: Vec<_> = line.split(',').map(str::trim).collect();
+            let row: Vec<_> = line.split(',').map(str::trim).collect();
             let mut now = [0.0; COLUMNS.len()];
             for ((value, place), column) in now.iter_mut().zip(places).zip(COLUMNS) {
-                let cell = cells
+                let cell = row
                     .get(place)
                     .ok_or_else(|| bad(format!("nothing in {column}")))?;
                 *value = cell
@@ -172,6 +198,13 @@ impl Trial {
                 ankle_torque: now[14] as f32,
                 stride: now[16] as f32,
                 speed: now[15] as f32,
+                insole: cells.map(|cells| {
+                    cells.map(|(at, _)| {
+                        row.get(at)
+                            .and_then(|cell| cell.parse().ok())
+                            .unwrap_or(f32::NAN)
+                    })
+                }),
             });
             // Both phases go from 0 to 1 and start anew at the event. With NaN, nothing is smaller.
             let anew = |phase: usize| now[phase] < last[phase] - 0.5;

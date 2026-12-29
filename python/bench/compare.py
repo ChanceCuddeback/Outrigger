@@ -25,12 +25,16 @@ FRESH = {
     "shaping, 5 %": ("shaping", 0.05),
     "shaping, 10 %": ("shaping", 0.10),
     "shaping, 15 %": ("shaping", 0.15),
+    "with insole, 5 %": ("insole", 0.05),
+    "with insole, 10 %": ("insole", 0.10),
+    "with insole, 15 %": ("insole", 0.15),
 }
 # With the walker that got used to each one.
 USED = {
     "motors off": ("timed", 0, "used_off"),
     "timed push, 20 N·m": ("timed", 20, "used_timed"),
     "shaping, 15 %": ("shaping", 0.15, "used_shaping"),
+    "with insole, 15 %": ("insole", 0.15, "used_insole"),
 }
 
 
@@ -97,7 +101,7 @@ def main():
     with multiprocessing.Pool() as pool:
         if sys.argv[1:] == ["--used"]:
             jobs = [(hinges, kind, amount, load(walker), 0.0, SECONDS) for kind, amount, walker in USED.values()]
-            table("Level, after getting used to it", USED, pool.imap(trial, jobs))
+            table("level, after getting used to it", USED, pool.imap(trial, jobs))
             return
         for task in sys.argv[1:] or ["level"]:
             jobs = [(hinges, *help_, load(task), SLOPES.get(task, 0.0), SECONDS) for help_ in FRESH.values()]

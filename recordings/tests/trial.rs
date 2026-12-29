@@ -113,3 +113,27 @@ fn a_file_that_is_not_there_is_named() {
         .to_string();
     assert!(error.contains("nowhere/AB99.csv"), "{error}");
 }
+
+#[test]
+fn reads_an_insole_if_there_is_one() {
+    assert_eq!(
+        Trial::parse("", &five_seconds()).unwrap().insole_places,
+        None
+    );
+    let mut lines = five_seconds()
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    // In any order. Column `i` reads `i`.
+    lines[0] += ",insole_190mm,insole_-40mm,insole_-7mm,insole_26mm,insole_59mm,insole_92mm,insole_124mm,insole_157mm";
+    for line in &mut lines[1..] {
+        *line += ",7,0,1,2,3,4,5,6";
+    }
+    let trial = Trial::parse("", &lines.join("\n")).unwrap();
+    let places = trial.insole_places.unwrap();
+    assert!((places[0] + 0.04).abs() < 1e-6 && (places[7] - 0.19).abs() < 1e-6);
+    assert_eq!(
+        trial.moments[5].insole,
+        Some([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+    );
+}

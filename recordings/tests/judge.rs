@@ -17,6 +17,7 @@ fn trial(walker: Walker, seconds: f64, speed: f32) -> Trial {
         moments: vec![],
         heel_strikes: vec![],
         toe_offs: vec![],
+        insole_places: None,
     };
     for i in 0..(seconds * 200.0) as u32 {
         let time = f64::from(i) / 200.0;
@@ -49,6 +50,7 @@ fn trial(walker: Walker, seconds: f64, speed: f32) -> Trial {
             } else {
                 (walked / walker.stride).fract() as f32
             },
+            insole: None,
             speed: if time < 2.0 { 0.0 } else { speed },
         });
     }

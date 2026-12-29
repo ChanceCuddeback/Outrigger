@@ -94,7 +94,7 @@ def main():
     parser.add_argument("--start", help="a file of this program, for level ground at 1.25 m/s with our device")
     parser.add_argument("--speed", type=float, default=1.25)
     parser.add_argument("--slope", type=float, default=0.0)
-    parser.add_argument("--help-from", default="", help="timed or shaping")
+    parser.add_argument("--help-from", default="", help="timed, shaping or insole")
     parser.add_argument("--amount", type=float, default=0.0)
     parser.add_argument("--rounds", type=int, default=10)
     args = parser.parse_args()

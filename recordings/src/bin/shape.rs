@@ -1,6 +1,7 @@
 //! Finds the numbers of the energy shaping, and says how well they fit.
 //!
-//! `cargo run --release --bin shape -- <folder> <file for the numbers> [price of leaks]`, with a folder as for `steps`.
+//! `cargo run --release --bin shape -- <folder> <file for the numbers> [--insole] [--leak <price>] [--floor <price>]`, with a folder as
+//! for `steps`. With `--insole`, it also uses the force sensors in the recordings.
 //!
 //! Each activity of the folder is a task, and `treadmill` is the one that shows how the IMUs sit.
 
@@ -13,17 +14,14 @@ use std::{
 
 use recordings::{
     judge::learn,
-    shape::{Settings, Task, average, fit},
+    shape::{Settings, Task, average, fit, weigh},
     trial::Trial,
 };
 
 fn main() -> ExitCode {
-    let args: Vec<_> = std::env::args().collect();
-    let (Some(folder), Some(file)) = (args.get(1), args.get(2)) else {
-        eprintln!("Usage: shape <folder> <file for the numbers> [price of leaks]");
-        return ExitCode::FAILURE;
-    };
-    match run(folder.as_ref(), file.as_ref(), args.get(3)) {
+    match read_args()
+        .and_then(|(folder, file, insole, settings)| run(&folder, &file, insole, &settings))
+    {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -32,13 +30,37 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(folder: &Path, file: &Path, leak: Option<&String>) -> Result<(), Box<dyn Error>> {
-    let mut settings = Settings::default();
-    if let Some(leak) = leak {
-        settings.leak = leak.parse()?;
+fn read_args() -> Result<(PathBuf, PathBuf, bool, Settings), Box<dyn Error>> {
+    let (mut settings, mut insole, mut paths) = (Settings::default(), false, Vec::new());
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let mut price = || {
+            Ok::<f64, Box<dyn Error>>(
+                args.next()
+                    .ok_or_else(|| format!("{arg} needs a number"))?
+                    .parse()?,
+            )
+        };
+        match arg.as_str() {
+            "--insole" => insole = true,
+            "--leak" => settings.leak = price()?,
+            "--floor" => settings.floor = price()?,
+            _ => paths.push(PathBuf::from(arg)),
+        }
     }
-    let tasks = tasks(folder)?;
-    let found = fit(&tasks, &settings).ok_or("nothing to learn from")?;
+    let [folder, file] = <[PathBuf; 2]>::try_from(paths)
+        .map_err(|_| "Usage: shape <folder> <file for the numbers> [--insole] [--leak <price>] [--floor <price>]")?;
+    Ok((folder, file, insole, settings))
+}
+
+fn run(
+    folder: &Path,
+    file: &Path,
+    insole: bool,
+    settings: &Settings,
+) -> Result<(), Box<dyn Error>> {
+    let tasks = tasks(folder, insole)?;
+    let found = fit(&tasks, settings).ok_or("nothing to learn from")?;
 
     println!("| Task | Error | Fit (R²) | Error if it was left out | Fit (R²) | Leak |");
     println!("| --- | --- | --- | --- | --- | --- |");
@@ -52,7 +74,7 @@ fn run(folder: &Path, file: &Path, leak: Option<&String>) -> Result<(), Box<dyn 
             .filter(|task| task.name != *name)
             .cloned()
             .collect();
-        let without = fit(&rest, &settings);
+        let without = fit(&rest, settings);
         let mean = |f: &dyn Fn(&Task) -> f64| {
             of_kind.iter().map(|task| f(task)).sum::<f64>() / of_kind.len() as f64
         };
@@ -75,15 +97,17 @@ fn run(folder: &Path, file: &Path, leak: Option<&String>) -> Result<(), Box<dyn 
             mean(&|task| found.leak(task))
         );
     }
-    let used = found
-        .stance
-        .iter()
-        .chain(&found.swing)
-        .filter(|number| number.abs() > 1e-3)
-        .count();
-    println!("\n{used} of 38 numbers are not 0.");
-
-    let line = |numbers: &[f32]| {
+    let mut lines: Vec<&[f32]> = vec![&found.stance, &found.swing];
+    if insole {
+        lines.extend([&found.force[..], &found.moment[..]]);
+    }
+    let all: Vec<_> = lines.concat();
+    println!(
+        "\n{} of {} numbers are not 0.",
+        all.iter().filter(|number| number.abs() > 1e-3).count(),
+        all.len()
+    );
+    let line = |numbers: &&[f32]| {
         numbers
             .iter()
             .map(|number| format!("{number:.6}"))
@@ -92,13 +116,13 @@ fn run(folder: &Path, file: &Path, leak: Option<&String>) -> Result<(), Box<dyn 
     };
     std::fs::write(
         file,
-        format!("{}\n{}\n", line(&found.stance), line(&found.swing)),
+        lines.iter().map(line).collect::<Vec<_>>().join("\n") + "\n",
     )?;
     Ok(())
 }
 
 /// The average step of each person in each activity.
-fn tasks(folder: &Path) -> Result<Vec<Task>, Box<dyn Error>> {
+fn tasks(folder: &Path, insole: bool) -> Result<Vec<Task>, Box<dyn Error>> {
     let mut tasks = Vec::new();
     for person in inside(folder)? {
         let mut trials = BTreeMap::new();
@@ -112,11 +136,15 @@ fn tasks(folder: &Path) -> Result<Vec<Task>, Box<dyn Error>> {
         let treadmill = trials.get("treadmill").into_iter().flatten();
         let hinge = learn(treadmill)
             .ok_or_else(|| format!("{} does not walk on a treadmill", person.display()))?;
+        let scale = weigh(trials.get("treadmill").into_iter().flatten()).filter(|_| insole);
+        if insole && scale.is_none() {
+            return Err("the recordings have no insole".into());
+        }
         for (activity, trials) in &trials {
             tasks.extend(
                 trials
                     .iter()
-                    .filter_map(|trial| average(activity, trial, hinge)),
+                    .filter_map(|trial| average(activity, trial, hinge, scale)),
             );
         }
     }

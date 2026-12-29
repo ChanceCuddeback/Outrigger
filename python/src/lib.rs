@@ -5,6 +5,7 @@
 use outrigger::{
     ankle::{Ankle, FindHinge, Hinge},
     assist::{Assist, Follow, Law, Profile, Rest},
+    insole::{Amplified, FLOOR_TERMS, FitInsole, Insole, Load},
     limits::Limits,
     shaping::{Shaping, TERMS},
     steps::{Gait, Phase},
@@ -29,6 +30,7 @@ enum Any {
     Profile(Profile),
     Follow(Follow),
     Shaping(Shaping),
+    Amplified(Amplified),
 }
 
 impl Law for Any {
@@ -38,14 +40,25 @@ impl Law for Any {
             Self::Profile(law) => law.torque(gait, ankle),
             Self::Follow(law) => law.torque(gait, ankle),
             Self::Shaping(law) => law.torque(gait, ankle),
+            Self::Amplified(law) => law.torque(gait, ankle),
+        }
+    }
+
+    fn torque_on(&self, gait: &Gait, ankle: &Ankle, load: Option<&Load>) -> f32 {
+        match self {
+            Self::Amplified(law) => law.torque_on(gait, ankle, load),
+            _ => self.torque(gait, ankle),
         }
     }
 }
 
-/// Finds out how the IMUs sit, while somebody walks.
+/// How many force sensors an insole has here.
+const CELLS: usize = 8;
+
+/// Finds out how the IMUs sit and how much the insole reads, while somebody walks.
 #[pyclass]
 #[derive(Default)]
-struct Fitting(FindHinge);
+struct Fitting(FindHinge, FitInsole);
 
 #[pymethods]
 impl Fitting {
@@ -57,6 +70,16 @@ impl Fitting {
     /// Watches one reading of foot and shank.
     fn add(&mut self, foot: [f32; 6], shank: [f32; 6]) {
         self.0.add(&[imu(foot), imu(shank)]);
+    }
+
+    /// Watches one reading of the insole, so many s after the last one.
+    fn add_insole(&mut self, readings: [f32; CELLS], seconds: f32) {
+        self.1.add(&readings, seconds);
+    }
+
+    /// What to multiply the readings of the insole with to get N/kg. `None` if it has not seen enough.
+    fn scale(&self) -> Option<f32> {
+        self.1.scale()
     }
 
     /// Four directions, each as three numbers: the hinge as foot and shank see it, and up as they do. `None` if this was no walking.
@@ -75,6 +98,7 @@ impl Fitting {
 #[pyclass]
 struct Exo {
     assist: Assist<Any>,
+    insole: Option<Insole<CELLS>>,
     /// What came out last.
     #[pyo3(get)]
     phase: &'static str,
@@ -95,10 +119,19 @@ struct Exo {
 #[pymethods]
 impl Exo {
     /// `hinge` comes from `Fitting`. `law` is `rest`, `profile` with torque, start, peak and end, or `follow` with stiffness and tilt,
-    /// or `shaping` with a scale in kg, 19 numbers for the stance and 19 for the swing.
+    /// or `shaping` with a scale in kg, 19 numbers for the stance and 19 for the swing. `amplified` has
+    /// 11 more for the force of the floor and 11 for its moment, and needs an insole: the places of its sensors in m in front of the ankle,
+    /// and its scale.
     /// `limits` are the strongest torque, the average one, seconds to warm up, and the fastest change in N·m/s.
     #[new]
-    fn new(hinge: [[f32; 3]; 4], law: &str, numbers: Vec<f32>, limits: [f32; 4]) -> PyResult<Self> {
+    #[pyo3(signature = (hinge, law, numbers, limits, insole=None))]
+    fn new(
+        hinge: [[f32; 3]; 4],
+        law: &str,
+        numbers: Vec<f32>,
+        limits: [f32; 4],
+        insole: Option<([f32; CELLS], f32)>,
+    ) -> PyResult<Self> {
         let law = match (law, numbers.as_slice()) {
             ("rest", []) => Any::Rest,
             ("profile", &[torque, start, peak, end]) => Any::Profile(Profile {
@@ -113,6 +146,19 @@ impl Exo {
                     stance: core::array::from_fn(|i| numbers[i]),
                     swing: core::array::from_fn(|i| numbers[TERMS + i]),
                     scale: *scale,
+                })
+            }
+            ("amplified", [scale, numbers @ ..])
+                if numbers.len() == 2 * (TERMS + FLOOR_TERMS) && insole.is_some() =>
+            {
+                Any::Amplified(Amplified {
+                    shaping: Shaping {
+                        stance: core::array::from_fn(|i| numbers[i]),
+                        swing: core::array::from_fn(|i| numbers[TERMS + i]),
+                        scale: *scale,
+                    },
+                    force: core::array::from_fn(|i| numbers[2 * TERMS + i]),
+                    moment: core::array::from_fn(|i| numbers[2 * TERMS + FLOOR_TERMS + i]),
                 })
             }
             _ => {
@@ -138,6 +184,7 @@ impl Exo {
         };
         Ok(Self {
             assist: Assist::new(hinge, law, limits),
+            insole: insole.map(|(places, scale)| Insole::new(places, scale)),
             phase: "unknown",
             since_strike: None,
             stance: None,
@@ -147,9 +194,22 @@ impl Exo {
     }
 
     /// Uses a reading of foot and shank, so many s after the last one. Gives the torque that pushes the toes down, in N·m.
-    fn step(&mut self, foot: [f32; 6], shank: [f32; 6], seconds: f32) -> PyResult<f32> {
+    #[pyo3(signature = (foot, shank, seconds, insole=None))]
+    fn step(
+        &mut self,
+        foot: [f32; 6],
+        shank: [f32; 6],
+        seconds: f32,
+        insole: Option<[f32; CELLS]>,
+    ) -> PyResult<f32> {
         let imus = [imu(foot), imu(shank)];
-        let command = self.assist.step(&imus, Elapsed::seconds(seconds));
+        let time = Elapsed::seconds(seconds);
+        let load = self
+            .insole
+            .as_mut()
+            .zip(insole)
+            .and_then(|(insole, readings)| insole.step(&readings, time));
+        let command = self.assist.step_on(&imus, load.as_ref(), time);
         let command =
             command.ok_or_else(|| PyValueError::new_err(format!("{seconds} s is no time")))?;
         self.phase = match command.gait.map(|gait| gait.phase) {

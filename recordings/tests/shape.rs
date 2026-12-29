@@ -1,6 +1,9 @@
 //! The search for the numbers of the energy shaping.
 
-use outrigger::shaping::{SPRINGS, TERMS, terms};
+use outrigger::{
+    insole::Load,
+    shaping::{SPRINGS, TERMS, terms},
+};
 use recordings::{
     made_up::Dice,
     shape::{Moment, Settings, Task, fit},
@@ -27,6 +30,7 @@ fn task(name: &str, slope: f32, stance: &[f32; TERMS], swing: &[f32; TERMS]) -> 
                 turning,
                 on_floor,
                 torque,
+                load: None,
             }
         })
         .collect();
@@ -48,6 +52,7 @@ const LOOSE: Settings = Settings {
     leak: 0.0,
     fastest: 5.0,
     air: 1.0,
+    floor: 0.0,
 };
 
 #[test]
@@ -120,4 +125,89 @@ fn nothing_to_learn_from_is_an_error() {
     let mut broken = task("level", 0.0, &stance, &swing);
     broken.moments[3].torque = f32::NAN;
     assert!(fit(&[broken], &LOOSE).is_none());
+}
+
+/// The same with an insole. The calf holds a part of what the floor does, and this part cannot be seen in the angles.
+fn with_insole(name: &str, slope: f32, harder: f32) -> Task {
+    let [stance, swing] = known();
+    let mut task = task(name, slope, &stance, &swing);
+    for (i, moment) in task.moments.iter_mut().enumerate() {
+        let on = if moment.on_floor {
+            (i as f32 / 30.0 * std::f32::consts::PI).sin().max(0.05)
+        } else {
+            0.0
+        };
+        let load = Load {
+            force: 10.0 * harder * on,
+            center: if moment.on_floor {
+                0.005 * i as f32
+            } else {
+                0.0
+            },
+        };
+        moment.torque = 0.7 * load.force * load.center;
+        moment.load = Some(load);
+    }
+    task
+}
+
+#[test]
+fn an_insole_shows_what_angles_cannot() {
+    let tasks = [
+        with_insole("level", 0.0, 1.0),
+        with_insole("stairs", 0.0, 1.5),
+    ];
+    let without = tasks.clone().map(|mut task| {
+        task.moments
+            .iter_mut()
+            .for_each(|moment| moment.load = None);
+        task
+    });
+    let (blind, seeing) = (fit(&without, &LOOSE).unwrap(), fit(&tasks, &LOOSE).unwrap());
+    // Both tasks have the same angles, but not the same torque.
+    assert!(
+        blind.score(&without[1]).error > 0.05,
+        "{:?}",
+        blind.score(&without[1])
+    );
+    assert!(
+        seeing.score(&tasks[1]).error < 0.01,
+        "{:?}",
+        seeing.score(&tasks[1])
+    );
+    // With a price for each number, it finds the simple answer, 0.7 of the floor's moment. That holds on a new slope, too.
+    let simple = fit(&tasks, &Settings { few: 1e-3, ..LOOSE }).unwrap();
+    let new = with_insole("up", 0.1, 1.2);
+    assert!(simple.score(&new).r2 > 0.9, "{:?}", simple.score(&new));
+}
+
+#[test]
+fn a_price_on_the_floor_makes_it_count_for_less() {
+    let tasks = [with_insole("level", 0.0, 1.0)];
+    let part = |floor| {
+        let found = fit(
+            &tasks,
+            &Settings {
+                few: 1e-4,
+                floor,
+                ..LOOSE
+            },
+        )
+        .unwrap();
+        found
+            .moment
+            .iter()
+            .chain(&found.force)
+            .map(|number| number.abs())
+            .sum::<f32>()
+    };
+    let (free, dear) = (part(0.0), part(0.05));
+    assert!(dear < 0.8 * free, "{free} and {dear}");
+}
+
+#[test]
+fn some_moments_without_a_load_are_an_error() {
+    let mut task = with_insole("level", 0.0, 1.0);
+    task.moments[7].load = None;
+    assert!(fit(&[task], &LOOSE).is_none());
 }

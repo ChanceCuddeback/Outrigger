@@ -9,6 +9,7 @@
 //! | [`Profile`] | By how much of the step is over | Expects a step like the last ones |
 //! | [`Follow`] | By how far the shank leans forward | Follows the person, also if a step takes longer |
 //! | [`Shaping`](crate::shaping::Shaping) | By where the whole leg is | Trained on the torques of healthy ankles |
+//! | [`Amplified`](crate::insole::Amplified) | By that, and by how the floor pushes | Needs an insole, see [`Assist::step_on`] |
 //!
 //! All torques here push the toes **down** if they are positive.
 //!
@@ -23,6 +24,7 @@ use trimline::{
 
 use crate::{
     ankle::{Ankle, Hinge, JointAngle, JointAngleState},
+    insole::Load,
     limits::{Guard, GuardState, Limits},
     steps::{Gait, Phase, Steps, StepsState},
 };
@@ -31,6 +33,12 @@ use crate::{
 pub trait Law {
     /// The torque that pushes the toes down, in N·m.
     fn torque(&self, gait: &Gait, ankle: &Ankle) -> f32;
+
+    /// The same with an insole. `None` if there is none, or if it failed. Most laws do not need it.
+    fn torque_on(&self, gait: &Gait, ankle: &Ankle, load: Option<&Load>) -> f32 {
+        let _ = load;
+        self.torque(gait, ankle)
+    }
 }
 
 /// Never pushes.
@@ -151,6 +159,34 @@ impl<L: Law> Assist<L> {
         }
     }
 
+    /// Like [`step`](Controller::step), with what an insole says at the same time.
+    pub fn step_on(
+        &mut self,
+        imus: &[Imu<f32>; 2],
+        load: Option<&Load>,
+        time: Elapsed<f32>,
+    ) -> Option<Command> {
+        if !time.is_valid() {
+            return None;
+        }
+        let since_used = Elapsed::seconds(self.missed + time.since_last);
+        let ankle = self.angle.step(imus, since_used);
+        let gait = ankle.and_then(|ankle| self.steps.step(&ankle.turning, since_used));
+        self.missed = if gait.is_some() {
+            0.0
+        } else {
+            since_used.since_last
+        };
+        let wanted = gait
+            .zip(ankle)
+            .map(|(gait, ankle)| self.law.torque_on(&gait, &ankle, load));
+        Some(Command {
+            torque: self.guard.step(&wanted, time)?,
+            gait,
+            ankle,
+        })
+    }
+
     /// Makes the present angles 0, see [`JointAngle::stand`].
     pub fn stand(&mut self) -> bool {
         self.angle.stand()
@@ -167,25 +203,7 @@ impl<L: Law> Controller for Assist<L> {
     ///
     /// `None` only if the time makes no sense. Switch the motor off if that goes on.
     fn step(&mut self, imus: &[Imu<f32>; 2], time: Elapsed<f32>) -> Option<Command> {
-        if !time.is_valid() {
-            return None;
-        }
-        let since_used = Elapsed::seconds(self.missed + time.since_last);
-        let ankle = self.angle.step(imus, since_used);
-        let gait = ankle.and_then(|ankle| self.steps.step(&ankle.turning, since_used));
-        self.missed = if gait.is_some() {
-            0.0
-        } else {
-            since_used.since_last
-        };
-        let wanted = gait
-            .zip(ankle)
-            .map(|(gait, ankle)| self.law.torque(&gait, &ankle));
-        Some(Command {
-            torque: self.guard.step(&wanted, time)?,
-            gait,
-            ankle,
-        })
+        self.step_on(imus, None, time)
     }
 
     fn state(&self) -> AssistState {
