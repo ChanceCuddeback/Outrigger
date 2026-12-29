@@ -219,3 +219,14 @@ fn lets_go_when_the_insole_fails() {
         last = command.torque;
     }
 }
+
+#[test]
+fn can_be_quicker_if_there_is_little_noise() {
+    let mut insole = Insole::new(PLACES, 0.01).cutoff(40.0);
+    insole.step(&[0.0; 4], TICK).unwrap();
+    let rising: Vec<_> = (0..5)
+        .map(|_| insole.step(&[0.0, 0.0, 1000.0, 0.0], TICK).unwrap().force)
+        .collect();
+    // 63 % after about 4 ms, or two readings.
+    assert!(rising[0] < 6.3 && rising[2] > 6.3, "{rising:?}");
+}

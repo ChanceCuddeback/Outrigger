@@ -8,7 +8,8 @@ It builds on a family of libraries:
 - **[Trimline](https://github.com/ChanceCuddeback/Trimline)** adds bodies in space and their sensors.
 - **[Surf](https://github.com/ChanceCuddeback/Surf)** runs both on real hardware, and moves the data.
 
-> **Status:** just started, and nothing here is safe to wear. It helps the ankle of a simulated person to push off, from two IMUs. No real
+> **Status:** just started, and nothing here is safe to wear. It helps the ankles of a simulated person on level ground, slopes, stairs and
+> over logs. No real
 > sensor, motor or person was involved yet.
 
 ## What is in here
@@ -16,14 +17,14 @@ It builds on a family of libraries:
 | Folder | What it is for |
 | --- | --- |
 | [`crates/outrigger`](crates/outrigger) | Gait events, the angle of the ankle, how much to push, and limits of the motor. For chips and computers |
-| [`python`](python) | The same code in Python, on a simulated person in MyoAssist |
+| [`python`](python) | The same code in Python, on two simulated persons: one in MyoAssist, and one who walks over slopes, stairs and logs |
 | [`recordings`](recordings) | Runs that on recorded people, and says how good it is |
 | [`tools`](tools) | Turns an open dataset of 22 people into plain files |
 | [`docs/plans`](docs/plans) | What is being built now |
 
 ## Try it on a simulated person
 
-See [`python`](python). It needs MyoAssist.
+See [`python`](python). The one with slopes, stairs and logs only needs MuJoCo, and the other one MyoAssist.
 
 ## Try it on recorded people
 

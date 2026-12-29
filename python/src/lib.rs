@@ -5,8 +5,11 @@
 use outrigger::{
     ankle::{Ankle, FindHinge, Hinge},
     assist::{Assist, Follow, Law, Profile, Rest},
+    fit::{FitCheck, Sweep},
     insole::{Amplified, FLOOR_TERMS, FitInsole, Insole, Load},
     limits::Limits,
+    moment::{Correction, features, floor_moment},
+    reactive::{Answer, Senses, Settings},
     shaping::{Shaping, TERMS},
     steps::{Gait, Phase},
 };
@@ -227,8 +230,190 @@ impl Exo {
     }
 }
 
+/// The controller that only reacts to what the floor does now, for one ankle.
+#[pyclass]
+struct Reactive {
+    device: outrigger::reactive::Reactive<CELLS>,
+    last: Option<Answer>,
+}
+
+#[pymethods]
+impl Reactive {
+    /// `hinge` and `scale` come from `Fitting`, and `places` are those of the force sensors, in m in front of the ankle. `settings` are the
+    /// weight in kg, the height of the ankle above the insole in m, the share, and the least torque and the wiggle in N·m.
+    /// `correction` has 8 numbers. `limits` are as in `Exo`.
+    #[new]
+    fn new(
+        hinge: [[f32; 3]; 4],
+        places: [f32; CELLS],
+        scale: f32,
+        settings: [f32; 5],
+        correction: [f32; 8],
+        limits: [f32; 4],
+    ) -> Self {
+        let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
+        let [strongest, average, seconds, rate] = limits;
+        let [kg, height, share, snug, wiggle] = settings;
+        Self {
+            device: outrigger::reactive::Reactive::new(
+                Hinge {
+                    on_foot,
+                    on_shank,
+                    foot_up,
+                    shank_up,
+                },
+                places,
+                scale,
+                Settings {
+                    kg,
+                    height,
+                    share,
+                    snug,
+                    wiggle,
+                    correction: Correction(correction),
+                },
+                Limits {
+                    strongest,
+                    average,
+                    seconds,
+                    rate,
+                },
+            ),
+            last: None,
+        }
+    }
+
+    /// Learns where 0 is, while the person stands upright.
+    fn stand(&mut self) -> bool {
+        self.device.stand()
+    }
+
+    /// Uses one reading. `other` is the force on the other foot in N/kg. Gives the torque that pushes the toes down, in N·m.
+    #[pyo3(signature = (foot, shank, insole, encoder, seconds, other=None))]
+    fn step(
+        &mut self,
+        foot: [f32; 6],
+        shank: [f32; 6],
+        insole: [f32; CELLS],
+        encoder: f32,
+        seconds: f32,
+        other: Option<f32>,
+    ) -> PyResult<f32> {
+        let senses = Senses {
+            imus: [imu(foot), imu(shank)],
+            insole,
+            encoder,
+            other,
+        };
+        self.last = self.device.step(&senses, Elapsed::seconds(seconds));
+        self.last
+            .map(|answer| answer.torque)
+            .ok_or_else(|| PyValueError::new_err(format!("{seconds} s is no time")))
+    }
+
+    /// What calf and motor hold together, in N·m.
+    #[getter]
+    fn needs(&self) -> Option<f32> {
+        self.last?.needs
+    }
+
+    /// In N/kg.
+    #[getter]
+    fn force(&self) -> Option<f32> {
+        Some(self.last?.load?.force)
+    }
+
+    /// The force in N/kg, its center in m, and the tilts of foot and shank in rad: what `corrections` needs.
+    #[getter]
+    fn seen(&self) -> Option<[f32; 4]> {
+        let (load, ankle) = (self.last?.load?, self.last?.ankle?);
+        Some([
+            load.force,
+            load.center,
+            ankle.angle + ankle.shank_tilt,
+            ankle.shank_tilt,
+        ])
+    }
+
+    /// Whether it is sure.
+    #[getter]
+    fn sure(&self) -> bool {
+        self.last.is_some_and(|answer| answer.doubts.sure())
+    }
+
+    /// What it doubts now.
+    #[getter]
+    fn doubts(&self) -> Vec<&'static str> {
+        let Some(Answer { doubts, .. }) = self.last else {
+            return Vec::new();
+        };
+        [
+            (doubts.nonsense, "nonsense"),
+            (doubts.flying, "flying"),
+            (doubts.bent, "bent"),
+            (doubts.weight, "weight"),
+            (doubts.waiting, "waiting"),
+        ]
+        .into_iter()
+        .filter_map(|(doubt, name)| doubt.then_some(name))
+        .collect()
+    }
+
+    /// How much the insole reads for each N·m of the motor, and how uncertain that is.
+    #[getter]
+    fn insole_gain(&self) -> Option<(f32, f32)> {
+        self.device.insole_gain()
+    }
+}
+
+/// The torque by physics alone, in N·m/kg, and what each number of a correction would add. `seen` comes from `Reactive.seen`.
+#[pyfunction]
+fn corrections(seen: [f32; 4], height: f32) -> (f32, [f32; 8]) {
+    let [force, center, tilt, shank] = seen;
+    let load = Load { force, center };
+    (
+        floor_moment(&load, tilt, height),
+        features(&load, tilt, shank, height),
+    )
+}
+
+/// Finds slack, stiffness and friction from a slow sweep of the motor.
+#[pyclass]
+struct Fit(Sweep, FitCheck);
+
+#[pymethods]
+impl Fit {
+    /// Up to so many N·m, and so many s for one round.
+    #[new]
+    fn new(strongest: f32, seconds: f32) -> Self {
+        let sweep = Sweep { strongest, seconds };
+        Self(sweep, FitCheck::new(sweep))
+    }
+
+    /// What the motor has to do so many s after the start, in N·m.
+    fn torque(&self, time: f32) -> f32 {
+        self.0.torque(time)
+    }
+
+    /// Watches the torque, and the angle of the ankle by the encoder and by the IMUs, in rad.
+    fn add(&mut self, torque: f32, encoder: f32, ankle: f32) {
+        self.1.add(torque, encoder, ankle);
+    }
+
+    /// Slack in rad, stiffness in N·m/rad and friction in N·m.
+    #[getter]
+    fn found(&self) -> Option<(f32, f32, f32)> {
+        self.1
+            .fit()
+            .map(|fit| (fit.slack, fit.stiffness, fit.friction))
+    }
+}
+
 #[pymodule]
 fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Fitting>()?;
-    module.add_class::<Exo>()
+    module.add_class::<Exo>()?;
+    module.add_class::<Reactive>()?;
+    module.add_class::<Fit>()?;
+    module.add_function(wrap_pyfunction!(corrections, module)?)
 }

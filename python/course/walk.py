@@ -23,6 +23,8 @@ DT = 0.002
 AID = 0.08  # of the weight, and of the weight times 1 m, for balance
 BOTH = 0.13  # s that both feet are on the floor in each step
 DOWN = 0.10  # s until the foot is flat after it touched the floor
+HANG = 0.6  # rad that the toes hang down in the air
+BENT = np.radians(70)  # no ankle bends further. If it does, the person has tripped
 STAND = 2.0  # s of standing at the start and at the end
 
 
@@ -114,6 +116,11 @@ def plan(body, course, height):
             pose[n, 0] = begin[0] + (goal[0] - begin[0]) * sx
             pose[n, 1] = begin[1] + (goal[1] - begin[1]) * sz + clear * min(1.0, 64 * (s * (1 - s)) ** 3 * (1.0 if clear < 0.1 else 1.6))
             pose[n, 2] = begin[2] + (goal[2] - begin[2]) * smooth(s / (0.5 if rise > 0.05 else 0.8))
+            # The foot hangs down along with the shank, mostly at first. The ankle goes up instead, so that the toes stay where they were.
+            early = s**0.7
+            hang = HANG * 64 * (early * (1 - early)) ** 3
+            pose[n, 1] += ball * (np.sin(pose[n, 2]) - np.sin(pose[n, 2] - hang))
+            pose[n, 2] -= hang
         feet[foot], touch[foot] = pose, on
 
     # Where the floor should push: from heel to ball of the foot that carries, and then over to the next one.
@@ -182,7 +189,7 @@ class Run:
         self.gains = 1 + self.random.uniform(-1, 1, (2, CELLS)) * self.sensors.cell_error
         # In m in front of the ankle.
         self.places = np.linspace(self.body.heel + 0.005, self.body.ball + 0.005, CELLS)
-        self.controllers = {}
+        self.controllers, self.true = {}, {}
         self.poses = []
         names = ["x", "z", "lean", *(f"{joint}_{s}" for s in SIDES for joint in ("hip", "knee", "ankle"))]
         self.human = [self.model.joint(name).dofadr[0] for name in names]
@@ -320,7 +327,7 @@ class Run:
         return near.slope if abs(near.x - x) < 0.4 else 0.0
 
     def go(self, seconds=None):
-        """Walks the whole course. Gives a table, see `COLUMNS`, and when it fell or `None`."""
+        """Walks the whole course. Gives a table, see `COLUMNS`, and when it fell or tripped, or `None`."""
         m, d, exo = self.model, self.data, self.exo
         mujoco.mj_resetData(m, d)
         for side in SIDES:
@@ -336,6 +343,8 @@ class Run:
             torque, help_ = self.think(n)
             d.qfrc_applied[:] = 0
             row = [d.time, d.subtree_com[1][0], d.qpos[self.where["lean"]], self.hits, *self.aid]
+            # What each ankle has to hold, with the toes down positive. Only a controller that is told may know it.
+            self.true = {side: torque[self.frame[s]] - torque[self.human[5 + 3 * s]] for s, side in enumerate(SIDES)}
             loads = {s: sum(force for _, force in self.pushes[s]) for s in SIDES}
             for s, side in enumerate(SIDES):
                 foot, shank, cells, encoder = self.read(side)
@@ -350,7 +359,7 @@ class Run:
                 over = beyond(angle, exo.slack)
                 cuff = exo.stiffness * over + (exo.damping * rate if over else 0.0)
                 d.qfrc_applied[self.frame[s]] = pushed - cuff
-                needed = torque[ankle] - torque[self.frame[s]]
+                needed = -self.true[side]
                 # Without help, the person makes all of it. The help is known with some delay.
                 own = needed + felt[side]
                 felt[side] += (cuff - felt[side]) * DT / 0.05
@@ -362,7 +371,7 @@ class Run:
             log.append(row)
             self.poses.append(d.qpos.copy())
             mujoco.mj_step(m, d)
-            if d.subtree_com[1][2] - self.plan.mass[min(n, len(self.plan.time) - 1), 1] < -0.25 or not np.isfinite(d.qpos).all():
+            if d.subtree_com[1][2] - self.plan.mass[min(n, len(self.plan.time) - 1), 1] < -0.25 or not np.isfinite(d.qpos).all() or max(abs(d.qpos[self.where[f"ankle_{s}"]]) for s in SIDES) > BENT:
                 return np.array(log), d.time
         return np.array(log), None
 

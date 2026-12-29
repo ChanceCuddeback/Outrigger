@@ -81,7 +81,7 @@ def stairs(random, up, count=8, rise=0.15, tread=0.30):
         top = sign * rise * (i + 1)
         last = i == count - 1
         geoms.append(box(edge + i * tread, edge + (i + 1) * tread + (6 if last else 0), top))
-        x = edge + (i + 0.5) * tread + random.uniform(-0.015, 0.015) - 0.03
+        x = edge + (i + 0.5) * tread + random.uniform(-0.015, 0.015) - (0.05 if up else 0.03)
         steps.append(Step(x, top, land=-0.1 if up else -0.3, clear=0.06 if up else 0.05, seconds=vary(random, 0.66 if up else 0.62, 0.04)))
     for _ in range(4):
         x += vary(random, 0.5, 0.06)

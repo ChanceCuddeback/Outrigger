@@ -1,0 +1,64 @@
+"""Tests of the walks over slopes, stairs and logs, and of the reactive controller on them. They need MuJoCo, but not MyoAssist."""
+
+import unittest
+
+import numpy as np
+
+from course.exos import SHARE, reactive
+from course.fit import check
+from course.people import fit, run
+from course.person import GRAVITY, SIDES, Exo
+from course.walk import STAND, column
+
+
+class Walks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.known = fit(0)
+        cls.walk = run("logs", 0)
+        cls.walk.controllers, cls.devices = reactive(cls.walk, cls.known)
+        cls.log, cls.fell = cls.walk.go()
+
+    def test_a_person_steps_over_logs(self):
+        self.assertIsNone(self.fell)
+        self.assertEqual(column(self.log, "hits").sum(), 0)
+        self.assertGreater(column(self.log, "x")[-1], 4)
+
+    def test_the_feet_carry_the_person(self):
+        # Newton: over the whole walk, from rest to rest, the floor carries the weight.
+        loads = sum(column(self.log, f"{side}_load") for side in SIDES)
+        self.assertAlmostEqual(loads.mean() / (self.walk.weight * GRAVITY), 1, delta=0.03)
+
+    def test_the_motor_gives_its_share(self):
+        late = column(self.log, "time") > STAND + 1
+        for side in SIDES:
+            needs = np.maximum(column(self.log, f"{side}_calf") + column(self.log, f"{side}_cuff"), 0)[late]
+            motor = column(self.log, f"{side}_motor")[late]
+            self.assertAlmostEqual(motor @ needs / (needs @ needs), SHARE, delta=0.03)
+            self.assertTrue(self.devices[side].sure)
+
+    def test_it_lets_go_when_the_insole_breaks(self):
+        walk = run("logs", 0)
+
+        def harm(side, time, foot, shank, cells, encoder):
+            return foot, shank, [float("nan")] * len(cells) if side == "r" and time > 5 else cells, encoder
+
+        walk.controllers, _ = reactive(walk, self.known, harm=harm)
+        log, fell = walk.go(7)
+        self.assertIsNone(fell)
+        time = column(log, "time")
+        self.assertGreater(column(log, "r_motor")[time < 5].max(), 5)
+        self.assertEqual(abs(column(log, "r_motor")[time > 5.1]).max(), 0)
+
+
+class Sits(unittest.TestCase):
+    def test_finds_the_slack_of_the_cuff(self):
+        for slack, stiffness, drag in ((1.5, 300, 0.75), (4, 120, 0.3)):
+            found = check(Exo(slack=np.radians(slack), stiffness=stiffness, drag=drag))
+            self.assertAlmostEqual(np.degrees(found[0]), 2 * slack, delta=0.4)
+            self.assertAlmostEqual(found[1] / stiffness, 1, delta=0.1)
+            self.assertAlmostEqual(found[2], drag, delta=0.2)
+
+
+if __name__ == "__main__":
+    unittest.main()

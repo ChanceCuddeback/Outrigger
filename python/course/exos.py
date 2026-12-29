@@ -1,0 +1,91 @@
+"""The controllers for both ankles, and the fitting that comes before."""
+
+import numpy as np
+from outrigger_python import Exo as Timed
+from outrigger_python import Fitting, Reactive
+
+from course.person import CELLS, SIDES
+from course.walk import DT, PARTS, STAND, Run, column
+
+# N·m, N·m, s, N·m/s: the first two are those of the CubeMars AK80-8. A slower motor comes too late: with 500 N·m/s, the push looks less like
+# that of the ankle. How fast it may be on a person is not known yet.
+LIMITS = [25.0, 10.0, 20.0, 1500.0]
+CUTOFF = 40.0  # Hz, as in the reactive controller
+SHARE = 0.15
+SNUG = 1.5  # N·m, twice the friction of the motor
+
+
+def readings(log, side):
+    """The readings of one leg, as a controller gets them: foot, shank, cells and encoder in one row."""
+    return np.stack([column(log, f"{side}_{part}") for part in PARTS[: 12 + CELLS + 1]], 1)
+
+
+def split(row):
+    return row[:6].tolist(), row[6:12].tolist(), row[12 : 12 + CELLS].tolist(), float(row[-1])
+
+
+def fitted(log):
+    """How the sensors sit on each leg, from a walk on level ground without help."""
+    found, walks = {}, column(log, "time") > STAND
+    toes = {}
+    for side in SIDES:
+        fitting = Fitting()
+        for row in readings(log[walks], side):
+            foot, shank, cells, _ = split(row)
+            fitting.add(foot, shank)
+            fitting.add_insole(cells, DT)
+        found[side] = (fitting.hinge(), fitting.scale())
+        front = readings(log[walks], side)[:, 12 + CELLS - 3 : 12 + CELLS].sum(1)
+        toes[side] = np.mean([part.max() for part in np.array_split(front, 5)])
+    return {side: (*found[side], toes[side]) for side in SIDES}
+
+
+def reactive(run, fit, share=SHARE, correction=(0.0,) * 8, wiggle=0.0, snug=SNUG, harm=None):
+    """One device for each leg. They tell each other how hard the floor pushes. `harm` may change the readings, to break something."""
+    body, devices = run.body, {}
+    for side in SIDES:
+        hinge, scale, _ = fit[side]
+        settings = [run.weight, body.ankle, share, snug, wiggle]
+        devices[side] = Reactive(hinge, run.places.tolist(), scale, settings, list(correction), LIMITS)
+
+    def controller(side):
+        device, other, count = devices[side], devices[SIDES[1 - SIDES.index(side)]], [0]
+
+        def step(foot, shank, cells, encoder, seconds):
+            count[0] += 1
+            if harm:
+                foot, shank, cells, encoder = harm(side, count[0] * seconds, foot, shank, cells, encoder)
+            torque = device.step(foot, shank, cells, encoder, seconds, other.force if other.force is not None else 0.0)
+            if count[0] == round(1.6 / seconds):
+                device.stand()
+            return torque
+
+        return step
+
+    return {side: controller(side) for side in SIDES}, devices
+
+
+def pjmc(run, fit, setpoint, threshold=0.15):
+    """Proportional joint moment control, as in OpenExo: what the toes push, compared to level walking, times a setpoint in N·m.
+
+    It gets the same filter and the same limits of the motor as the reactive controller. The original has its own.
+    """
+
+    def controller(side):
+        most, last = fit[side][2], [0.0, 0.0]
+
+        def step(foot, shank, cells, encoder, seconds):
+            last[0] += (sum(cells[-3:]) / most - last[0]) * seconds / (seconds + 1 / (2 * np.pi * CUTOFF))
+            wanted = min(setpoint * float(np.clip((last[0] - threshold) / (1 - threshold), 0, 1.2)), LIMITS[0])
+            last[1] += float(np.clip(wanted - last[1], -LIMITS[3] * seconds, LIMITS[3] * seconds))
+            return last[1]
+
+        return step
+
+    return {side: controller(side) for side in SIDES}
+
+
+def timed(run, fit, torque):
+    """A push at a fixed time of the stance, for walking."""
+    exos = {side: Timed(fit[side][0], "profile", [torque, 0.35, 0.8, 0.98], LIMITS) for side in SIDES}
+    return {side: lambda foot, shank, cells, encoder, seconds, exo=exos[side]: exo.step(foot, shank, seconds) for side in SIDES}

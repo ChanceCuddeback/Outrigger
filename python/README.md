@@ -1,11 +1,85 @@
 # outrigger for Python
 
-The controllers of `outrigger` as a Python module, and a bench that puts them on a simulated person in
-[MyoAssist](https://github.com/neumovelab/myoassist). Python calls the same Rust code that a chip runs. MyoAssist stays as it is.
+The controllers of `outrigger` as a Python module, and two simulated persons to put them on. Python calls the same Rust code that a chip runs.
 
-## Set it up
+- `course` has a person who walks over slopes, stairs and logs, and stops in between. It only needs MuJoCo.
+- `bench` uses the person with muscles and reflexes of [MyoAssist](https://github.com/neumovelab/myoassist), on level ground. MyoAssist stays as
+  it is.
 
-You need Rust, Python 3.11, and a copy of MyoAssist next to this repository. Install MyoAssist as its README says, in an environment of its
+## Slopes, stairs and logs
+
+```sh
+cd python
+pip install maturin mujoco numpy scipy
+maturin develop --release
+python -m unittest test_module test_course
+```
+
+| Command | What it does | How long on two cores |
+| --- | --- | --- |
+| `python -m course.compare` | Three people on eight grounds, with each controller | 20 minutes |
+| `python -m course.broken` | Breaks one sensor after another | 5 minutes |
+| `python -m course.learn` | Learns the correction of the torque from three other people | 10 minutes |
+| `MUJOCO_GL=egl python -m course.film walk.mp4` | A video. It also needs FFmpeg, Pillow and Matplotlib | 5 minutes |
+
+### What came out so far
+
+On December 29, 2026, with motors on both legs. *Shape* says how much the torque of the motor looks like what the ankle has to hold: 1 is the
+same shape. *Effort* is the average of the squared torque of the calf, compared to walking without help. Nobody fell.
+
+| Ground | PJMC | Timed push | Reactive | All-knowing |
+| --- | --- | --- | --- | --- |
+| Level | 0.93, -26 % | 0.34, -7 % | 0.94, -26 % | 0.98, -30 % |
+| Level, fast | 0.90, -28 % | 0.32, -7 % | 0.91, -28 % | 0.98, -33 % |
+| 6° up | 0.96, -23 % | 0.58, -14 % | 0.97, -25 % | 0.99, -27 % |
+| 6° down | 0.95, -27 % | 0.30, -6 % | 0.96, -27 % | 0.99, -29 % |
+| Stairs up | 0.97, -24 % | 0.59, -15 % | 0.98, -26 % | 0.99, -27 % |
+| Stairs down | 0.94, -23 % | 0.47, -11 % | 0.95, -25 % | 0.98, -27 % |
+| Over logs | 0.97, -25 % | 0.50, -14 % | 0.97, -27 % | 0.99, -28 % |
+| Stop and go | 0.93, -24 % | 0.26, -4 % | 0.95, -26 % | 0.99, -29 % |
+
+- **PJMC** (proportional joint moment control, as in OpenExo) multiplies the push of the toes with a number. That is hard to beat here. The reactive
+  controller is as good or slightly better on every ground, and needs no setpoint that fits the person.
+- **The all-knowing** one gets the true torque of the ankle and has no limit on how fast it changes. So it is what better sensors and a faster
+  motor could still bring: 1 to 5 % less effort.
+- **Being late costs most.** With a motor that may only change by 500 N·m/s instead of 1500, the shape on fast level ground was 0.85.
+- **The correction that was learned is hardly worth it.** It makes the error of the torque 4 to 17 % smaller on people and grounds that it has never seen.
+  In the table, that changes nothing.
+
+It lets go when a sensor breaks. This is for one sensor of the right leg, on all grounds and people:
+
+| Broken | Noticed | After, in the middle and at most |
+| --- | --- | --- |
+| Nothing | 0 % | no false alarm in 24 walks |
+| Insole unplugged | 100 % | at once |
+| Encoder stuck, or slipped by 15° | 100 % | 0.1 s, 0.3 s |
+| Foot IMU stuck | 100 % | 0.3 s, 0.8 s |
+| Insole reads 0 | 100 % | 0.4 s, 1.2 s |
+| Insole stuck | 100 % | 0.8 s, 1.1 s |
+| Toe cells dead | 100 % | 0.8 s, 5.5 s |
+| Insole reads double | 100 % | 0.8 s, 4.3 s |
+| Insole reads half | 100 % | 2.0 s, 6.7 s |
+| Shank IMU slipped by 25° | 100 % | 3.9 s, 5.7 s |
+| **Foot IMU slipped by 25°** | **79 %** | 5.8 s, 7.3 s |
+| **Heel cells dead** | **0 %** | never |
+
+The fit check (`course.fit`) found the slack of the cuff within 0.1°, its stiffness within 3 %, and the friction within 0.15 N·m. The cuff in the
+simulation is as simple as the check thinks it is. A real one is not.
+
+### What it can and cannot show
+
+- **It shows** whether the estimate of the torque holds on ground that nobody tuned it for, and whether it notices broken sensors.
+- **It does not show that people save effort.** This person makes exactly the torque that is left, 50 ms later. A real one may not.
+- The person follows a plan and has no muscles. A small aid holds the balance: a force of up to 8 % of the weight on the trunk, and a moment.
+- The torque of its ankle jumps more than that of people, above all when the other foot lands. On stairs down, the heaviest person hits the floor with 8
+  times the weight for a moment.
+- It walks in a plane. Nothing rolls to the side, and nobody turns.
+- The sensors have noise, offsets, and errors of up to 15 % for each force sensor. They do not creep, get warm, or slide around in a shoe.
+
+## MyoAssist
+
+
+For the `bench`, you need Rust, Python 3.11, and a copy of MyoAssist next to this repository. Install MyoAssist as its README says, in an environment of its
 own, because it needs an older MuJoCo (3.4). Then, in that environment:
 
 ```sh
@@ -28,7 +102,7 @@ python -m unittest test_module test_bench
 Both legs carry the first device: a guess of 1.5 kg on each, with friction in the motor and a delay of 4 ms. The files in `bench/walkers` are
 walkers that learned to walk with it.
 
-## What came out so far
+### What came out so far
 
 On December 29, 2026, level ground, motors on both legs, 60 s. Each walker had 12 rounds of `bench.tune` to get used to its controller.
 
@@ -49,7 +123,7 @@ insole. Even without any training, the force of the floor times its distance to 
 > Commit `bf5386f` said that the insole made no difference. That was wrong. The simulated insole read forces that did not belong to the
 > contacts, up to 680 000 N. `test_bench.py` guards against that now.
 
-## Train the energy shaping
+### Train the energy shaping
 
 `bench/shaping.txt` has the numbers of the [energy shaping](../crates/outrigger/src/shaping.rs), first those for the stance, then those for the
 swing. To find new ones, record walks, and then in the main folder:
@@ -62,7 +136,7 @@ cargo run --release --bin shape -- data/simulated python/bench/shaping.txt
 
 They are only right for this simulated person. For real people, the same command works on the recordings that [`tools`](../tools) converts.
 
-## What it can and cannot show
+### What it can and cannot show
 
 - **It shows** whether a controller makes this walker stumble, whether it pushes at the wrong time, and what torque and heat the motor sees.
 - **It does not show** how much a person would gain. The muscles follow fixed reflexes. They only learn to use the help in `bench.tune`, and not like people do.
@@ -80,4 +154,11 @@ fit = outrigger.Fitting()
 # One for each leg.
 exo = outrigger.Exo(fit.hinge(), "profile", [10, 0.5, 0.85, 0.95], [25, 10, 20, 500])
 torque = exo.step(foot, shank, 0.002)  # N·m that push the toes down
+
+# The reactive one needs an insole and the encoder of the motor. Also call fit.add_insole(cells, 0.002) while walking.
+# kg, height of the ankle above the insole in m, share, least torque and wiggle in N·m
+settings = [78, 0.083, 0.15, 1.5, 0]
+device = outrigger.Reactive(fit.hinge(), places, fit.scale(), settings, [0] * 8, [25, 10, 20, 1500])
+torque = device.step(foot, shank, cells, encoder, 0.002, force_of_the_other_foot)
+# Call device.stand() once, while the person stands upright. Until then, it does not push.
 ```

@@ -267,6 +267,12 @@ impl JointAngle {
         self.hinge
     }
 
+    /// How far foot and shank are tilted, in rad. `None` before the first reading.
+    #[must_use]
+    pub fn tilts(&self) -> Option<[f32; 2]> {
+        self.state.known.map(|both| both.map(|tilt| tilt.angle))
+    }
+
     /// Makes the present angles 0. Call it while the person stands upright and still.
     ///
     /// `false` if there was no reading yet. It changes the [hinge](Self::hinge), so keep that for the next time.

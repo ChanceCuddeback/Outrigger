@@ -42,6 +42,7 @@ pub struct Load {
 pub struct Insole<const N: usize> {
     places: [f32; N],
     scale: f32,
+    cutoff: f32,
     state: Option<InsoleState>,
 }
 
@@ -54,7 +55,7 @@ pub struct InsoleState {
     moment: f32,
 }
 
-/// What is slower than this comes through, in Hz.
+/// What is slower than this comes through, in Hz, if nobody asks for something else.
 const CUTOFF: f32 = 15.0;
 /// Below 3 % of the weight, the foot is in the air. In N/kg.
 const AIR: f32 = 0.03 * GRAVITY as f32;
@@ -68,7 +69,17 @@ impl<const N: usize> Insole<N> {
         Self {
             places,
             scale,
+            cutoff: CUTOFF,
             state: None,
+        }
+    }
+
+    /// Lets through what is slower than so many Hz. It is 15 otherwise. More makes it less late, and lets more noise through.
+    #[must_use]
+    pub const fn cutoff(self, hertz: f32) -> Self {
+        Self {
+            cutoff: hertz,
+            ..self
         }
     }
 }
@@ -96,7 +107,7 @@ impl<const N: usize> Controller for Insole<N> {
             None => InsoleState { force, moment },
             Some(last) => {
                 // A low-pass that does not mind if the time between two readings changes.
-                let share = seconds / (seconds + 1.0 / (core::f32::consts::TAU * CUTOFF));
+                let share = seconds / (seconds + 1.0 / (core::f32::consts::TAU * self.cutoff));
                 InsoleState {
                     force: last.force + (force - last.force) * share,
                     moment: last.moment + (moment - last.moment) * share,

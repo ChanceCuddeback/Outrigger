@@ -65,7 +65,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - run: cargo fmt --check && cargo clippy --locked
         working-directory: python
-      - run: python3 -m venv .venv && .venv/bin/pip install maturin && . .venv/bin/activate && maturin develop --release --locked
+      - run: python3 -m venv .venv && .venv/bin/pip install maturin mujoco==3.4.0 numpy scipy && . .venv/bin/activate && maturin develop --release --locked
         working-directory: python
-      - run: .venv/bin/python -m unittest test_module
+      - run: .venv/bin/python -m unittest test_module test_course
         working-directory: python
