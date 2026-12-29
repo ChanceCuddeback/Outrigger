@@ -16,14 +16,14 @@ from multiprocessing import Pool
 
 import numpy as np
 
-from course.exos import SHARE, pjmc, reactive, timed
+from course.exos import SHARE, pjmc, reactive, rolling_for, timed
 from course.learn import FILE
 from course.people import TESTED, fit, run
 from course.person import SIDES
 from course.terrain import COURSES
 from course.walk import STAND, column
 
-KINDS = ("nothing", "PJMC", "timed", "physics", "reactive", "all-knowing")
+KINDS = ("nothing", "PJMC", "timed", "physics", "reactive", "IMUs only", "all-knowing")
 TORQUE = 0.26  # N·m/kg for PJMC and the timed push, so that the motors get about as warm as with the others
 
 
@@ -36,6 +36,8 @@ def control(walk, kind, known, share=SHARE):
         return reactive(walk, known, share)[0]
     if kind == "reactive":
         return reactive(walk, known, share, np.loadtxt(FILE))[0]
+    if kind == "IMUs only":
+        return rolling_for(walk, known, share)[0]
     if kind == "all-knowing":
         return {side: lambda *_, side=side: max(share * walk.true[side], 0.0) if walk.data.time > STAND else 0.0 for side in SIDES}
     return {}

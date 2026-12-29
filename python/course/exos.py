@@ -2,7 +2,7 @@
 
 import numpy as np
 from outrigger_python import Exo as Timed
-from outrigger_python import Fitting, Reactive
+from outrigger_python import Fitting, Reactive, Rolling
 
 from course.person import CELLS, SIDES
 from course.walk import DT, PARTS, STAND, Run, column
@@ -12,6 +12,7 @@ from course.walk import DT, PARTS, STAND, Run, column
 LIMITS = [25.0, 10.0, 20.0, 1500.0]
 CUTOFF = 40.0  # Hz, as in the reactive controller
 SHARE = 0.15
+IMU = (0.09, 0.05)  # m, how far the IMU on the foot is in front of the ankle and above the sole, see `person.py`
 SNUG = 1.5  # N·m, twice the friction of the motor
 
 
@@ -63,6 +64,35 @@ def reactive(run, fit, share=SHARE, correction=(0.0,) * 8, wiggle=0.0, snug=SNUG
         return step
 
     return {side: controller(side) for side in SIDES}, devices
+
+
+def rolling(settings, sole, hinges, harm=None):
+    """One device for each leg that only has IMUs and the encoder. They tell each other what touches the floor. See `Rolling`."""
+    devices = {side: Rolling(hinges[side], settings, sole, LIMITS) for side in SIDES}
+
+    def controller(side):
+        device, other, count = devices[side], devices[SIDES[1 - SIDES.index(side)]], [0]
+
+        def step(foot, shank, cells, encoder, seconds):
+            count[0] += 1
+            if harm:
+                foot, shank, cells, encoder = harm(side, count[0] * seconds, foot, shank, cells, encoder)
+            torque = device.step(foot, shank, encoder, seconds, other.contact or "flat")
+            if count[0] == round(1.6 / seconds):
+                device.stand()
+            return torque
+
+        return step
+
+    return {side: controller(side) for side in SIDES}, devices
+
+
+def rolling_for(run, fit, share=SHARE, harm=None):
+    """The same for a person of `course`. The shape of the foot is known here, but where the ball is gets learned from a wrong start."""
+    body = run.body
+    sole = [body.heel, 0.8 * body.ball, 0.8 * body.ball, body.ankle, IMU[0], IMU[1] - body.ankle]
+    settings = [run.weight, 0.53 * body.height, share, SNUG]
+    return rolling(settings, sole, {side: fit[side][0] for side in SIDES}, harm)
 
 
 def pjmc(run, fit, setpoint, threshold=0.15):

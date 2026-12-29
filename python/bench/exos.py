@@ -10,13 +10,15 @@ import types
 import numpy as np
 import outrigger_python as outrigger
 
-from bench.walker import PLACES, SIDES, Walker, readings
+from bench.walker import ANKLE, PLACES, SIDES, SOLE, Walker, readings
 from course import exos as course
 from course.learn import FILE
 
 # Of the CubeMars AK80-8: 25 N·m at most, 10 N·m forever. The time to warm up is a guess, and so is the rate.
 LIMITS = [25.0, 10.0, 20.0, 500.0]
 KG = 78.0  # the simulated person
+HEIGHT = 1.75  # m. A guess from the length of its legs
+LIFT = 0.042  # m that the ankle is above the origin of the heel bone
 HERE = pathlib.Path(__file__).parent
 SHAPING = HERE / "shaping.txt"
 INSOLE = HERE / "insole.txt"
@@ -36,6 +38,22 @@ def controller(kind, amount):
     raise ValueError(f"no controller {kind}")
 
 
+def start_standing(walker, both):
+    """The person stands still for 2 s first, so that the devices know where 0 is. Then the simulation begins in the middle of a step."""
+    still = {side: walker.standing(side) for side in SIDES}
+    for _ in range(1000):
+        for side in SIDES:
+            both[side](*still[side], 0.002)
+    first = dict.fromkeys(SIDES, True)
+
+    def step(side, foot, shank, insole, seconds):
+        # The jump from standing to walking is a gap in time.
+        seconds, first[side] = (0.2 if first[side] else seconds), False
+        return both[side](foot, shank, insole, walker.encoders[side], seconds)
+
+    walker.controllers = {side: lambda *readings, side=side: step(side, *readings) for side in SIDES}
+
+
 def put_on(walker, fits, kind, amount):
     if kind == "pjmc" and amount:
         both = course.pjmc(None, fits, amount * KG)
@@ -45,21 +63,16 @@ def put_on(walker, fits, kind, amount):
         person = types.SimpleNamespace(body=types.SimpleNamespace(ankle=walker.ankle_height()), weight=walker.weight(), places=PLACES)
         correction = np.loadtxt(FILE) if kind == "reactive" else [0.0] * 8
         both, walker.devices = course.reactive(person, fits, amount, correction)
-        # The person stands still for 2 s first, so that the devices know where 0 is. Then the simulation begins in the middle of a step.
-        still = {side: walker.standing(side) for side in SIDES}
-        for _ in range(1000):
-            for side in SIDES:
-                both[side](*still[side], 0.002)
-        first = dict.fromkeys(SIDES, True)
-
-        def step(side, foot, shank, insole, seconds):
-            # The jump from standing to walking is a gap in time.
-            seconds, first[side] = (0.2 if first[side] else seconds), False
-            return both[side](foot, shank, insole, walker.encoders[side], seconds)
-
-        walker.controllers = {side: lambda *readings, side=side: step(side, *readings) for side in SIDES}
+        start_standing(walker, both)
         return
-
+    if kind == "rolling" and amount:
+        place = walker.imus["r"][0].place
+        # The ball gets learned, from a wrong start.
+        heel, ball, tip, height = SOLE
+        sole = [heel, 0.8 * ball, tip - 0.2 * ball, height, place[0] - ANKLE, place[1] - LIFT]
+        both, walker.devices = course.rolling([walker.weight(), 0.53 * HEIGHT, amount, course.SNUG], sole, {side: fits[side][0] for side in SIDES})
+        start_standing(walker, both)
+        return
     def controller_for(side):
         hinge, scale, _ = fits[side]
         exo = outrigger.Exo(hinge, *controller(kind, amount), LIMITS, (PLACES.tolist(), scale))

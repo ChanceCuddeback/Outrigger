@@ -16,6 +16,7 @@ const FINE: Evidence = Evidence {
     ankle_rate: 0.0,
     torque: 0.0,
     both: None,
+    steep: false,
 };
 
 fn run(caution: &mut Caution, evidence: Evidence, seconds: f32) -> Vec<Doubts> {

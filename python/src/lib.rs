@@ -5,11 +5,14 @@
 use outrigger::{
     ankle::{Ankle, FindHinge, Hinge},
     assist::{Assist, Follow, Law, Profile, Rest},
+    doubt::Doubts,
     fit::{FitCheck, Sweep},
+    footing::{Contact, Sole},
     insole::{Amplified, FLOOR_TERMS, FitInsole, Insole, Load},
     limits::Limits,
     moment::{Correction, features, floor_moment},
     reactive::{Answer, Senses, Settings},
+    rolling,
     shaping::{Shaping, TERMS},
     steps::{Gait, Phase},
 };
@@ -230,6 +233,21 @@ impl Exo {
     }
 }
 
+/// The names of all doubts.
+fn names(doubts: Doubts) -> Vec<&'static str> {
+    [
+        (doubts.nonsense, "nonsense"),
+        (doubts.flying, "flying"),
+        (doubts.bent, "bent"),
+        (doubts.weight, "weight"),
+        (doubts.steep, "steep"),
+        (doubts.waiting, "waiting"),
+    ]
+    .into_iter()
+    .filter_map(|(doubt, name)| doubt.then_some(name))
+    .collect()
+}
+
 /// The controller that only reacts to what the floor does now, for one ankle.
 #[pyclass]
 struct Reactive {
@@ -344,25 +362,145 @@ impl Reactive {
     /// What it doubts now.
     #[getter]
     fn doubts(&self) -> Vec<&'static str> {
-        let Some(Answer { doubts, .. }) = self.last else {
-            return Vec::new();
-        };
-        [
-            (doubts.nonsense, "nonsense"),
-            (doubts.flying, "flying"),
-            (doubts.bent, "bent"),
-            (doubts.weight, "weight"),
-            (doubts.waiting, "waiting"),
-        ]
-        .into_iter()
-        .filter_map(|(doubt, name)| doubt.then_some(name))
-        .collect()
+        self.last
+            .map_or_else(Vec::new, |answer| names(answer.doubts))
     }
 
     /// How much the insole reads for each N·m of the motor, and how uncertain that is.
     #[getter]
     fn insole_gain(&self) -> Option<(f32, f32)> {
         self.device.insole_gain()
+    }
+}
+
+/// The controller that needs no force sensor, for one ankle.
+#[pyclass]
+struct Rolling {
+    device: rolling::Rolling,
+    last: Option<rolling::Answer>,
+}
+
+fn name(contact: Contact) -> &'static str {
+    match contact {
+        Contact::Air => "air",
+        Contact::Heel => "heel",
+        Contact::Flat => "flat",
+        Contact::Ball => "ball",
+    }
+}
+
+#[pymethods]
+impl Rolling {
+    /// `settings` are the weight in kg, the length of the leg in m, the share, and the least torque in N·m. `sole` has in m: heel, ball and tip
+    /// in front of the ankle, the height of the ankle, and where the IMU is in front of the ankle and above it. `limits` are as in `Exo`.
+    #[new]
+    fn new(hinge: [[f32; 3]; 4], settings: [f32; 4], sole: [f32; 6], limits: [f32; 4]) -> Self {
+        let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
+        let [strongest, average, seconds, rate] = limits;
+        let [kg, leg, share, snug] = settings;
+        let [heel, ball, tip, height, ahead, above] = sole;
+        let sole = Sole {
+            heel,
+            ball,
+            tip,
+            height,
+            imu: [ahead, above],
+        };
+        Self {
+            device: rolling::Rolling::new(
+                Hinge {
+                    on_foot,
+                    on_shank,
+                    foot_up,
+                    shank_up,
+                },
+                rolling::Settings {
+                    kg,
+                    leg,
+                    sole,
+                    share,
+                    snug,
+                },
+                Limits {
+                    strongest,
+                    average,
+                    seconds,
+                    rate,
+                },
+            ),
+            last: None,
+        }
+    }
+
+    /// Learns where 0 is, while the person stands upright.
+    fn stand(&mut self) -> bool {
+        self.device.stand()
+    }
+
+    /// Uses one reading. `other` is `contact` of the other foot. Gives the torque that pushes the toes down, in N·m.
+    #[pyo3(signature = (foot, shank, encoder, seconds, other=None))]
+    fn step(
+        &mut self,
+        foot: [f32; 6],
+        shank: [f32; 6],
+        encoder: f32,
+        seconds: f32,
+        other: Option<&str>,
+    ) -> PyResult<f32> {
+        let other = match other {
+            None => None,
+            Some("air") => Some(Contact::Air),
+            Some("heel") => Some(Contact::Heel),
+            Some("flat") => Some(Contact::Flat),
+            Some("ball") => Some(Contact::Ball),
+            Some(other) => return Err(PyValueError::new_err(format!("no contact {other}"))),
+        };
+        let senses = rolling::Senses {
+            imus: [imu(foot), imu(shank)],
+            encoder,
+            other,
+        };
+        self.last = self.device.step(&senses, Elapsed::seconds(seconds));
+        self.last
+            .map(|answer| answer.torque)
+            .ok_or_else(|| PyValueError::new_err(format!("{seconds} s is no time")))
+    }
+
+    /// What touches the floor: `air`, `heel`, `flat` or `ball`.
+    #[getter]
+    fn contact(&self) -> Option<&'static str> {
+        self.last.map(|answer| name(answer.contact))
+    }
+
+    /// What calf and motor hold together, in N·m.
+    #[getter]
+    fn needs(&self) -> Option<f32> {
+        self.last?.needs
+    }
+
+    /// Whether it is sure.
+    #[getter]
+    fn sure(&self) -> bool {
+        self.last.is_some_and(|answer| answer.doubts.sure())
+    }
+
+    /// What it doubts now.
+    #[getter]
+    fn doubts(&self) -> Vec<&'static str> {
+        self.last
+            .map_or_else(Vec::new, |answer| names(answer.doubts))
+    }
+
+    /// How long it takes to shift the weight, as learned, in s.
+    #[getter]
+    fn shifts(&self) -> f32 {
+        self.device.shifts()
+    }
+
+    /// How far the ball is in front of the ankle, as learned, in m.
+    #[getter]
+    fn ball(&self) -> f32 {
+        self.device.sole().ball
     }
 }
 
@@ -414,6 +552,7 @@ fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Fitting>()?;
     module.add_class::<Exo>()?;
     module.add_class::<Reactive>()?;
+    module.add_class::<Rolling>()?;
     module.add_class::<Fit>()?;
     module.add_function(wrap_pyfunction!(corrections, module)?)
 }

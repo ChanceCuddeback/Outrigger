@@ -9,6 +9,7 @@
 //! | [`nonsense`](Doubts::nonsense) | A reading that is not a number |
 //! | [`flying`](Doubts::flying) | The toes come up fast, as only in the air, and the insole says that somebody stands on it |
 //! | [`bent`](Doubts::bent) | The encoder of the motor and the IMUs disagree about how the ankle moves, by more than the cuff gives, or about where it is on average |
+//! | [`steep`](Doubts::steep) | The ground is steeper than anybody walks on, so the IMU on the foot has slipped |
 //! | [`weight`](Doubts::weight) | Both insoles together do not carry the person, on average over 2 s |
 //!
 //! # What it does not notice
@@ -42,6 +43,8 @@ pub struct Evidence {
     pub torque: f32,
     /// How hard the floor pushes on both feet together, in N/kg. `None` if there is only one insole.
     pub both: Option<f32>,
+    /// Whether the ground seems steeper than anybody walks on.
+    pub steep: bool,
 }
 
 /// Why the motor has to let go.
@@ -59,6 +62,8 @@ pub struct Doubts {
     pub bent: bool,
     /// The insoles do not carry the person.
     pub weight: bool,
+    /// The ground cannot be so steep.
+    pub steep: bool,
     /// There was a doubt less than a second ago, or it has just begun.
     pub waiting: bool,
 }
@@ -67,7 +72,7 @@ impl Doubts {
     /// Whether the motor may push.
     #[must_use]
     pub const fn sure(&self) -> bool {
-        !(self.nonsense || self.flying || self.bent || self.weight || self.waiting)
+        !(self.nonsense || self.flying || self.bent || self.weight || self.steep || self.waiting)
     }
 }
 
@@ -204,6 +209,7 @@ impl Controller for Caution {
             flying: state.flying > FLYING_FOR,
             bent: state.bent > BENT_FOR,
             weight: !(WEIGHT.0..=WEIGHT.1).contains(&share),
+            steep: evidence.steep,
             waiting: false,
         };
         if doubts.sure() {

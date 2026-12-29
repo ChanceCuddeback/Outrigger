@@ -96,6 +96,8 @@ PLACES = np.linspace(-0.04, 0.19, 8)
 # How far the ankle is in front of the origin of the heel bone, in m.
 ANKLE = 0.0488
 ENCODER_NOISE = 0.0005  # rad
+# The foot as `outrigger` sees it, in m: heel, ball, where the toes push, and the height of the ankle. From the model.
+SOLE = (-0.045, 0.135, 0.22, 0.0518)
 
 
 class ForceSensors:

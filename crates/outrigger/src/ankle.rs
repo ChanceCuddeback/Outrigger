@@ -273,6 +273,21 @@ impl JointAngle {
         self.state.known.map(|both| both.map(|tilt| tilt.angle))
     }
 
+    /// What pushes the IMU on the foot forward and up in the room, without gravity, in m/s². `None` before the first reading.
+    ///
+    /// Give it the same reading as the last [`step`](Controller::step).
+    #[must_use]
+    pub fn foot_push(&self, foot: &Imu<f32>) -> Option<[f32; 2]> {
+        let [tilt, _] = self.tilts()?;
+        let (up, forward) = (
+            self.hinge.foot_up,
+            self.hinge.foot_up.cross(&self.hinge.on_foot),
+        );
+        let (x, z) = (foot.accel.dot(&forward), foot.accel.dot(&up));
+        let (sin, cos) = ComplexField::sin_cos(tilt);
+        Some([x * cos - z * sin, x * sin + z * cos - GRAVITY as f32])
+    }
+
     /// Makes the present angles 0. Call it while the person stands upright and still.
     ///
     /// `false` if there was no reading yet. It changes the [hinge](Self::hinge), so keep that for the next time.

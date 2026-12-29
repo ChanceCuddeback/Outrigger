@@ -212,6 +212,7 @@ impl<const N: usize> Reactive<N> {
                 ankle_rate: ankle.map_or(0.0, |ankle| ankle.rate),
                 torque: self.torque,
                 both: senses.other.map(|other| other + force),
+                steep: false,
             },
             time,
         )?;

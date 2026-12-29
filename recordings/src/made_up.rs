@@ -156,3 +156,128 @@ impl Dice {
         (0..12).map(|_| self.even()).sum::<f64>() / 2.0
     }
 }
+
+/// A leg whose foot really rolls: it lands on the heel, lies flat, and turns around the ball before it flies to the next place.
+///
+/// All of it is a formula. The torque of the ankle is not a part of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Roller {
+    /// How far heel and ball are in front of the ankle, in m. The heel is behind it, so it is negative.
+    pub heel: f64,
+    /// See `heel`.
+    pub ball: f64,
+    /// How far the ankle is above the sole, in m.
+    pub height: f64,
+    /// Where the IMU of the foot is: in front of the ankle and above it, in m.
+    pub imu: [f64; 2],
+    /// How far the ground goes up, in rad.
+    pub slope: f64,
+    /// How long a stride is, in m.
+    pub length: f64,
+}
+
+/// What touches the floor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Touch {
+    /// Nothing.
+    Air,
+    /// Only the heel.
+    Heel,
+    /// All of the sole.
+    Flat,
+    /// Only the ball.
+    Ball,
+}
+
+/// When things happen, in s after the heel has landed. The next stride begins after the last one.
+pub const ROLLS: [f64; 4] = [0.10, 0.42, 0.64, 1.10];
+
+impl Roller {
+    /// Turns a place on the foot into one relative to the ankle.
+    fn turned([x, z]: [f64; 2], angle: f64) -> [f64; 2] {
+        let (sin, cos) = angle.sin_cos();
+        [cos * x - sin * z, sin * x + cos * z]
+    }
+
+    /// The ankle in m, the tilt of the foot in rad, and what touches the floor.
+    #[must_use]
+    pub fn foot(&self, time: f64) -> ([f64; 2], f64, Touch) {
+        let [flat, lifts, flies, stride] = ROLLS;
+        let count = (time / stride).floor();
+        let t = time - count * stride;
+        // The tilt when it lands and when it leaves.
+        let (lands, leaves) = (0.3, -0.7);
+        // The ankle, if this point of the foot stays where it is.
+        let around = |point: f64, tilt: f64, count: f64| {
+            let there = count * self.length + point;
+            let place = Self::turned([there, 0.0], self.slope);
+            let arm = Self::turned([point, -self.height], self.slope + tilt);
+            [place[0] - arm[0], place[1] - arm[1]]
+        };
+        let way = |from: f64, to: f64| ease((t - from) / (to - from))[0];
+        let (ankle, tilt, touch) = if t < flat {
+            let tilt = lands * (1.0 - way(0.0, flat));
+            (around(self.heel, tilt, count), tilt, Touch::Heel)
+        } else if t < lifts {
+            (around(self.ball, 0.0, count), 0.0, Touch::Flat)
+        } else if t < flies {
+            // It turns fastest when it leaves the floor.
+            let x = (t - lifts) / (flies - lifts);
+            let tilt = leaves * x * x * (3.0 - 2.0 * x);
+            (around(self.ball, tilt, count), tilt, Touch::Ball)
+        } else {
+            let (s, tilt) = (
+                way(flies, stride),
+                leaves + (lands - leaves) * way(flies, stride),
+            );
+            let (from, to) = (
+                around(self.ball, leaves, count),
+                around(self.heel, lands, count + 1.0),
+            );
+            let lift = 0.05 * (PI * s).sin().powi(2);
+            (
+                [
+                    from[0] + (to[0] - from[0]) * s,
+                    from[1] + (to[1] - from[1]) * s + lift,
+                ],
+                tilt,
+                Touch::Air,
+            )
+        };
+        (ankle, self.slope + tilt, touch)
+    }
+
+    /// How far the shank leans over the foot, in rad. It rolls forward while the foot is on the floor, and back in the air.
+    #[must_use]
+    pub fn lean(&self, time: f64) -> f64 {
+        let t = time.rem_euclid(ROLLS[3]);
+        -0.3 + 0.75 * (ease(t / 0.68)[0] - ease((t - 0.68) / 0.42)[0])
+    }
+
+    /// What IMUs on foot and shank read, without noise. Their x points forward and their z up when both stand level.
+    #[must_use]
+    pub fn imus(&self, time: f64) -> [Imu<f64>; 2] {
+        let h = 1e-4;
+        [false, true].map(|shank| {
+            let pose = |time: f64| {
+                let (ankle, tilt, _) = self.foot(time);
+                // A shank that leans forward turns against the way in which the toes go up.
+                let (tilt, arm) = if shank {
+                    (-self.lean(time), [0.03, 0.18])
+                } else {
+                    (tilt, self.imu)
+                };
+                let arm = Self::turned(arm, tilt);
+                ([ankle[0] + arm[0], ankle[1] + arm[1]], tilt)
+            };
+            let [before, now, after] = [-h, 0.0, h].map(|dt| pose(time + dt));
+            let push = [0, 1].map(|i| (before.0[i] + after.0[i] - 2.0 * now.0[i]) / (h * h));
+            let (sin, cos) = now.1.sin_cos();
+            let up = push[1] + GRAVITY;
+            Imu {
+                gyro: Vector3::new(0.0, -(after.1 - before.1) / (2.0 * h), 0.0),
+                accel: Vector3::new(push[0] * cos + up * sin, 0.0, up * cos - push[0] * sin),
+            }
+        })
+    }
+}
