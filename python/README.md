@@ -29,16 +29,22 @@ walkers that learned to walk with it.
 
 ## What came out so far
 
-On December 29, 2026, level ground, 25 s, motors on both legs. Each walker had 12 rounds of `bench.tune` to get used to its controller.
+On December 29, 2026, level ground, motors on both legs, 60 s. Each walker had 12 rounds of `bench.tune` to get used to its controller.
 
 | Controller | Calf's own peak torque | Calf effort | All muscles for each m | Motor (RMS) |
 | --- | --- | --- | --- | --- |
-| Motors off | 1.65 N·m/kg | | | 0 |
-| Timed push, 20 N·m | +1 % | +2 % | -6 % | 5.8 N·m |
-| Energy shaping, 15 % | -16 % | -29 % | -6 % | 7.8 N·m |
+| Motors off | 1.64 N·m/kg | | | 0 |
+| Timed push, 20 N·m | +1 % | +3 % | -6 % | 5.8 N·m |
+| Energy shaping, 15 %, two IMUs | -14 % | -27 % | -4 % | 5.7 N·m |
+| The same with an insole, 15 % | -14 % | -25 % | -4 % | 5.7 N·m |
 
-This is one run each. Over 60 s, the walker with the timed push falls after 31 s, and the others do not. Nobody searched for the best timing of the push. **Without** getting used to it, the walker falls with 10 % of
-energy shaping or more, and at 1.45 m/s with every controller.
+This is one run each, and nobody searched for the best timing of the push. An earlier walk with the timed push fell after 31 s, with other
+noise. **Without** getting used to it, the walker often falls with any controller, above all on slopes.
+
+**The insole made no difference here.** Trained on five walks (three speeds, 2° up and down), both fit a walk that was left out equally well:
+an error of 0.12 N·m/kg on average, with the best price for the force terms. With a lower price, the insole fits the known walks better and new ones
+worse. This does not say that an insole is useless. The foot of this walker touches the floor at four or five points only, and there are no
+stairs, for which the lab needed it.
 
 ## Train the energy shaping
 
