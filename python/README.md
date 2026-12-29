@@ -36,7 +36,7 @@ On December 29, 2026, level ground, 25 s, motors on both legs. Each walker had 1
 | Timed push, 20 N·m | +1 % | +2 % | -6 % | 5.8 N·m |
 | Energy shaping, 15 % | -16 % | -29 % | -6 % | 7.8 N·m |
 
-This is one run each, and nobody searched for the best timing of the push. **Without** getting used to it, the walker falls with 10 % of
+This is one run each. Over 60 s, the walker with the timed push falls after 31 s, and the others do not. Nobody searched for the best timing of the push. **Without** getting used to it, the walker falls with 10 % of
 energy shaping or more, and at 1.45 m/s with every controller.
 
 ## Train the energy shaping
