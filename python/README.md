@@ -40,7 +40,7 @@ same shape. *Effort* is the average of the squared torque of the calf, compared 
 
 - **PJMC** (proportional joint moment control, as in OpenExo) multiplies the push of the toes with a number. That is hard to beat here. The reactive
   controller has the better shape on slopes, stairs and logs, and the worse one on level ground, where false alarms cost it. PJMC takes more off
-  the calf, but its motor also works 15 to 30 % harder.
+  the calf, but its motor also works 17 to 33 % harder.
 - **The all-knowing** one gets the true torque of the ankle and has no limit on how fast it changes.
 - **The correction that was learned is not worth it.** It makes the error of the torque 8 to 18 % smaller on people and grounds that it has never
   seen. In the table, that changes nothing.
@@ -143,8 +143,8 @@ fell. The first number is for the first walker, and all are compared to the aver
 
 - How the walker got used to it changes as much as which controller it was. So this does not show which one is better.
 - Energy shaping was trained on the torques of this very walker, and pushes harder.
-- **When the insole was unplugged,** the right motor let go within 12 ms, and the left one 0.6 to 0.8 s later. One walker went on. The other one fell 6 to
-  13 s later, each of three times. Losing the help all at once is a danger of its own.
+- **When the insole was unplugged,** the right motor let go within 12 ms, and the left one 0.6 to 0.8 s later. In 6 tries with two
+  walkers, 3 fell, 5 to 16 s later. Losing the help all at once is a danger of its own.
 - **Without getting used to it,** the walker fell with 15 % after 3 to 6 s on level ground, fast, and downhill. It stayed up for 60 s when slow and uphill.
   It also falls without help when slow, fast, or downhill, only later.
 
