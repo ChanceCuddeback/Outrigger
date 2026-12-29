@@ -121,7 +121,7 @@ impl Trial {
             *place = header
                 .iter()
                 .position(|name| *name == column)
-                .ok_or(TrialError::Missing {
+                .ok_or_else(|| TrialError::Missing {
                     name: name.to_owned(),
                     column,
                 })?;
