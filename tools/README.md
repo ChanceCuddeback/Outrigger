@@ -35,7 +35,7 @@ One file `data/<person>/<activity>/<trial>.csv` for each trial, with 200 rows pe
 It stops at a trial if a column is missing, if an accelerometer does not feel gravity while it hardly turns, or if the ankle moves
 further than an ankle can. It goes on with the others, and lists what failed.
 
-> **Not tried on real files yet.** The tests use made-up tables. The names of columns come from the paper's page and from other projects.
+> **Not tried on real files yet.** The tests use made-up tables. The names of columns come from other projects that read the dataset.
 
 ## Credit
 

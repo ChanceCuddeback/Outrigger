@@ -1,0 +1,185 @@
+//! One recorded trial of one person.
+
+use std::path::{Path, PathBuf};
+
+use trimline::{imu::Imu, nalgebra::Vector3};
+
+/// What the IMUs and the lab measured at the same time.
+///
+/// The lab does not have everything for every moment. NaN stands for what is missing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moment {
+    /// Since the lab started to record, in s.
+    pub time: f64,
+    /// The IMU on the foot.
+    pub foot: Imu<f32>,
+    /// The IMU on the shank.
+    pub shank: Imu<f32>,
+    /// Angle of the ankle in rad, from cameras. Toes up is positive.
+    pub ankle: f32,
+    /// Torque of the ankle as the dataset has it.
+    pub ankle_torque: f32,
+    /// How fast the person walks, in m/s.
+    pub speed: f32,
+}
+
+/// A recording of a few seconds to several minutes.
+#[derive(Clone, Debug)]
+pub struct Trial {
+    /// Such as `AB06/treadmill/treadmill_01_01`.
+    pub name: String,
+    /// In order.
+    pub moments: Vec<Moment>,
+    /// When the foot with the IMU touched the floor, according to the lab, in s.
+    pub heel_strikes: Vec<f64>,
+    /// When it left the floor, in s.
+    pub toe_offs: Vec<f64>,
+}
+
+/// Why a file is not a trial.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum TrialError {
+    /// The file cannot be read.
+    #[error("{}: {source}", file.display())]
+    File {
+        /// Which one.
+        file: PathBuf,
+        /// What the system says.
+        source: std::io::Error,
+    },
+    /// A column is not there.
+    #[error("{name} has no column {column}")]
+    Missing {
+        /// The trial.
+        name: String,
+        /// What it needs.
+        column: &'static str,
+    },
+    /// Something in a line makes no sense.
+    #[error("{name}, line {line}: {problem}")]
+    Line {
+        /// The trial.
+        name: String,
+        /// Counted from 1, with the header.
+        line: usize,
+        /// What is wrong.
+        problem: String,
+    },
+}
+
+const COLUMNS: [&str; 18] = [
+    "time",
+    "foot_gyro_x",
+    "foot_gyro_y",
+    "foot_gyro_z",
+    "foot_accel_x",
+    "foot_accel_y",
+    "foot_accel_z",
+    "shank_gyro_x",
+    "shank_gyro_y",
+    "shank_gyro_z",
+    "shank_accel_x",
+    "shank_accel_y",
+    "shank_accel_z",
+    "ankle",
+    "ankle_torque",
+    "speed",
+    "stride",
+    "since_toe_off",
+];
+
+impl Trial {
+    /// Reads a file of `tools/prepare.py`. Its name is that of the last three parts of the path.
+    pub fn read(path: &Path) -> Result<Self, TrialError> {
+        let text = std::fs::read_to_string(path).map_err(|source| TrialError::File {
+            file: path.to_owned(),
+            source,
+        })?;
+        let stem = path.with_extension("");
+        let mut parts: Vec<_> = stem
+            .iter()
+            .rev()
+            .take(3)
+            .map(|part| part.to_string_lossy())
+            .collect();
+        parts.reverse();
+        Self::parse(&parts.join("/"), &text)
+    }
+
+    /// Reads the content of such a file. `name` is for messages and tables.
+    pub fn parse(name: &str, text: &str) -> Result<Self, TrialError> {
+        let mut lines = text.lines();
+        let header: Vec<_> = lines
+            .next()
+            .unwrap_or("")
+            .split(',')
+            .map(str::trim)
+            .collect();
+        let mut places = [0; COLUMNS.len()];
+        for (place, column) in places.iter_mut().zip(COLUMNS) {
+            *place = header
+                .iter()
+                .position(|name| *name == column)
+                .ok_or(TrialError::Missing {
+                    name: name.to_owned(),
+                    column,
+                })?;
+        }
+
+        let mut trial = Self {
+            name: name.to_owned(),
+            moments: Vec::new(),
+            heel_strikes: Vec::new(),
+            toe_offs: Vec::new(),
+        };
+        let mut last = [f64::NAN; COLUMNS.len()];
+        for (i, line) in lines.enumerate() {
+            let bad = |problem| TrialError::Line {
+                name: name.to_owned(),
+                line: i + 2,
+                problem,
+            };
+            let cells: Vec<_> = line.split(',').map(str::trim).collect();
+            let mut now = [0.0; COLUMNS.len()];
+            for ((value, place), column) in now.iter_mut().zip(places).zip(COLUMNS) {
+                let cell = cells
+                    .get(place)
+                    .ok_or_else(|| bad(format!("nothing in {column}")))?;
+                *value = cell
+                    .parse()
+                    .map_err(|_| bad(format!("`{cell}` in {column} is not a number")))?;
+            }
+            let forward = trial.moments.is_empty() || now[0] > last[0];
+            if !(now[0].is_finite() && forward) {
+                return Err(bad("the time does not go forward".to_owned()));
+            }
+
+            let part = |first| {
+                let axes = |first: usize| Vector3::from_fn(|i, _| now[first + i] as f32);
+                Imu {
+                    gyro: axes(first),
+                    accel: axes(first + 3),
+                }
+            };
+            trial.moments.push(Moment {
+                time: now[0],
+                foot: part(1),
+                shank: part(7),
+                ankle: now[13] as f32,
+                ankle_torque: now[14] as f32,
+                speed: now[15] as f32,
+            });
+            // Both phases go from 0 to 1 and start anew at the event. With NaN, nothing is smaller.
+            let anew = |phase: usize| now[phase] < last[phase] - 0.5;
+            if anew(16) {
+                trial.heel_strikes.push(now[0]);
+            }
+            if anew(17) {
+                trial.toe_offs.push(now[0]);
+            }
+            last = now;
+        }
+        Ok(trial)
+    }
+}
