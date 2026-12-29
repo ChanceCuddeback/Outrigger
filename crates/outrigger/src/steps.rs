@@ -12,8 +12,8 @@
 //!
 //! # What does not work
 //!
-//! - **It only knows the past.** It notices a heel strike when the foot slaps down, a few hundredths of a second after the heel has
-//!   touched the floor. [`Gait::since_strike`] allows for that.
+//! - **It only knows the past.** It notices a heel strike once the foot turns with the toes down. [`Gait::since_strike`] counts from when
+//!   that began. People may begin a few hundredths of a second before the heel touches the floor. Recordings have to show how many.
 //! - It cannot see the floor. A leg that swings in the air and stops looks like a step.
 //! - Steps in which the shank turns forward with less than 1 rad/s, such as shuffling, are not found.
 //! - It has not been tried with real sensors yet.

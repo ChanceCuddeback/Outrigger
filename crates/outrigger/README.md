@@ -3,3 +3,8 @@
 Control of exoskeletons, for chips and computers. It has no `std`, no heap and no `unsafe`.
 
 > **Status:** just started, and not safe to wear.
+
+- `ankle` finds out how the IMUs on foot and shank sit, and works out the angle of the ankle.
+- `steps` finds heel strike, flat foot, heel off and swing from how fast both turn.
+
+Both only see the past, take one reading at a time, and are a `Controller` of [Skeg](https://github.com/ChanceCuddeback/Skeg).

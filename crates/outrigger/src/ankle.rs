@@ -105,7 +105,12 @@ impl FindHinge {
 
     /// Watches one reading of foot and shank, taken at the same time. It skips readings that make no sense, such as NaN.
     pub fn add(&mut self, [foot, shank]: &[Imu<f32>; 2]) {
-        let sane = |imu: &Imu<f32>| imu.gyro.iter().chain(&imu.accel).all(ComplexField::is_finite);
+        let sane = |imu: &Imu<f32>| {
+            imu.gyro
+                .iter()
+                .chain(&imu.accel)
+                .all(ComplexField::is_finite)
+        };
         if !(sane(foot) && sane(shank)) {
             return;
         }

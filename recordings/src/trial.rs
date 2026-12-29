@@ -19,6 +19,8 @@ pub struct Moment {
     pub ankle: f32,
     /// Torque of the ankle as the dataset has it.
     pub ankle_torque: f32,
+    /// The time since the last heel strike as a share of the stride, from 0 to 1.
+    pub stride: f32,
     /// How fast the person walks, in m/s.
     pub speed: f32,
 }
@@ -168,6 +170,7 @@ impl Trial {
                 shank: part(7),
                 ankle: now[13] as f32,
                 ankle_torque: now[14] as f32,
+                stride: now[16] as f32,
                 speed: now[15] as f32,
             });
             // Both phases go from 0 to 1 and start anew at the event. With NaN, nothing is smaller.

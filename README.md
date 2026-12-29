@@ -8,7 +8,28 @@ It builds on a family of libraries:
 - **[Trimline](https://github.com/ChanceCuddeback/Trimline)** adds bodies in space and their sensors.
 - **[Surf](https://github.com/ChanceCuddeback/Surf)** runs both on real hardware, and moves the data.
 
-> **Status:** being designed. There is no code yet, and nothing here is safe to wear.
+> **Status:** just started, and nothing here is safe to wear. It finds steps and the angle of the ankle from two IMUs, so far only on a
+> made-up leg. The first test on recorded people is next.
+
+## What is in here
+
+| Folder | What it is for |
+| --- | --- |
+| [`crates/outrigger`](crates/outrigger) | Gait events and the angle of the ankle, for chips and computers |
+| [`recordings`](recordings) | Runs that on recorded people, and says how good it is |
+| [`tools`](tools) | Turns an open dataset of 22 people into plain files |
+| [`docs/plans`](docs/plans) | What is being built now |
+
+## Try it on people
+
+Get the dataset and convert it, as [`tools`](tools) says. Then:
+
+```sh
+cargo run --release --bin steps -- data
+```
+
+This prints how many heel strikes were found for each person, how far off they are, how soon they were noticed, and the error of the ankle's
+angle.
 
 New work goes to the `dev` branch through pull requests.
 
