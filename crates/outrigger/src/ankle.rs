@@ -29,7 +29,7 @@
 
 use trimline::{
     imu::{GRAVITY, Imu},
-    nalgebra::{Matrix3, UnitQuaternion, Vector3},
+    nalgebra::{ComplexField, Matrix3, RealField, UnitQuaternion, Vector3},
     skeg::{Controller, Elapsed},
 };
 
@@ -105,7 +105,7 @@ impl FindHinge {
 
     /// Watches one reading of foot and shank, taken at the same time. It skips readings that make no sense, such as NaN.
     pub fn add(&mut self, [foot, shank]: &[Imu<f32>; 2]) {
-        let sane = |imu: &Imu<f32>| imu.gyro.iter().chain(&imu.accel).all(|x| x.is_finite());
+        let sane = |imu: &Imu<f32>| imu.gyro.iter().chain(&imu.accel).all(ComplexField::is_finite);
         if !(sane(foot) && sane(shank)) {
             return;
         }
@@ -285,12 +285,13 @@ fn turned(axis: &Vector3<f32>, before: &Vector3<f32>, now: &Vector3<f32>) -> f32
     // If it turns one way, up seems to turn the other way.
     let sin = axis.dot(&now.cross(before));
     let cos = before.dot(now) - before.dot(axis) * now.dot(axis);
-    sin.atan2(cos)
+    RealField::atan2(sin, cos)
 }
 
 /// The same angle from -π to π.
 fn wrap(angle: f32) -> f32 {
-    angle.sin().atan2(angle.cos())
+    let (sin, cos) = ComplexField::sin_cos(angle);
+    RealField::atan2(sin, cos)
 }
 
 impl Controller for JointAngle {
@@ -302,7 +303,7 @@ impl Controller for JointAngle {
     /// Uses a reading of both. `None` if a gyroscope or the time makes no sense, such as NaN. An accelerometer that makes no sense
     /// is not used, and only matters for the first reading.
     fn step(&mut self, [foot, shank]: &[Imu<f32>; 2], time: Elapsed<f32>) -> Option<Ankle> {
-        let sane = |imu: &Imu<f32>| imu.gyro.iter().all(|x| x.is_finite());
+        let sane = |imu: &Imu<f32>| imu.gyro.iter().all(ComplexField::is_finite);
         if !(sane(foot) && sane(shank) && time.is_valid()) {
             return None;
         }
