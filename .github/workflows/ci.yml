@@ -55,3 +55,17 @@ jobs:
       - uses: actions/checkout@v7
       - run: python3 -m venv .venv && .venv/bin/pip install numpy pandas scipy
       - run: .venv/bin/python -m unittest discover tools
+
+  # Python has to get the same torque as Rust.
+  python:
+    name: python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: cargo fmt --check && cargo clippy --locked
+        working-directory: python
+      - run: python3 -m venv .venv && .venv/bin/pip install maturin && . .venv/bin/activate && maturin develop --release --locked
+        working-directory: python
+      - run: .venv/bin/python -m unittest test_module
+        working-directory: python

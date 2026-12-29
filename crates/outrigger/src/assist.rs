@@ -57,6 +57,9 @@ pub struct Profile {
 }
 
 /// Pushes like a spring between the shank and the foot, that begins to tighten when the shank leans forward.
+///
+/// The shank leans most when the toes leave the floor. So the spring gets weaker in the last fifth of the time on the floor, and is
+/// gone at the end of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Follow {
     /// In N·m/rad.
@@ -64,6 +67,9 @@ pub struct Follow {
     /// How far the shank leans forward when it starts, in rad. This depends on where 0 is, see [`JointAngle::stand`].
     pub from: f32,
 }
+
+/// From this share of the time on the floor, [`Follow`] lets go.
+const FADE: f32 = 0.8;
 
 /// Whether the foot can push against the floor, in a step that is like the last ones.
 fn can_push(gait: &Gait) -> Option<f32> {
@@ -90,9 +96,11 @@ impl Law for Profile {
 impl Law for Follow {
     fn torque(&self, gait: &Gait, ankle: &Ankle) -> f32 {
         // A person who stands can lean forward, too. Only a step counts.
-        can_push(gait).map_or(0.0, |_| {
-            (self.stiffness * (-ankle.shank_tilt - self.from)).max(0.0)
-        })
+        let Some(stance) = can_push(gait) else {
+            return 0.0;
+        };
+        let fade = ((1.0 - stance) / (1.0 - FADE)).clamp(0.0, 1.0);
+        (self.stiffness * (-ankle.shank_tilt - self.from)).max(0.0) * fade
     }
 }
 

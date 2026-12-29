@@ -1,0 +1,163 @@
+//! The controllers of `outrigger`, for simulators in Python.
+//!
+//! An IMU reading is a list of six numbers: how fast it turns around x, y and z in rad/s, and what pushes along them in m/s².
+
+use outrigger::{
+    ankle::{Ankle, FindHinge, Hinge},
+    assist::{Assist, Follow, Law, Profile, Rest},
+    limits::Limits,
+    steps::{Gait, Phase},
+};
+use pyo3::{exceptions::PyValueError, prelude::*};
+use trimline::{
+    imu::Imu,
+    nalgebra::Vector3,
+    skeg::{Controller, Elapsed},
+};
+
+fn imu([a, b, c, x, y, z]: [f32; 6]) -> Imu<f32> {
+    Imu {
+        gyro: Vector3::new(a, b, c),
+        accel: Vector3::new(x, y, z),
+    }
+}
+
+/// Any of the laws, chosen while it runs.
+enum Any {
+    Rest,
+    Profile(Profile),
+    Follow(Follow),
+}
+
+impl Law for Any {
+    fn torque(&self, gait: &Gait, ankle: &Ankle) -> f32 {
+        match self {
+            Self::Rest => Rest.torque(gait, ankle),
+            Self::Profile(law) => law.torque(gait, ankle),
+            Self::Follow(law) => law.torque(gait, ankle),
+        }
+    }
+}
+
+/// Finds out how the IMUs sit, while somebody walks.
+#[pyclass]
+#[derive(Default)]
+struct Fitting(FindHinge);
+
+#[pymethods]
+impl Fitting {
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Watches one reading of foot and shank.
+    fn add(&mut self, foot: [f32; 6], shank: [f32; 6]) {
+        self.0.add(&[imu(foot), imu(shank)]);
+    }
+
+    /// Four directions, each as three numbers: the hinge as foot and shank see it, and up as they do. `None` if this was no walking.
+    fn hinge(&self) -> Option<[[f32; 3]; 4]> {
+        let Hinge {
+            on_foot,
+            on_shank,
+            foot_up,
+            shank_up,
+        } = self.0.hinge()?;
+        Some([on_foot, on_shank, foot_up, shank_up].map(Into::into))
+    }
+}
+
+/// An exoskeleton for one ankle, from the readings to the torque.
+#[pyclass]
+struct Exo {
+    assist: Assist<Any>,
+    /// What came out last.
+    #[pyo3(get)]
+    phase: &'static str,
+    /// In s, or `None` without a step.
+    #[pyo3(get)]
+    since_strike: Option<f32>,
+    /// From 0 to 1, or `None` in the air.
+    #[pyo3(get)]
+    stance: Option<f32>,
+    /// Of the ankle, in rad.
+    #[pyo3(get)]
+    angle: Option<f32>,
+    /// In rad.
+    #[pyo3(get)]
+    shank_tilt: Option<f32>,
+}
+
+#[pymethods]
+impl Exo {
+    /// `hinge` comes from `Fitting`. `law` is `rest`, `profile` with torque, start, peak and end, or `follow` with stiffness and tilt.
+    /// `limits` are the strongest torque, the average one, seconds to warm up, and the fastest change in N·m/s.
+    #[new]
+    fn new(hinge: [[f32; 3]; 4], law: &str, numbers: Vec<f32>, limits: [f32; 4]) -> PyResult<Self> {
+        let law = match (law, numbers.as_slice()) {
+            ("rest", []) => Any::Rest,
+            ("profile", &[torque, start, peak, end]) => Any::Profile(Profile {
+                torque,
+                start,
+                peak,
+                end,
+            }),
+            ("follow", &[stiffness, from]) => Any::Follow(Follow { stiffness, from }),
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "no law {law} with {} numbers",
+                    numbers.len()
+                )));
+            }
+        };
+        let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
+        let [strongest, average, seconds, rate] = limits;
+        let hinge = Hinge {
+            on_foot,
+            on_shank,
+            foot_up,
+            shank_up,
+        };
+        let limits = Limits {
+            strongest,
+            average,
+            seconds,
+            rate,
+        };
+        Ok(Self {
+            assist: Assist::new(hinge, law, limits),
+            phase: "unknown",
+            since_strike: None,
+            stance: None,
+            angle: None,
+            shank_tilt: None,
+        })
+    }
+
+    /// Uses a reading of foot and shank, so many s after the last one. Gives the torque that pushes the toes down, in N·m.
+    fn step(&mut self, foot: [f32; 6], shank: [f32; 6], seconds: f32) -> PyResult<f32> {
+        let imus = [imu(foot), imu(shank)];
+        let command = self.assist.step(&imus, Elapsed::seconds(seconds));
+        let command =
+            command.ok_or_else(|| PyValueError::new_err(format!("{seconds} s is no time")))?;
+        self.phase = match command.gait.map(|gait| gait.phase) {
+            None | Some(Phase::Unknown) => "unknown",
+            Some(Phase::Swing) => "swing",
+            Some(Phase::HeelStrike) => "heel strike",
+            Some(Phase::Flat) => "flat",
+            Some(Phase::HeelOff) => "heel off",
+        };
+        self.since_strike = command.gait.and_then(|gait| gait.since_strike);
+        self.stance = command.gait.and_then(|gait| gait.stance);
+        self.angle = command.ankle.map(|ankle| ankle.angle);
+        self.shank_tilt = command.ankle.map(|ankle| ankle.shank_tilt);
+        Ok(command.torque)
+    }
+}
+
+#[pymodule]
+fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<Fitting>()?;
+    module.add_class::<Exo>()
+}

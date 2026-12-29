@@ -91,6 +91,17 @@ fn follow_is_a_spring_that_starts_late() {
 }
 
 #[test]
+fn follow_lets_go_before_the_toes_leave_the_floor() {
+    let torque = |stance| {
+        let (gait, ankle) = at(Phase::HeelOff, Some(stance), -0.45);
+        FOLLOW.torque(&gait, &ankle)
+    };
+    assert!((torque(0.8) - 24.0).abs() < 1e-4);
+    assert!((torque(0.9) - 12.0).abs() < 1e-3);
+    assert_eq!(torque(1.0), 0.0);
+}
+
+#[test]
 fn nothing_pushes_unless_the_foot_is_flat_or_the_heel_is_up() {
     for phase in [Phase::Unknown, Phase::Swing, Phase::HeelStrike] {
         let (gait, ankle) = at(phase, Some(0.85), -0.4);

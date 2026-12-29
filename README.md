@@ -8,19 +8,24 @@ It builds on a family of libraries:
 - **[Trimline](https://github.com/ChanceCuddeback/Trimline)** adds bodies in space and their sensors.
 - **[Surf](https://github.com/ChanceCuddeback/Surf)** runs both on real hardware, and moves the data.
 
-> **Status:** just started, and nothing here is safe to wear. It finds steps and the angle of the ankle from two IMUs, so far only on a
-> made-up leg. The first test on recorded people is next.
+> **Status:** just started, and nothing here is safe to wear. It helps the ankle of a simulated person to push off, from two IMUs. No real
+> sensor, motor or person was involved yet.
 
 ## What is in here
 
 | Folder | What it is for |
 | --- | --- |
-| [`crates/outrigger`](crates/outrigger) | Gait events and the angle of the ankle, for chips and computers |
+| [`crates/outrigger`](crates/outrigger) | Gait events, the angle of the ankle, how much to push, and limits of the motor. For chips and computers |
+| [`python`](python) | The same code in Python, on a simulated person in MyoAssist |
 | [`recordings`](recordings) | Runs that on recorded people, and says how good it is |
 | [`tools`](tools) | Turns an open dataset of 22 people into plain files |
 | [`docs/plans`](docs/plans) | What is being built now |
 
-## Try it on people
+## Try it on a simulated person
+
+See [`python`](python). It needs MyoAssist.
+
+## Try it on recorded people
 
 Get the dataset and convert it, as [`tools`](tools) says. Then:
 

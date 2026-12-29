@@ -7,6 +7,7 @@ Control of exoskeletons in Rust, for several devices. It builds on [Skeg](https:
 
 - **`crates/outrigger`** knows about legs and steps: gait events, controllers, limits. It is `no_std`, and has no heap and no `unsafe`.
 - **`recordings`** runs it on recorded people, on a computer. **`tools`** turns the dataset into plain files.
+- **`python`** makes the controllers a Python module, and puts them on a simulated person in MyoAssist. MyoAssist itself never gets changed.
 - **Math that fits any system goes into Skeg**, bodies in space and their sensors into Trimline, moving data into Surf.
 - **Numbers of a particular device** stay out of the library.
 
@@ -29,6 +30,7 @@ cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 cargo build --release -p outrigger --target thumbv7em-none-eabihf
 python -m unittest discover tools
+cd python && maturin develop --release && python -m unittest test_module
 ```
 
 ## Branches
