@@ -26,6 +26,19 @@ python -m bench.compare
 Both legs carry the first device: a guess of 1.5 kg on each, with friction in the motor and a delay of 4 ms. The files in `bench/walkers` are
 walkers that learned to walk with it.
 
+## What came out so far
+
+On December 29, 2026, level ground, 25 s, motors on both legs. Each walker had 12 rounds of `bench.tune` to get used to its controller.
+
+| Controller | Calf's own peak torque | Calf effort | All muscles for each m | Motor (RMS) |
+| --- | --- | --- | --- | --- |
+| Motors off | 1.65 N·m/kg | | | 0 |
+| Timed push, 20 N·m | +1 % | +2 % | -6 % | 5.8 N·m |
+| Energy shaping, 15 % | -16 % | -29 % | -6 % | 7.8 N·m |
+
+This is one run each, and nobody searched for the best timing of the push. **Without** getting used to it, the walker falls with 10 % of
+energy shaping or more, and at 1.45 m/s with every controller.
+
 ## Train the energy shaping
 
 `bench/shaping.txt` has the numbers of the [energy shaping](../crates/outrigger/src/shaping.rs), first those for the stance, then those for the
