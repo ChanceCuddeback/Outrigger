@@ -113,9 +113,8 @@ class ForceSensors:
             if heel not in bodies and toes not in bodies:
                 continue
             mujoco.mj_contactForce(model, data, i, force)
-            # Rarely, MuJoCo has no number for a contact that has just begun.
-            if not np.isfinite(force[0]):
-                continue
+            if not 0 <= force[0] < 1e5:
+                raise RuntimeError(f"a contact cannot push with {force[0]} N, so contacts and forces do not belong together")
             # Between two sensors, both feel a part of it.
             place = np.clip(turn[:, 0] @ (contact.pos - origin) - ANKLE, PLACES[0], PLACES[-1])
             at = min(int((place - PLACES[0]) / (PLACES[1] - PLACES[0])), len(PLACES) - 2)
@@ -198,6 +197,11 @@ class Walker(myoLeg_reflex):
         for _ in range(round(self.env.dt / seconds)):
             row = [data.time, data.joint("pelvis_tx").qvel[0]]
             if self.sensors:
+                # After a step, the contacts and their forces do not belong together anymore, and can be anything. So work them out
+                # anew, without changing where the next step starts from.
+                start = data.qacc_warmstart.copy()
+                mujoco.mj_forward(model, data)
+                data.qacc_warmstart[:] = start
                 mujoco.mj_rnePostConstraint(model, data)
             for side in SIDES:
                 foot, shank, insole = [0.0] * 6, [0.0] * 6, [0.0] * len(PLACES)

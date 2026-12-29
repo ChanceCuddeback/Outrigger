@@ -65,7 +65,7 @@ impl Default for Settings {
             leak: 1e-2,
             fastest: 8.0,
             air: 2.0,
-            floor: 1e-2,
+            floor: 1e-3,
         }
     }
 }

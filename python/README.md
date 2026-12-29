@@ -14,6 +14,7 @@ pip install maturin
 maturin develop --release
 export MYOASSIST=../../myoassist
 python -m bench.compare
+python -m unittest test_module test_bench
 ```
 
 | Command | What it does | How long |
@@ -35,16 +36,18 @@ On December 29, 2026, level ground, motors on both legs, 60 s. Each walker had 1
 | --- | --- | --- | --- | --- |
 | Motors off | 1.64 N·m/kg | | | 0 |
 | Timed push, 20 N·m | +1 % | +3 % | -6 % | 5.8 N·m |
-| Energy shaping, 15 %, two IMUs | -14 % | -27 % | -4 % | 5.7 N·m |
-| The same with an insole, 15 % | -14 % | -25 % | -4 % | 5.7 N·m |
+| Energy shaping, 15 %, two IMUs | -15 % | -28 % | -4 % | 6.0 N·m |
+| The same with an insole, 15 % | -13 % | -23 % | -4 % | 5.4 N·m |
 
 This is one run each, and nobody searched for the best timing of the push. An earlier walk with the timed push fell after 31 s, with other
 noise. **Without** getting used to it, the walker often falls with any controller, above all on slopes.
 
-**The insole made no difference here.** Trained on five walks (three speeds, 2° up and down), both fit a walk that was left out equally well:
-an error of 0.12 N·m/kg on average, with the best price for the force terms. With a lower price, the insole fits the known walks better and new ones
-worse. This does not say that an insole is useless. The foot of this walker touches the floor at four or five points only, and there are no
-stairs, for which the lab needed it.
+**On level ground, the insole makes little difference. For walks that it has not seen, it halves the error.** Both were trained on five walks:
+three speeds, and 2° up and down. Each walk was left out once, and the error there is 0.11 N·m/kg on average with two IMUs, and 0.05 with the
+insole. Even without any training, the force of the floor times its distance to the ankle is within 0.12 to 0.17 N·m/kg of the calf's torque.
+
+> Commit `bf5386f` said that the insole made no difference. That was wrong. The simulated insole read forces that did not belong to the
+> contacts, up to 680 000 N. `test_bench.py` guards against that now.
 
 ## Train the energy shaping
 
