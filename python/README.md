@@ -27,41 +27,46 @@ python -m unittest test_module test_course
 On December 29, 2026, with motors on both legs. *Shape* says how much the torque of the motor looks like what the ankle has to hold: 1 is the
 same shape. *Effort* is the average of the squared torque of the calf, compared to walking without help. Nobody fell.
 
-| Ground | PJMC | Timed push | Reactive | All-knowing |
-| --- | --- | --- | --- | --- |
-| Level | 0.93, -26 % | 0.34, -7 % | 0.94, -26 % | 0.98, -30 % |
-| Level, fast | 0.90, -28 % | 0.32, -7 % | 0.91, -28 % | 0.98, -33 % |
-| 6° up | 0.96, -23 % | 0.58, -14 % | 0.97, -25 % | 0.99, -27 % |
-| 6° down | 0.95, -27 % | 0.30, -6 % | 0.96, -27 % | 0.99, -29 % |
-| Stairs up | 0.97, -24 % | 0.59, -15 % | 0.98, -26 % | 0.99, -27 % |
-| Stairs down | 0.94, -23 % | 0.47, -11 % | 0.95, -25 % | 0.98, -27 % |
-| Over logs | 0.97, -25 % | 0.50, -14 % | 0.97, -27 % | 0.99, -28 % |
-| Stop and go | 0.93, -24 % | 0.26, -4 % | 0.95, -26 % | 0.99, -29 % |
+| Ground | PJMC | Timed push | Reactive, physics alone | Reactive | All-knowing |
+| --- | --- | --- | --- | --- | --- |
+| Level | 0.97, -29 % | 0.72, -18 % | 0.92, -22 % | 0.92, -21 % | 1.00, -27 % |
+| Level, fast | 0.95, -29 % | 0.62, -12 % | 0.93, -24 % | 0.94, -23 % | 0.99, -25 % |
+| 6° up | 0.97, -28 % | 0.70, -17 % | 0.98, -26 % | 0.99, -24 % | 1.00, -26 % |
+| 6° down | 0.97, -30 % | 0.69, -16 % | 0.98, -25 % | 0.98, -24 % | 1.00, -26 % |
+| Stairs up | 0.98, -30 % | 0.64, -13 % | 0.99, -25 % | 0.99, -24 % | 1.00, -26 % |
+| Stairs down | 0.98, -31 % | 0.63, -13 % | 0.99, -26 % | 0.99, -25 % | 1.00, -27 % |
+| Over logs | 0.98, -30 % | 0.52, -13 % | 0.99, -26 % | 0.99, -25 % | 1.00, -27 % |
+| Stop and go | 0.97, -30 % | 0.39, -7 % | 0.98, -26 % | 0.98, -25 % | 1.00, -27 % |
 
 - **PJMC** (proportional joint moment control, as in OpenExo) multiplies the push of the toes with a number. That is hard to beat here. The reactive
-  controller is as good or slightly better on every ground, and needs no setpoint that fits the person.
-- **The all-knowing** one gets the true torque of the ankle and has no limit on how fast it changes. So it is what better sensors and a faster
-  motor could still bring: 1 to 5 % less effort.
-- **Being late costs most.** With a motor that may only change by 500 N·m/s instead of 1500, the shape on fast level ground was 0.85.
-- **The correction that was learned is hardly worth it.** It makes the error of the torque 4 to 17 % smaller on people and grounds that it has never seen.
-  In the table, that changes nothing.
+  controller has the better shape on slopes, stairs and logs, and the worse one on level ground, where false alarms cost it. PJMC takes more off
+  the calf, but its motor also works 15 to 30 % harder.
+- **The all-knowing** one gets the true torque of the ankle and has no limit on how fast it changes.
+- **The correction that was learned is not worth it.** It makes the error of the torque 8 to 18 % smaller on people and grounds that it has never
+  seen. In the table, that changes nothing.
+
+> An earlier version of this table had a person whose push went back and forth under the flat foot, and who hopped when the heel came up. Real
+> people do neither. Now the ankle has one smooth hump in each step, which is highest at 1.2 to 1.7 N·m/kg.
 
 It lets go when a sensor breaks. This is for one sensor of the right leg, on all grounds and people:
 
 | Broken | Noticed | After, in the middle and at most |
 | --- | --- | --- |
-| Nothing | 0 % | no false alarm in 24 walks |
+| **Nothing** | **17 %** | false alarms in 4 of 24 walks |
 | Insole unplugged | 100 % | at once |
-| Encoder stuck, or slipped by 15° | 100 % | 0.1 s, 0.3 s |
+| Encoder stuck, or slipped by 15° | 100 % | 0.1 s, 0.9 s |
 | Foot IMU stuck | 100 % | 0.3 s, 0.8 s |
 | Insole reads 0 | 100 % | 0.4 s, 1.2 s |
 | Insole stuck | 100 % | 0.8 s, 1.1 s |
-| Toe cells dead | 100 % | 0.8 s, 5.5 s |
-| Insole reads double | 100 % | 0.8 s, 4.3 s |
-| Insole reads half | 100 % | 2.0 s, 6.7 s |
-| Shank IMU slipped by 25° | 100 % | 3.9 s, 5.7 s |
-| **Foot IMU slipped by 25°** | **79 %** | 5.8 s, 7.3 s |
-| **Heel cells dead** | **0 %** | never |
+| Toe cells dead | 100 % | 0.7 s, 5.5 s |
+| Insole reads double | 100 % | 0.9 s, 4.3 s |
+| Insole reads half | 100 % | 2.3 s, 6.7 s |
+| Shank IMU slipped by 25° | 100 % | 3.1 s, 4.6 s |
+| **Foot IMU slipped by 25°** | **75 %** | 5.3 s, 9.1 s |
+| **Heel cells dead** | **not noticed** | as often as false alarms |
+
+The false alarms are on level ground. The tilt by the shank's own IMU is off by about 12° there, and the check takes that for a slip. The torque does
+not depend on it.
 
 The fit check (`course.fit`) found the slack of the cuff within 0.1°, its stiffness within 3 %, and the friction within 0.15 N·m. The cuff in the
 simulation is as simple as the check thinks it is. A real one is not.
@@ -70,9 +75,10 @@ simulation is as simple as the check thinks it is. A real one is not.
 
 - **It shows** whether the estimate of the torque holds on ground that nobody tuned it for, and whether it notices broken sensors.
 - **It does not show that people save effort.** This person makes exactly the torque that is left, 50 ms later. A real one may not.
-- The person follows a plan and has no muscles. A small aid holds the balance: a force of up to 8 % of the weight on the trunk, and a moment.
-- The torque of its ankle jumps more than that of people, above all when the other foot lands. On stairs down, the heaviest person hits the floor with 8
-  times the weight for a moment.
+- The person follows a plan and has no muscles. An aid on the trunk holds the balance: a force of up to 8 % of the weight, and a moment of up to 25 %
+  of the weight times 1 m, in place of arms and hips that turn.
+- It walks with bent knees, about 40° on level ground while one leg carries. In people, that is much less.
+- Where the push of the floor is under the foot follows a guess of how people do it, by time. It does not come out of the walk by itself.
 - It walks in a plane. Nothing rolls to the side, and nobody turns.
 - The sensors have noise, offsets, and errors of up to 15 % for each force sensor. They do not creep, get warm, or slide around in a shoe.
 

@@ -20,9 +20,24 @@ from scipy.optimize import nnls
 from course.person import CELLS, GRAVITY, SIDES, Body, Exo, beyond, model
 
 DT = 0.002
-AID = 0.08  # of the weight, and of the weight times 1 m, for balance
+AID = 0.08  # of the weight, for balance
+# Of the weight times 1 m. People swing their arms and turn their hips against the swing of the legs. This person has neither. With less, the
+# trunk falls backwards on a fast walk, or the push of the floor has to go back and forth under the foot, which it does not in people.
+TURN = 0.25
 BOTH = 0.13  # s that both feet are on the floor in each step
 DOWN = 0.10  # s until the foot is flat after it touched the floor
+# How far the push of the floor has come from heel to ball, as shares of the time that one foot carries. A guess after what people do: it goes
+# forward without a stop.
+ROLL = ((0.15, 0.30), (0.55, 0.60), (0.85, 0.88))
+LOW = (0.24, 0.08)  # s, for how long the hips are low around each moment when the feet are far apart, and how smoothly
+LONGEST = 0.985  # no leg gets longer than this share of its length
+# How soon the swinging knee is stopped before it is straight, in s, how hard, and how much that counts. Too much of it lifts the person.
+KNEE = (0.02, 15.0, 0.3)
+# How much it counts that a foot in the air follows its path, and that the body follows its height. People rather miss the first.
+SWINGS, HEIGHT = 1.5, 6.0
+STEADY = 0.005  # how much it counts that the pushes of the floor change smoothly
+FOLLOW = 5.0  # how much it counts that the push is where it should be
+UPRIGHT = 0.6  # how much it counts that the trunk stays upright
 HANG = 0.6  # rad that the toes hang down in the air
 BENT = np.radians(70)  # no ankle bends further. If it does, the person has tripped
 STAND = 2.0  # s of standing at the start and at the end
@@ -45,11 +60,13 @@ class Plan:
     touch: dict  # for each side: whether heel and ball are on the floor
     mass: np.ndarray  # x and z of the center of mass
     share: np.ndarray  # how much of the weight the right foot should carry
+    push: np.ndarray  # x of where the floor should push
 
 
 def plan(body, course, height):
     """`height` is that of the center of mass while standing."""
     ankle, heel, ball = body.ankle, body.heel, body.ball
+    random = np.random.default_rng(len(course.steps))  # No two steps roll in the same way.
     # The first two are where the person stands.
     holds = {"r": [(0.0, 0.0, 0.0, 0.0, 0.0)], "l": [(0.0, 0.0, 0.0, 0.0, 0.0)]}
     t, side, order = STAND, "r", []
@@ -137,6 +154,13 @@ def plan(body, course, height):
         marks.append((landed, x + reach, z + np.sin(slope) * reach, 1 - first))
         begin = (heel + 0.03 if step.land > 0 else ball - 0.03) * np.cos(step.slope)
         marks.append((landed + BOTH, step.x + begin, step.z, first))
+        # From there it goes forward all the time, fast at first. The other foot lands later.
+        if i + 1 < len(order):
+            leaves = order[i + 1][0] - 0.16
+            differs = body.roll + random.uniform(-0.07, 0.07)
+            for when, far in ROLL if step.land > 0 else ():
+                along = (heel + min(far + differs, 1.0) * (ball - heel)) * np.cos(step.slope)
+                marks.append((landed + BOTH + when * (leaves - landed - BOTH), step.x + along, step.z + np.tan(step.slope) * along, first))
         where[foot] = (step.x, step.z, step.slope)
     marks += [(t + 0.5, end.x + middle, end.z, 0.5), (time[-1], end.x + middle, end.z, 0.5)]
     at = np.array([mark[0] for mark in marks])
@@ -149,7 +173,7 @@ def plan(body, course, height):
     over = over - gaussian_filter1d(lower, 0.1 / DT, mode="nearest") * (0.03 + course.hips)
     # No leg may have to be straight. So the hips dip where the feet are far apart. That changes the way forward a bit, so do it twice.
     hips = height - body.thigh - body.shank - ankle
-    longest = 0.985 * (body.thigh + body.shank)
+    longest = LONGEST * (body.thigh + body.shank)
     for _ in range(3):
         lift = np.gradient(np.gradient(over, DT), DT)
         # The one way of the center of mass that does not run away: x - h x'' = push.
@@ -163,8 +187,8 @@ def plan(body, course, height):
             apart = np.minimum(abs(ahead - 0.02 - feet[side][:, 0]), 0.95 * longest)
             high = np.minimum(high, feet[side][:, 1] + np.sqrt(longest**2 - apart**2) + hips)
         dip = np.minimum(high - over, 0)
-        over = over + gaussian_filter1d(minimum_filter1d(dip, round(0.24 / DT)), 0.08 / DT, mode="nearest")
-    return Plan(time, feet, touch, np.stack([ahead, over], 1), share)
+        over = over + gaussian_filter1d(minimum_filter1d(dip, round(LOW[0] / DT)), LOW[1] / DT, mode="nearest")
+    return Plan(time, feet, touch, np.stack([ahead, over], 1), share, push)
 
 
 @dataclasses.dataclass
@@ -190,6 +214,7 @@ class Run:
         # In m in front of the ankle.
         self.places = np.linspace(self.body.heel + 0.005, self.body.ball + 0.005, CELLS)
         self.controllers, self.true = {}, {}
+        self.before = {}  # what the floor and the aid did in the last moment
         self.poses = []
         names = ["x", "z", "lean", *(f"{joint}_{s}" for s in SIDES for joint in ("hip", "knee", "ankle"))]
         self.human = [self.model.joint(name).dofadr[0] for name in names]
@@ -251,7 +276,7 @@ class Run:
             return path[k], (path[k + 1] - path[k - 1]) / (2 * DT), (path[k + 1] - 2 * path[k] + path[k - 1]) / DT**2
 
         jac, turn, dot = np.zeros((3, nv)), np.zeros((3, nv)), np.zeros((3, nv))
-        edges, columns = [], []
+        edges, columns, places, names = [], [], [], []
         for s, side in enumerate(SIDES):
             body = m.body(f"foot_{side}").id
             ankle = d.body(f"foot_{side}").xpos.copy()
@@ -263,7 +288,7 @@ class Run:
             now = np.array([ankle[0], ankle[2], pitch])
             full = np.stack([jac[0], jac[2], -turn[1]])
             stiff = 500.0 if plan.touch[side][min(n, len(plan.time) - 1)].any() else 900.0
-            task(full, np.array([*(dot @ d.qvel)[[0, 2]], 0.0]), push + 2 * np.sqrt(stiff) * (speed - full @ d.qvel) + stiff * (goal - now), 4.0)
+            task(full, np.array([*(dot @ d.qvel)[[0, 2]], 0.0]), push + 2 * np.sqrt(stiff) * (speed - full @ d.qvel) + stiff * (goal - now), 4.0 if plan.touch[side][min(n, len(plan.time) - 1)].any() else SWINGS)
             carries = max(plan.share[min(n, len(plan.time) - 1)] if side == "r" else 1 - plan.share[min(n, len(plan.time) - 1)], 0.02)
             for on, place in zip(plan.touch[side][min(n, len(plan.time) - 1)], (self.body.heel, self.body.ball)):
                 if on:
@@ -274,25 +299,27 @@ class Run:
                     for side_ in (0.6, -0.6):
                         edges.append(up + side_ * along)
                         columns.append((jac[[0, 2]].T @ edges[-1], carries))
+                        names.append((side, place, side_))
+                        places.append((point[0] - plan.push[min(n, len(plan.push) - 1)]) * edges[-1][1])
         lean, rate = d.qpos[self.where["lean"]], d.qvel[self.human[2]]
         row = np.zeros(nv)
         row[self.human[2]] = 1
-        task(row, 0.0, 150 * (0.06 - lean) - 25 * rate, 0.6)
+        task(row, 0.0, 150 * (0.06 - lean) - 25 * rate, UPRIGHT)
         com = np.zeros((3, nv))
         mujoco.mj_jacSubtreeCom(m, d, com, 1)
         goal, speed, push = change(plan.mass)
         at, moves = d.subtree_com[1][[0, 2]], com[[0, 2]] @ d.qvel
-        for k, (gain, damp, weight) in enumerate(((30.0, 11.0, 1.5), (80.0, 18.0, 2.0))):
+        for k, (gain, damp, weight) in enumerate(((30.0, 11.0, 1.5), (80.0, 18.0, HEIGHT))):
             task(com[2 * k], 0.0, push[k] + damp * (speed[k] - moves[k]) + gain * (goal[k] - at[k]), weight)
         for s, side in enumerate(SIDES):
             # A knee that is nearly straight has to bend again, or the leg gets stuck.
             knee = self.human[4 + 3 * s]
             bent, rate = d.qpos[self.where[f"knee_{side}"]], d.qvel[knee]
-            close = np.clip((0.30 + min(0.0, rate) * -0.04 - bent) / 0.2, 0, 1)
+            close = np.clip((0.30 + min(0.0, rate) * -KNEE[0] - bent) / 0.2, 0, 1)
             if close > 0 and not plan.touch[side][min(n, len(plan.time) - 1)].any():
                 row = np.zeros(nv)
                 row[knee] = 1
-                task(row, 0.0, 300 * (0.25 - bent) - 30 * rate, 1.2 * close)
+                task(row, 0.0, 300 * (0.25 - bent) - KNEE[1] * rate, KNEE[2] * close)
             # The frame goes along with the shank.
             row = np.zeros(nv)
             row[self.frame[s]] = row[self.human[5 + 3 * s]] = 1
@@ -313,9 +340,18 @@ class Run:
         solve = np.linalg.pinv(left.T @ left + 1e-9 * np.eye(nv)) @ left.T
         keep = np.eye(len(left)) - left @ solve
         calm = np.diag([5e-3 if carries is None else 1e-3 / np.sqrt(carries) for _, carries in columns])
-        force = nnls(np.vstack([keep @ floor, calm]), np.concatenate([keep @ right, np.zeros(len(columns))]))[0]
+        # While one foot carries, the push belongs where the plan has it, so that the ankle works like that of a person. While the load goes
+        # from one foot to the other, that would make the person trip.
+        alone = sum(plan.touch[side][min(n, len(plan.time) - 1)].any() for side in SIDES) == 1
+        rolls = FOLLOW * alone * np.array([[*places, 0, 0, 0, 0]]) / self.weight
+        # Muscles do not change what they do from one moment to the next. A foot that has just touched down begins with nothing.
+        names += ["+force", "-force", "+turn", "-turn"]
+        steady = STEADY * np.eye(len(names))
+        before = np.array([self.before.get(name, 0.0) for name in names])
+        force = nnls(np.vstack([keep @ floor, calm, rolls, steady]), np.concatenate([keep @ right, np.zeros(len(columns) + 1), steady @ before]))[0]
         most = AID * self.weight * GRAVITY
-        force[-4:] = np.minimum(force[-4:], most)
+        force[-4:] = np.minimum(force[-4:], [most, most, TURN * self.weight * GRAVITY, TURN * self.weight * GRAVITY])
+        self.before = dict(zip(names, force))
         self.aid = np.array([force[-4] - force[-3], force[-2] - force[-1]])
         moved = solve @ (right - floor @ force)
         torque = inertia @ moved + d.qfrc_bias - push @ force
@@ -335,6 +371,7 @@ class Run:
             d.qpos[self.where[f"hip_{side}"]], d.qpos[self.where[f"knee_{side}"]], d.qpos[self.where[f"ankle_{side}"]] = 0.1, 0.2, 0.1
             d.qpos[self.where[f"motor_{side}"]] = -0.1
         d.qpos[self.where["z"]] -= (self.body.thigh + self.body.shank) * (1 - np.cos(0.1))
+        self.before = {}
         late, felt = {s: [0.0] * round(exo.delay / DT) for s in SIDES}, {s: 0.0 for s in SIDES}
         log, self.poses = [], []
         for n in range(len(self.plan.time) if seconds is None else round(seconds / DT)):

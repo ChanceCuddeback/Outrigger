@@ -20,6 +20,7 @@ CELLS = 8
 class Body:
     mass: float = 78.0  # kg
     height: float = 1.75  # m
+    roll: float = 0.0  # how much further to the toes than others this person rolls, as a share of the way from heel to ball
 
     @property
     def thigh(self):
