@@ -274,3 +274,51 @@ device = outrigger.Reactive(fit.hinge(), places, fit.scale(), settings, [0] * 8,
 torque = device.step(foot, shank, cells, encoder, 0.002, force_of_the_other_foot)
 # Call device.stand() once, while the person stands upright. Until then, it does not push.
 ```
+
+### The smallest error that makes somebody fall
+
+Errors drawn by chance rarely hit the worst direction. `python -m checks.worst` looks for it: it finds out in which direction the toes come lower, goes that
+way until somebody falls, and takes away every error that the fall does not need. A size of 1 is one error at its limit in `checks/draws.py`. About 70 walks
+for each person. The simulation and the controller stayed as they are. December 30, 2026, with the toes back up within 0.15 s.
+
+**The weak spot is drop foot on stairs up.** The toes catch on the edge of a step, and the ankle folds. All falls here were like that.
+
+| Drop foot on stairs up | Smallest errors that still make them fall | Size | On 6 other stairs |
+| --- | --- | --- | --- |
+| Person 0 | foot 7 % heavier than the board believes, slack 1.9° instead of 1.5° | 0.23 | 1 fall |
+| Person 1 | foot 60 % heavier, slack 2.5°, friction 1.05 instead of 0.75 N·m | 1.10 | 5 falls |
+| Person 2 | foot 6 % heavier, slack 1.6° | 0.15 | 3 falls |
+
+- Without any error, none of 18 such walks ended in a fall, but in 13 of them the toes came within 2 mm of a step. So for the sizes of persons 0 and 2, it takes
+  luck, too. When foot, slack and friction are all half way to their limits, persons 0 and 2 fall every time, and person 1 never. At the limits, all do.
+- **One error alone** (drop foot, stairs up, three people): a foot that is 18 % heavier than believed, or slack of 2.5 to 2.8° instead of 1.5°, is enough for two of
+  them. Person 1 needs a foot that is 67 % heavier, and does not fall from slack. Friction only matters for one person at its limit. A soft cuff, a late motor, a late
+  distance sensor and a wrong weight, each at its limit, made nobody fall. For person 0, the length of the leg, the place of the ball, the noise and a
+  moved sensor did not either, far beyond their limits.
+- **Other grounds:** with all errors at their limits, nobody fell. At twice the limits, one person with drop foot fell going uphill. Healthy people did not
+  fall on any ground, up to three times the limits. That was one person, with the errors in the direction that is worst for drop foot, so it is no proof.
+
+**What the board could have noticed.** The toes come within 6 mm of the floor while the leg still swings forward (`Watch.low_toes`). It takes the distance sensor
+and the gyroscope of the shank. That came before 161 of 163 falls, for 9 of 10 at least 1.5 s before, so mostly one step or more. In 30 walks on other grounds, drawn by chance, it
+never came. On stairs up it came in 2 of 6, and in 124 of 130 walks that were close to a fall but had none. So it says that the toes are too low, and not that
+somebody is about to fall. Trust does not help: it was low before 8 of 163 falls. The angle of the ankle only shows it 0.05 s before.
+
+**Which settings of the lift are safe.** Falls with drop foot on stairs up, six walks each, and falls of healthy walkers in MyoAssist, three walks each:
+
+| Toes back within | Stairs up, no errors | Stairs up, foot, slack and friction half way to their limits | MyoAssist, two walkers that never had a lift |
+| --- | --- | --- | --- |
+| 0.08 s | 0 | 0 | – |
+| 0.10 s | 0 | 0 | 3, – |
+| 0.12 s | 0, 6 mm left | 0, but they touch | **3, 3** |
+| 0.13 s | 0, 5 mm left | 3 | 2, – |
+| 0.14 s | 0, 2 to 4 mm left | 4 | 0, 0 |
+| 0.15 s | 0, about 0 to 5 mm left | persons 0 and 2 fall | 0, 0 |
+| 0.16 s | 0, 0 to 2 mm left | 4 | – |
+| 0.18 s | 1 of 1 | 1 of 1 | 0, – |
+
+- **Safe: 0.14 to 0.15 s, and that is narrow.** A softer spring lets the toes catch, and a stiffer one threw a walker in MyoAssist that was not used to it.
+- What counts is the stiffness, so a wrong inertia of the foot does the same as another time. In MyoAssist, one walker fell in 2 of 3 walks when the board believed in a foot
+  25 % heavier than it is, and at once with 50 %. Another one did not mind. So the foot has to be known to about 10 to 15 % before the time can be made shorter.
+- The share of the push from 0 to 0.3 did not decide about falls. It was tested with 0.12 s and errors half way to their limits. On stairs up, people with drop foot fell in 1
+  of 2 walks without a push and in 2 of 2 with 0.3, because at that setting the toes touch anyway.
+- With a weak shin, MyoAssist does not tell the times apart: 0 to 2 of 3 walks fell with each of them.

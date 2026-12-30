@@ -20,7 +20,7 @@ import numpy as np
 
 from checks.draws import RANGES, Draw, put_on
 from checks.online import Recorder
-from course.people import TESTED
+from course.people import TESTED, fit
 from course.person import SIDES
 from course.walk import BENT, DT, STAND, column
 
@@ -168,7 +168,7 @@ class Watch:
         begins = round((STAND - 0.2) / DT)
         self.bend = board.encoder - np.median(board.encoder[:begins])
 
-    def low_toes(self, gap=0.004, rate=3.0):
+    def low_toes(self, gap=0.006, rate=2.0):
         """When the toes came this close to the ground, in m, while the leg still swung forward faster than this, in rad/s."""
         return self.time[(self.gap < gap) & (self.swings > rate) & (self.time > STAND + 0.5)]
 
@@ -187,3 +187,29 @@ def warned(times, fell):
         return bool(len(times))
     times = times[times < fell - DT]
     return float(fell - times[0]) if len(times) else None
+
+
+def main():
+    """`python -m checks.worst`, with grounds behind it if not only stairs up. Drop foot, three people, about 70 walks of 6 s for each."""
+    known = {person: fit(person) for person in TESTED}
+    for course in sys.argv[1:] or ["stairs up"]:
+        for person in TESTED:
+            judge = judge_for(course, person, True, known)
+            found = search(judge, len(RANGES))
+            if not found.fell:
+                print(f"{course}, person {person}: no fall within the limits, after {found.tries} walks", flush=True)
+                continue
+            left = simpler(judge, found.point)
+            left = left * edge(judge, left)
+            draw = Draw(course, person, True, tuple(left), 5000)
+            errors = ", ".join(f"{name} {draw.value(name):.3g} instead of {RANGES[name][1]:.3g}" for name, x in zip(RANGES, left) if x)
+            fell, _, _, boards = walk(draw, known)
+            ahead = warned(Watch(boards["r"]).low_toes(), fell)
+            notice = "no warning" if ahead is None else f"the board could have warned {ahead:.1f} s before"
+            # The same errors on other steps, to see whether it was bad luck.
+            again = sum(judge_for(course, person, True, known, seed)(left)[0] for seed in range(6100, 6106))
+            print(f"{course}, person {person}: falls with errors of size {draw.size():.2f}: {errors}. On {again} of 6 other stairs or grounds, too; {notice}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
