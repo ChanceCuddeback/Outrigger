@@ -162,3 +162,21 @@ fn trials_can_be_repeated() {
             .all(|trial| trial.size.abs() <= 15.0 && trial.time > 2.0)
     );
 }
+
+/// Shaking changes every number by no more than it says, the same way for the same seed, and not at all for 0.
+#[test]
+fn shaken_walkers_are_nearly_the_same() {
+    use outrigger_sim::trial::shaken;
+    let level = numbers("level.txt");
+    assert_eq!(shaken(&level, 0.0, 3), level);
+    let other = shaken(&level, 0.01, 3);
+    assert_eq!(other, shaken(&level, 0.01, 3));
+    assert_ne!(other, shaken(&level, 0.01, 4));
+    let furthest = level
+        .0
+        .iter()
+        .zip(&other.0)
+        .map(|(a, b)| (a - b).abs() / a.abs().max(1e-300))
+        .fold(0.0, f64::max);
+    assert!(furthest > 0.005 && furthest <= 0.010_000_1, "{furthest}");
+}

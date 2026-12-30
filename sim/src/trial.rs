@@ -154,6 +154,21 @@ pub fn lesson(seed: u64, count: usize, hard: f64) -> Vec<Trial> {
         .collect()
 }
 
+/// The same reflexes, start and activations, each number changed by chance by up to this share. The same `seed` gives the same ones.
+pub fn shaken(numbers: &Numbers, share: f64, seed: u64) -> Numbers {
+    let mut numbers = *numbers;
+    let mut dice = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    for number in &mut numbers.0 {
+        // xorshift
+        dice ^= dice << 13;
+        dice ^= dice >> 7;
+        dice ^= dice << 17;
+        let chance = (dice >> 11) as f64 / (1_u64 << 53) as f64;
+        *number *= 1.0 + share * (2.0 * chance - 1.0);
+    }
+    numbers
+}
+
 /// The muscles that a change has to work with: those of MuJoCo, and tendons that stretch less, as much as usual, and more.
 pub const MODELS: [(&str, Muscles); 4] = [
     ("stiff", Muscles::MuJoCo),

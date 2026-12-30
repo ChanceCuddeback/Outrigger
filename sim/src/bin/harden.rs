@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use outrigger_sim::setup::{OPTIONS, Setup};
-use outrigger_sim::trial::{MODELS, Trial, exam, lesson};
+use outrigger_sim::trial::{MODELS, Trial, exam, lesson, shaken};
 use outrigger_sim::tune::{Search, in_parallel};
 use outrigger_sim::walker::{Numbers, Person};
 use outrigger_sim::world::Error;
@@ -23,6 +23,7 @@ const MINE: &str = "Only for harden:
   --only W      searches only these numbers, counted from 1, with commas in between. The others stay
   --hard H      how hard the first trials are, from 0 to 1. 0.2 at first
   --speed V     how fast the person should walk, in m/s. 1.3 at first
+  --shake S     changes all numbers by chance in each walk, by up to this share, so that the result does not depend on their last digits
   --models M    muscles in turn, such as stiff or 0.08,0.10,0.12. Without it, those of --muscles";
 
 fn main() -> ExitCode {
@@ -59,6 +60,7 @@ fn cost(
 fn run() -> Result<(), Error> {
     let (mut minutes, mut trials, mut tries, mut spread, mut hard, mut speed) =
         (10.0, 8, 16, 0.02, 0.2, 1.3);
+    let mut shake = 0.0;
     let (mut wide, mut models, mut only) = (String::new(), String::new(), Vec::new());
     let setup = Setup::read(std::env::args().skip(1), |name, value| {
         let number = || match value.parse::<f64>() {
@@ -85,6 +87,7 @@ fn run() -> Result<(), Error> {
                     .ok_or_else(|| Error::Input(format!("--only does not know {value:?}")))?;
             }
             "wide" => value.clone_into(&mut wide),
+            "shake" => shake = number()?,
             "models" => value.clone_into(&mut models),
             _ => return Ok(false),
         }
@@ -146,7 +149,16 @@ fn run() -> Result<(), Error> {
                 &all[i[0] as usize / bodies.len()],
                 &bodies[i[0] as usize % bodies.len()],
             );
-            f64::from(u8::from(cost(trial, setup, &numbers, level, speed).1))
+            f64::from(u8::from(
+                cost(
+                    trial,
+                    setup,
+                    &shaken(&numbers, shake, i[0] as u64 + 1),
+                    level,
+                    speed,
+                )
+                .1,
+            ))
         });
         passed.iter().sum::<f64>() / passed.len() as f64
     };
@@ -166,7 +178,13 @@ fn run() -> Result<(), Error> {
             let (try_, which) = (i[0] as usize / trials, i[0] as usize % trials);
             // The muscles do not go in step with the kinds of trials.
             let (setup, level) = &bodies[(which + which / 4 + round as usize) % bodies.len()];
-            let (cost, passed) = cost(&lesson[which], setup, &made[try_], level, speed);
+            let (cost, passed) = cost(
+                &lesson[which],
+                setup,
+                &shaken(&made[try_], shake, round * 1000 + which as u64 + 1),
+                level,
+                speed,
+            );
             // Which one passed is hidden in the sign.
             if passed { -cost } else { cost }
         });

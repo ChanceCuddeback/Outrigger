@@ -14,7 +14,7 @@ use outrigger_sim::exo::Off;
 use outrigger_sim::muscle::{Fiber, Reach, Shape, Speeds, Tendon, Traits, reach};
 use outrigger_sim::reflex::{Gains, Muscle};
 use outrigger_sim::setup::{OPTIONS, Setup};
-use outrigger_sim::trial::{Trial, exam};
+use outrigger_sim::trial::{Trial, exam, shaken};
 use outrigger_sim::tune::in_parallel;
 use outrigger_sim::walker::{Made, Muscles, Numbers, Person, Settings, Walker, model};
 use outrigger_sim::world::{Blueprint, Error, World};
@@ -666,21 +666,6 @@ fn changes(achilles: f64, first: Traits) -> Vec<(String, Muscles)> {
         .collect();
     list.insert(0, ("MuJoCo's muscles".to_owned(), Muscles::MuJoCo));
     list
-}
-
-/// The same numbers, each one changed by chance by up to this share. The same `seed` gives the same ones.
-fn shaken(numbers: &Numbers, share: f64, seed: u64) -> Numbers {
-    let mut numbers = *numbers;
-    let mut dice = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    for number in &mut numbers.0 {
-        // xorshift
-        dice ^= dice << 13;
-        dice ^= dice >> 7;
-        dice ^= dice << 17;
-        let chance = (dice >> 11) as f64 / (1_u64 << 53) as f64;
-        *number *= 1.0 + share * (2.0 * chance - 1.0);
-    }
-    numbers
 }
 
 fn study(
