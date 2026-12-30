@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from course.exos import SHARE, reactive, rolling_for
+from course.exos import SHARE, reactive, rolling_for, smooth_for
 from course.fit import check
 from course.people import fit, run
 from course.person import GRAVITY, SIDES, Exo
@@ -65,6 +65,19 @@ class Walks(unittest.TestCase):
             air = (column(log, "r_load") <= 0) & (column(log, "time") > STAND + 1)
             invented[sees] = np.mean(np.array(contacts)[air])
         self.assertLess(invented[True], 0.6 * invented[False])
+
+    def test_the_controller_without_states_follows_the_ankle_and_never_jumps(self):
+        for course in ("level", "stairs up"):
+            walk = run(course, 0)
+            walk.controllers, _ = smooth_for(walk, self.known)
+            log, fell = walk.go()
+            self.assertIsNone(fell)
+            walks = column(log, "time") > STAND + 1
+            for side in "rl":
+                motor, needs = column(log, f"{side}_motor")[walks], np.maximum(column(log, f"{side}_calf") + column(log, f"{side}_cuff"), 0)[walks]
+                self.assertGreater(motor @ needs / np.sqrt((motor @ motor) * (needs @ needs)), 0.85)
+                # In 10 ms, by no more than 5 N·m.
+                self.assertLess(np.abs(motor[5:] - motor[:-5]).max(), 5)
 
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)

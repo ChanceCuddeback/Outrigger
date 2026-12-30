@@ -89,6 +89,24 @@ VL53L4CD: 100 readings per second, 10 ms late, with 2 mm of noise, a scale that 
 guesses. It helps most on level ground, where wrong pushes in the air fell from 2.4 to 1.1 N·m, and when somebody stops. On stairs and logs, it changes
 little. It has a cone of 18°, sunlight, wet floors and grass to deal with, and none of that is simulated. It cannot see the load either.
 
+**One smooth formula instead of states.** `smooth` needs the distance sensor, and never decides what the foot does. It has about a third of the code
+and half of the numbers. Three people, motors on, nobody fell. "States" is `rolling` with the distance sensor.
+
+| Ground | States: shape, effort | Smooth: shape, effort | States: push in the air | Smooth | States: change of torque, N·m/s | Smooth |
+| --- | --- | --- | --- | --- | --- | --- |
+| Level | 0.88, -15 % | 0.91, -16 % | 1.1 N·m | 0.3 N·m | 50 | 35 |
+| Level, fast | 0.88, -15 % | 0.88, -17 % | 0.8 N·m | 0.9 N·m | 73 | 37 |
+| 6° up | 0.91, -16 % | 0.93, -19 % | 0.5 N·m | 0.9 N·m | 33 | 37 |
+| 6° down | 0.92, -15 % | 0.92, -16 % | 0.3 N·m | 0.3 N·m | 31 | 33 |
+| Stairs up | 0.97, -18 % | 0.95, -16 % | 0.5 N·m | 0.9 N·m | 30 | 29 |
+| Stairs down | 0.94, -16 % | 0.93, -17 % | 0.3 N·m | 0.6 N·m | 28 | 34 |
+| Over logs | 0.94, -19 % | 0.95, -20 % | 0.8 N·m | 0.4 N·m | 35 | 29 |
+| Stop and go | 0.88, -16 % | 0.89, -17 % | 0.6 N·m | 0.4 N·m | 35 | 28 |
+
+- Its numbers were chosen on the three other people of `course` and on the walker of MyoAssist. The limits of its doubts come from all of them.
+- It pushes more in the air uphill and on stairs, because the distance sensor is 10 ms late, and the push is large until the foot leaves.
+- A ball that is measured wrong by 2 cm changes the shape by up to 0.02. A distance sensor that has moved by 1 cm takes half of the help.
+
 **It cannot feel whether the feet carry the person.** Somebody who sits and moves the knees by 10° gets up to 4 N·m, and by 20° up to 6 N·m.
 
 The fit check (`course.fit`) found the slack of the cuff within 0.1°, its stiffness within 3 %, and the friction within 0.15 N·m. The cuff in the
@@ -164,9 +182,13 @@ fell. The first number is for the first walker, and all are compared to the aver
 | Reactive, 15 % | -22 %, -28 % | -11 %, -17 % | 5.3, 5.3 N·m | 0.97 |
 | IMUs only, 15 % | -23 %, -25 % | -11 %, -12 % | 5.2, 5.1 N·m | 0.92, 0.93 |
 | IMUs and distance, 15 % | -20 %, -20 % | -10 %, -11 % | 4.9, 5.2 N·m | 0.92, 0.94 |
+| The same without states, 15 % | -17 %, -20 % | -8 %, -14 % | 5.0, 4.9 N·m | 0.94, 0.96 |
 | PJMC, 0.26 N·m/kg | -21 %, -24 % | -11 %, -15 % | 4.9, 4.9 N·m | 0.95, 0.97 |
 
 - How the walker got used to it changes as much as which controller it was. So this does not show which one is better.
+- **Without states it is about as good.** The walkers of both controllers with a distance sensor also tried the other one: `smooth` fell in 1 of 6 walks
+  with the walkers of the states, and the states in 3 of 6 with those of `smooth`. When the IMU on one foot was unplugged, 1 of 6 walks fell with `smooth`, whose other
+  motor fades out within half a second, and 2 of 6 with the states. That is too few to say which one is safer.
 - **The distance sensor gains nothing here,** on level ground at a steady speed. With the walkers that were used to the version without it, 1 of 6 walks
   fell, after 19 s. The walkers for "IMUs only" got used to a version that still jumped when the heel came up.
 - Energy shaping was trained on the torques of this very walker, and pushes harder.

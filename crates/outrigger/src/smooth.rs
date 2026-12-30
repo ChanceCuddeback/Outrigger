@@ -34,6 +34,8 @@
 //!
 //! # What does not work
 //!
+//! - **If the distance sensor moves by 1 cm away from the floor, half of the help is gone,** and with more, all of it. If it moves closer, a
+//!   foot 1 cm above the floor counts as on it. It does not notice either. Let the person stand again to learn 0 anew.
 //! - **It only believes that the feet carry the person.** If hands on a railing or a chair do, it pushes too hard for the ankle.
 //! - It does not notice a foot that is only on its heel. The ankle has little to do then, but the other device also learns it late.
 //! - It takes the force to be the weight. If somebody lands hard or pushes off, the real force is larger.

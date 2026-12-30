@@ -431,3 +431,91 @@ fn makes_no_sense_of_bad_settings() {
     let reading = senses(&LEG, 0.0, &mut Dice(1))[0];
     assert!(device.step(&reading, Elapsed::seconds(f32::NAN)).is_none());
 }
+
+#[test]
+fn a_foot_that_sees_nothing_counts_as_in_the_air_for_a_moment() {
+    // The foot has just become flat.
+    let begin = 8.5;
+    assert_eq!(LEG.foot(at(begin)).2, Touch::Flat);
+    let answers = walk(SETTINGS, &LEG, 10.0, |pair, time| {
+        if time >= begin {
+            pair[0].distance = None;
+        }
+    });
+    let hold = |later: f64| answers[((begin + later) / DT).round() as usize][0].hold;
+    assert!(hold(0.0).unwrap() > 0.9);
+    // The other leg may carry on until it is clear that the sensor is broken.
+    assert_eq!(
+        (hold(0.07), hold(0.4), hold(0.6)),
+        (Some(0.0), Some(0.0), None)
+    );
+}
+
+#[test]
+fn a_leg_that_swings_forward_does_not_carry_even_if_the_sensor_says_so() {
+    let answers = breaks(|senses| senses.distance = Some(0.05));
+    let swings = |i: usize| {
+        let time = at(8.0 + i as f64 * DT);
+        (LEG.lean(time + DT) - LEG.lean(time - DT)) / (2.0 * DT) < -3.2
+    };
+    let fast: Vec<_> = (0..answers.len()).filter(|i| swings(*i)).collect();
+    assert!(fast.len() > 50);
+    assert!(fast.iter().all(|i| answers[*i][0].hold.unwrap() < 0.4));
+}
+
+#[test]
+fn keeps_the_cuff_snug_as_soon_as_the_foot_carries() {
+    let snug = Settings {
+        snug: 1.5,
+        ..SETTINGS
+    };
+    // The foot has just become flat, and the shank still leans back.
+    let begin = ((6.0 * ROLLS[3] - 0.25 + STAND + 0.17) / DT) as usize;
+    let least = |settings: Settings| walk(settings, &LEG, 12.0, |_, _| {})[begin][0].torque;
+    assert!(
+        least(SETTINGS) < 0.5 && least(snug) > 0.7,
+        "{} and {}",
+        least(SETTINGS),
+        least(snug)
+    );
+}
+
+#[test]
+fn notices_an_encoder_that_slips_slowly() {
+    // By 2° per second. No single moment looks wrong.
+    let answers = walk(SETTINGS, &LEG, 30.0, |pair, time| {
+        pair[0].encoder += 0.035 * (time - 8.0).max(0.0) as f32;
+    });
+    assert!(answers[5000][0].trust > 0.95);
+    assert_eq!(answers.last().unwrap()[0].trust, 0.0);
+}
+
+#[test]
+fn comes_back_slowly_after_a_missing_reading() {
+    let answers = walk(SETTINGS, &LEG, 14.0, |pair, time| {
+        if (8.0..8.01).contains(&time) {
+            pair[0].encoder = f32::NAN;
+        }
+    });
+    let trust = |time: f64| answers[(time / DT).round() as usize][0].trust;
+    assert!(trust(7.9) > 0.95 && trust(8.5) == 0.0 && trust(14.0) > 0.95);
+}
+
+#[test]
+fn begins_anew_after_a_gap() {
+    let (mut device, mut dice) = (Smooth::new(hinge(), SETTINGS, LIMITS), Dice(6));
+    let mut step = |i: u32, seconds: f64| {
+        let [mut mine, _] = senses(&LEG, f64::from(i) * DT, &mut dice);
+        mine.other = Some(0.0);
+        let answer = device
+            .step(&mine, Elapsed::seconds(seconds as f32))
+            .unwrap();
+        if i == 500 {
+            assert!(device.stand());
+        }
+        answer.trust
+    };
+    let before = (0..4000).map(|i| step(i, DT)).last().unwrap();
+    assert!(before > 0.95);
+    assert!(step(4000, 0.2) < 0.1);
+}
