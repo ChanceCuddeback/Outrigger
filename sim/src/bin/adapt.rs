@@ -13,7 +13,7 @@ use outrigger_sim::setup::{OPTIONS, Setup};
 use outrigger_sim::walker::{Numbers, Strode, Walk};
 use outrigger_sim::world::Error;
 
-const MINE: &str = "\
+const MINE: &str = "Only for adapt:
   --seeds N     how many walks each. The motors start 0.23 s later in each one. 5 at first
   --show yes    a line for each walk, too";
 /// Strides count from here on, in s, because the first ones are not like the others.

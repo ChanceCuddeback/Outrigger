@@ -37,6 +37,7 @@ Or use the feature `download`, which takes a build of the people who make the bi
 | --- | --- |
 | `walk -- walkers/level.txt --exo shaping:0.15 --after 5` | Walks, and says how it went |
 | `tune -- walkers/level.txt new.txt --tilt 2 --grow tilt` | Learns to walk under other conditions, in small steps |
+| `walk -- walkers/looks.txt --ground step:0.05 --run-ups 40` | Says how many of 40 run-ups manage that step |
 | `adapt -- walkers/tutorial.txt --device tutorial --exo reactive:0.15 --after 20 --ramp 40 --learn 10 --seconds 120` | Compares getting used to a motor with not doing so |
 
 Each one prints its options if it gets a wrong one.
@@ -51,6 +52,7 @@ Each one prints its options if it gets a wrong one.
 | `muscle.rs` | Muscles with tendons that stretch |
 | `cuff.rs` | Slack, flesh and drag between the motor and the leg |
 | `ground.rs` | Slopes, stairs, single steps, logs and uneven ground |
+| `look.rs` | Where to put the feet |
 | `sensors.rs`, `exo.rs` | IMUs, insole, encoder and distance sensor, and the controllers of `outrigger` |
 | `tune.rs` | The search for the numbers of a walker (CMA-ES) |
 | `stride.rs`, `adapt.rs` | Getting used to a motor from stride to stride |
@@ -82,13 +84,25 @@ In the walks without a fall, the total torque of the ankle came back to 0.99 to 
 0.73. Without learning, these were 1.10 to 1.14 and 0.94 to 0.96. Chance plays a large part: starting the motors 0.1 s later added up to 2 falls. The five walks
 differ in the noise of the sensors and in when the motors start. They are not five people.
 
-@@STAIRS@@
+**It gets over low steps, and falls on stairs.** `looks` is `level` with 19 more numbers, for somebody who looks where to step (`look.rs`). Of 40
+run-ups between 4.5 and 5.5 m, so many managed the ground and 2 m more:
+
+| Ground | `level` | `looks` |
+| --- | --- | --- |
+| Step up, 2, 3, **5**, 7, 10 cm | 28, 11, **0**, 0, 0 | 34, 33, **29**, 11, 1 |
+| Step down, **2**, 3, 5, 7, 10 cm | **5**, 0, 3, 0, 0 | **31**, 19, 7, 12, 1 |
+| 8 stairs of 2 cm, up, down | 0, 0 | 3, 2 |
+| 8 stairs of 5 or 15 cm, up or down | 0 | 0 |
+| Uneven, up to 2 cm | 2 | 2 |
+
+The foot gets over the edge. The fall comes a few steps later, because the trunk pitches forward by 20 to 27°. The person sees the ground
+perfectly, and nothing shows yet that real people step like that.
 
 ## What does not work
 
 - **All walkers walk on a narrow path.** In 16 walks of 30 s with small changes (0.5 to 1° of slope, steps of 2 to 3 cm, another device, a motor),
   `level` stayed up in 6, `tutorial` in 4 and `elastic` in 1. This limits everything else in here most.
-- **Two ways to make them sturdier did not help.** `tune --sure yes` tries each walk with other tendons, slopes and drag: 2 of 16 instead of 1, for the elastic one.
+- **Two ways to make them sturdier did not help.** Trying each walk with other tendons, slopes and drag in the search: 2 of 16 instead of 1, for the elastic one.
   `--balance yes` lets the nerves feel how fast the trunk leans over, which MyoAssist reads about the wrong axis and so never feels. The search
   hardly used it, and 5 of 16 stayed up.
 - **If the help stops at once,** a person who got used to energy shaping fell in 7 of 7 walks.

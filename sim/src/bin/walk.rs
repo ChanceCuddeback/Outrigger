@@ -12,7 +12,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!(
-                "{error}\n\nUsage: walk <numbers of a walker>... [options]\n{OPTIONS}\n  --rows FILE   writes each step of the physics\n  --strides F   writes each stride of each leg"
+                "{error}\n\nUsage: walk <numbers of a walker>... [options]\n{OPTIONS}\n  --rows FILE   writes each step of the physics\n  --strides F   writes each stride of each leg\n  --run-ups N   only says how many of N run-ups between 4.5 and 5.5 m it manages"
             );
             ExitCode::FAILURE
         }
@@ -20,17 +20,25 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Error> {
-    let (mut rows, mut strides) = (None, None);
+    let (mut rows, mut strides, mut run_ups) = (None, None, None);
     let setup = Setup::read(std::env::args().skip(1), |name, value| {
         match name {
             "rows" => rows = Some(value.to_owned()),
             "strides" => strides = Some(value.to_owned()),
+            "run-ups" => {
+                let count = value.parse::<usize>();
+                run_ups =
+                    Some(count.map_err(|_| Error::Input("--run-ups needs a number".to_owned()))?);
+            }
             _ => return Ok(false),
         }
         Ok(true)
     })?;
     if setup.files.is_empty() {
         return Err(Error::Input("which walker?".to_owned()));
+    }
+    if let Some(count) = run_ups {
+        return prove(&setup, count);
     }
     let person = setup.person()?;
     println!(
@@ -62,6 +70,31 @@ fn run() -> Result<(), Error> {
         if let Some(path) = &strides {
             write_strides(path, &walk.strides)?;
         }
+    }
+    Ok(())
+}
+
+/// Says how many of these run-ups each walker manages, and how far behind the first edge it fell in the others.
+fn prove(setup: &Setup, count: usize) -> Result<(), Error> {
+    println!("| Walker | Manages | Falls after |\n| --- | --- | --- |");
+    for file in &setup.files {
+        let numbers = Numbers::read(file)?;
+        let (mut managed, mut falls) = (0, Vec::new());
+        for setup in setup.with_run_ups(count) {
+            let (walk, walker) = setup.walk(&setup.person()?, &numbers, None)?;
+            if setup.manages(&walk, &walker) {
+                managed += 1;
+            } else {
+                falls.push(format!("{:.1}", walker.senses().pelvis - setup.run_up));
+            }
+        }
+        let name = file.file_stem().unwrap_or_default().display();
+        let falls = if falls.is_empty() {
+            "-".to_owned()
+        } else {
+            falls.join(" ") + " m"
+        };
+        println!("| {name} | {managed} of {count} | {falls} |");
     }
     Ok(())
 }

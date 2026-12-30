@@ -12,8 +12,9 @@ use crate::world::Error;
 use crate::{PerSide, Side};
 
 /// What the options are, for a program to print.
-pub const OPTIONS: &str = "\
+pub const OPTIONS: &str = "Options:
   --ground G    level, uphill:DEGREES, downhill:DEGREES, stairs-up:RISE, stairs-down:RISE, step:HEIGHT, uneven:MOST, logs (heights in m)
+  --run-up M    so many m of level ground come first. 5 at first
   --tilt D      tilts gravity by so many degrees instead, uphill is positive, as MyoAssist does
   --muscles M   stiff (those of MuJoCo) or elastic, or elastic:STRAIN of the Achilles tendon
   --cuff yes    puts slack and flesh between the motor and the leg
@@ -143,6 +144,8 @@ impl Place {
 pub struct Setup {
     /// The ground.
     pub place: Place,
+    /// How long the level ground before it is, in m.
+    pub run_up: f64,
     /// What the muscles are made of.
     pub muscles: Muscles,
     /// Device, cuff, tilt and noise.
@@ -167,6 +170,7 @@ impl Default for Setup {
     fn default() -> Self {
         Self {
             place: Place::Level,
+            run_up: Ground::RUN_UP,
             muscles: Muscles::default(),
             settings: Settings::default(),
             kind: Kind::Off,
@@ -200,6 +204,9 @@ impl Setup {
                 setup.files.push(word.into());
                 continue;
             };
+            if name == "help" {
+                return Err(Error::Input("Here is what it understands.".to_owned()));
+            }
             let value = words
                 .next()
                 .ok_or_else(|| Error::Input(format!("--{name} needs a value")))?;
@@ -207,6 +214,7 @@ impl Setup {
             let unknown = || Error::Input(format!("--{name} cannot be {value:?}"));
             match name {
                 "ground" => ground.clone_from(&value),
+                "run-up" => setup.run_up = number(name, &value)?,
                 "tilt" => setup.settings.slope = number::<f64>(name, &value)?.to_radians(),
                 "muscles" => {
                     setup.muscles = match kind {
@@ -265,7 +273,40 @@ impl Setup {
 
     /// The body and the ground, from which walkers can be made.
     pub fn person(&self) -> Result<Person, Error> {
-        Person::new(self.place.ground()?, self.muscles)
+        Person::new(self.ground()?, self.muscles)
+    }
+
+    fn ground(&self) -> Result<Ground, Error> {
+        self.place.ground()?.with_run_up(self.run_up)
+    }
+
+    /// Whether the person gets over all of the ground: does not fall, and at the end is at least 2 m behind the last edge.
+    pub fn manages(&self, walk: &Walk, walker: &Walker) -> bool {
+        walk.fell.is_none() && walker.senses().pelvis > self.last_edge() + 2.0
+    }
+
+    /// Where the last edge is, in m, or where the ground would begin to change if there is none.
+    pub fn last_edge(&self) -> f64 {
+        let Ok(ground) = self.ground() else {
+            return self.run_up;
+        };
+        let mut last = self.run_up;
+        while let Some(edge) = ground.next_edge(last) {
+            last = edge.far;
+        }
+        last
+    }
+
+    /// The same with `count` other run-ups, evenly from 4.5 m to 5.5 m, which is more than a step. Somebody who manages all of them did not
+    /// just have luck with the foot that came first.
+    pub fn with_run_ups(&self, count: usize) -> Vec<Self> {
+        (0..count)
+            .map(|i| {
+                let mut setup = self.clone();
+                setup.run_up = 4.5 + (i as f64 + 0.5) / count as f64;
+                setup
+            })
+            .collect()
     }
 
     /// Lets this person walk without help on level ground for 20 s, to find out how the sensors sit.

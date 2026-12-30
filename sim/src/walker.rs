@@ -15,6 +15,7 @@ use crate::adapt::{Adapting, Factors, Rates, Stride};
 use crate::cuff::{Cuff, Worn};
 use crate::exo::{Exo, Readings};
 use crate::ground::Ground;
+use crate::look::{Look, Looking};
 use crate::muscle::{Fiber, Shape, Tendon, pullers, reach};
 use crate::reflex::{Aim, Drive, Gains, LegSenses, Muscle, Reflexes, Senses};
 use crate::sensors::Sensors;
@@ -138,8 +139,11 @@ const AT_START: [Muscle; 9] = [
 ///
 /// The first 51 say how strong the reflexes are. The next 8 are the pose at the start and how fast it goes, and 18 more how active the muscles
 /// are then. The last 4 are for a motor of MyoAssist that is not used here.
+///
+/// Somebody who looks where to step has a [`Look`] too. In a file, its numbers come after the 81, and without them it is somebody who does not
+/// look.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Numbers(pub [f64; 81]);
+pub struct Numbers(pub [f64; 81], pub Look);
 
 impl Numbers {
     /// Reads them from a text file, with spaces or new lines in between.
@@ -153,17 +157,27 @@ impl Numbers {
                 _ => Err(wrong(format!("{word:?} is not a number"))),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let count = numbers.len();
-        numbers
-            .try_into()
-            .map(Self)
-            .map_err(|_| wrong(format!("a walker has 81 numbers, and not {count}")))
+        let look = match numbers.get(81..) {
+            Some([]) => Some(Look::default()),
+            Some(more) => more.try_into().ok().map(Look::from_numbers),
+            None => None,
+        };
+        match (numbers.first_chunk(), look) {
+            (Some(first), Some(look)) => Ok(Self(*first, look)),
+            _ => Err(wrong(format!(
+                "a walker has 81 numbers, or {} if it looks where to step, and not {}",
+                81 + Look::COUNT,
+                numbers.len()
+            ))),
+        }
     }
 
     /// Writes them into a text file, one in each line. Reading it again gives exactly the same numbers.
     pub fn write(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        let text = self.0.map(|number| number.to_string()).join("\n") + "\n";
-        Ok(std::fs::write(path, text)?)
+        let look = self.1.numbers();
+        let look = if self.1.is_blind() { &[][..] } else { &look };
+        let lines: Vec<_> = self.0.iter().chain(look).map(f64::to_string).collect();
+        Ok(std::fs::write(path, lines.join("\n") + "\n")?)
     }
 
     /// Those that say how strong the reflexes are, for [`Gains::from_numbers`].
@@ -544,6 +558,7 @@ pub struct Walker {
     forward: Joint,
     reflexes: Reflexes,
     aim: PerSide<Aim>,
+    looking: Option<Looking>,
     sensors: Sensors,
     /// Torques in N·m that the controller already wants, but the motor does not have yet.
     waiting: PerSide<VecDeque<f64>>,
@@ -560,7 +575,12 @@ impl Walker {
     ///
     /// The floor has to be at a height of 0 there.
     pub fn new(person: &Person, numbers: &Numbers, settings: &Settings) -> Result<Self, Error> {
-        if !numbers.0.iter().all(|number| number.is_finite()) {
+        if !numbers
+            .0
+            .iter()
+            .chain(&numbers.1.numbers())
+            .all(|number| number.is_finite())
+        {
             return Err(Error::Input(
                 "a number of the walker is not finite".to_owned(),
             ));
@@ -643,7 +663,7 @@ impl Walker {
         let floor = ground.clone();
 
         let late = (settings.device.delay / TURN).round() as usize;
-        Ok(Self {
+        let mut walker = Self {
             pelvis: world.body("pelvis")?,
             balance: settings.balance,
             forward: world.joint("pelvis_tx")?,
@@ -652,6 +672,7 @@ impl Walker {
                 Side::Right,
             ),
             aim: PerSide::default(),
+            looking: None,
             sensors: sensors.over(move |x| floor.height(x)),
             ground,
             fibers,
@@ -666,7 +687,14 @@ impl Walker {
             mass: world.mass(),
             parts,
             world,
-        })
+        };
+        walker.look(numbers.1);
+        Ok(walker)
+    }
+
+    /// Lets the person look where to step in this way from now on. See [`crate::look`]. All 0 is somebody who does not look.
+    pub fn look(&mut self, look: Look) {
+        self.looking = (!look.is_blind()).then(|| Looking::new(look));
     }
 
     /// Lets the person get used to the motors while walking, from stride to stride. See [`crate::adapt`].
@@ -869,7 +897,11 @@ impl Walker {
 
     /// Walks on for 20 ms.
     pub fn step(&mut self, exo: &mut (impl Exo + ?Sized)) -> Result<Moment, Error> {
-        let drive = self.reflexes.step(&self.senses(), &self.aim);
+        let senses = self.senses();
+        let drive = match &mut self.looking {
+            Some(looking) => looking.step(&mut self.reflexes, &senses, &self.aim, &self.ground),
+            None => self.reflexes.step(&senses, &self.aim),
+        };
         let moment = self.step_with(&drive, exo)?;
         if let Some(learner) = &mut self.learner {
             learner.note(&moment.strides, &mut self.reflexes);
