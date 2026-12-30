@@ -51,7 +51,8 @@ impl Blueprint {
             .map_err(|e| Error::World(e.to_string()))
     }
 
-    /// Reads MuJoCo's XML from a file, and lets `edit` change the text first, for example to put another ground into it.
+    /// Reads MuJoCo's XML from a file, and lets `edit` change the text first, for example to put another ground into it. If that fails, so does
+    /// this.
     ///
     /// The description has to name the folder of its meshes as `meshdir="meshes"`.
     pub fn from_file_with(
