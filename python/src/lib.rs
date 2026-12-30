@@ -398,6 +398,20 @@ struct Smooth {
     last: Option<smooth::Answer>,
 }
 
+/// The share, the weight in kg, how far its middle is in front of the ankle and above it in m, how hard it is to turn in kg·m², the neutral angle
+/// in rad, the time in s, and the most torque in N·m.
+fn lift_from([share, kg, ahead, above, turns, neutral, returns, most]: [f32; 8]) -> Lift {
+    Lift {
+        share,
+        kg,
+        middle: [ahead, above],
+        turns,
+        neutral,
+        returns,
+        most,
+    }
+}
+
 #[pymethods]
 impl Smooth {
     /// `settings` are the weight in kg, the length of the leg in m, the share, and the least torque in N·m. `foot` has in m: heel and ball in
@@ -417,18 +431,7 @@ impl Smooth {
         let [strongest, average, seconds, rate] = limits;
         let [kg, leg, share, snug] = settings;
         let [heel, ball, height] = foot;
-        let lift = lift.map_or(
-            Lift::NONE,
-            |[share, kg, ahead, above, turns, neutral, returns, most]| Lift {
-                share,
-                kg,
-                middle: [ahead, above],
-                turns,
-                neutral,
-                returns,
-                most,
-            },
-        );
+        let lift = lift.map_or(Lift::NONE, lift_from);
         Self {
             device: smooth::Smooth::new(
                 Hinge {
@@ -456,6 +459,11 @@ impl Smooth {
             .lifting(lift),
             last: None,
         }
+    }
+
+    /// Changes how it holds up the toes. Do that while the foot is on the floor.
+    fn set_lift(&mut self, lift: [f32; 8]) {
+        self.device.set_lift(lift_from(lift));
     }
 
     /// Learns where 0 is, while the person stands upright.

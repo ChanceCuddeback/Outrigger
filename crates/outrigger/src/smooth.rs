@@ -316,6 +316,12 @@ impl Smooth {
         self
     }
 
+    /// Changes how it holds up the toes while somebody walks. Do that while the foot is on the floor. In the air, the torque would jump, as fast
+    /// as the [limits](Limits) let it. Nothing else is forgotten.
+    pub const fn set_lift(&mut self, lift: Lift) {
+        self.lift = lift;
+    }
+
     /// Learns where 0 is, from a person who stands upright and still, with straight knees, on level ground. `false` if there was no good
     /// reading of every sensor yet.
     ///

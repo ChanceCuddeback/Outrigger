@@ -896,3 +896,42 @@ fn notices_a_distance_sensor_that_never_sees_the_floor() {
     );
     assert!(answers[4100][0].trust > 0.95);
 }
+
+#[test]
+fn a_new_lift_works_like_one_that_was_there_from_the_start() {
+    let lift = Lift {
+        share: 1.0,
+        kg: 1.6,
+        middle: [0.05, -0.04],
+        turns: 0.02,
+        neutral: 0.09,
+        returns: 0.15,
+        most: 12.0,
+    };
+    let (mut given, mut dice) = (
+        Smooth::new(hinge(), SETTINGS, LIMITS).lifting(lift),
+        Dice(6),
+    );
+    let mut changed = Smooth::new(hinge(), SETTINGS, LIMITS);
+    let (mut before, mut lifts) = (false, false);
+    for i in 0..5000 {
+        let [mut mine, _] = senses(&LEG, f64::from(i) * DT, &mut dice);
+        mine.other = Some(0.0);
+        let time = Elapsed::seconds(DT as f32);
+        let (one, other) = (
+            given.step(&mine, time).unwrap(),
+            changed.step(&mine, time).unwrap(),
+        );
+        before |= i < 3000 && one.torque != other.torque;
+        // The heat of the motor is another one after different walks, so only what is far from its limits is the same.
+        lifts |= i > 4000 && one.torque < -0.5;
+        assert!(i < 4000 || (one.torque - other.torque).abs() < 0.01);
+        if i == 500 {
+            assert!(given.stand() && changed.stand());
+        }
+        if i == 3000 {
+            changed.set_lift(lift);
+        }
+    }
+    assert!(before && lifts);
+}
