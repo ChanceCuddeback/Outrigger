@@ -7,6 +7,8 @@ use outrigger_sim::exo::Off;
 use outrigger_sim::ground::Ground;
 use outrigger_sim::muscle::{Fiber, Shape, Tendon, Traits};
 use outrigger_sim::reflex::{Gains, Muscle};
+use outrigger_sim::setup::Setup;
+use outrigger_sim::trial::{MODELS, exam};
 use outrigger_sim::walker::{Made, Muscles, Numbers, Person, Settings, Walker, model};
 use outrigger_sim::world::{Blueprint, World};
 
@@ -166,5 +168,34 @@ fn with_the_rule_an_elastic_calf_pulls_more_like_a_stiff_one() {
         );
         println!("{strain}: off by {old:.3} without the rule, and {new:.3} with it");
         assert!(new < 0.9 * old, "{strain}: {old} {new}");
+    }
+}
+
+/// `walkers/soft.txt` is only the rule, and no search. With half the passive pull it stays up far more often, with each of the three tendons.
+#[test]
+fn half_the_passive_pull_makes_the_soft_walker_sturdier() {
+    let soft = numbers("soft.txt");
+    assert_eq!(soft, numbers("level.txt").for_tendons(0.1, 0.049).unwrap());
+    // Trials of a search, not those that walkers are judged by.
+    let trials = exam(900, 1);
+    for (name, muscles) in &MODELS[1..] {
+        let passed = |passive| {
+            let traits = Traits {
+                passive,
+                ..Traits::default()
+            };
+            let setup = Setup {
+                muscles: muscles.with(traits),
+                ..Setup::default()
+            };
+            let level = setup.person().unwrap();
+            let walks = trials.iter().map(|trial| trial.walk(&setup, &soft, &level));
+            walks
+                .filter(|walk| walk.as_ref().is_ok_and(|walk| walk.fell.is_none()))
+                .count()
+        };
+        let (usual, half) = (passed(1.0), passed(0.5));
+        println!("{name}: {usual} of 20 trials, and {half} with half the passive pull");
+        assert!(half >= usual + 3, "{name}");
     }
 }

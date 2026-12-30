@@ -510,8 +510,7 @@ fn gains(numbers: &Numbers, traits: Traits) -> Result<(), Error> {
 }
 
 /// What gets changed, one thing at a time.
-fn changes(achilles: f64) -> Vec<(String, Muscles)> {
-    let first = Traits::default();
+fn changes(achilles: f64, first: Traits) -> Vec<(String, Muscles)> {
     let all = |muscle| usual(muscle, achilles);
     let elastic = made(all, first);
     let only = |which: &'static [Muscle]| {
@@ -691,7 +690,7 @@ fn study(
     only: &str,
 ) -> Result<(), Error> {
     println!("| Change | Passed | Part of the time on the feet |\n| --- | --- | --- |");
-    for (name, muscles) in changes(achilles) {
+    for (name, muscles) in changes(achilles, setup.traits) {
         if !only.split(',').any(|one| name.contains(one)) {
             continue;
         }
