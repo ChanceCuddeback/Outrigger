@@ -1,6 +1,7 @@
 //! The controller without states: one smooth formula, with a distance sensor.
 
 use outrigger::{
+    ahead::Look,
     ankle::Hinge,
     clearance::Clearance,
     footing::arc,
@@ -1216,4 +1217,53 @@ fn it_does_not_matter_how_the_person_stands_if_the_encoder_knows_its_zero() {
     }
     // A bad number is refused.
     assert!(!lifting(1.0).stand_square(f32::NAN));
+}
+
+/// Somebody stands before a step of this height in m, sees it with the lidar, and then walks on level ground.
+/// The highest step seen at the end in m, the most that it lifted in N·m, and what is left of the step after standing again.
+fn walks_after_seeing(rise: f32) -> (f32, f32, f32) {
+    let look = Look {
+        raise: 0.35,
+        counts: [0.03, 0.08],
+        // So long that it does not forget the step in this test.
+        keeps: 1000.0,
+        from: 0.2,
+    };
+    // Every 2 cm, a point on a floor that is as far below the ankle as the sole, and on the step behind it.
+    let picture: Vec<[f32; 2]> = (12..50)
+        .map(|k| 0.02 * k as f32)
+        .map(|ahead| [ahead, -0.083 + if ahead > 0.55 { rise } else { 0.0 }])
+        .collect();
+    let mut device = lifting(1.0).looking(look);
+    let (mut dice, mut most) = (Dice(6), 0.0_f32);
+    for i in 0..5000 {
+        let time = f64::from(i) * DT;
+        let [mut mine, _] = senses(&LEG, time, &mut dice);
+        mine.other = Some(0.0);
+        let answer = device
+            .step(&mine, Elapsed::seconds(DT as f32))
+            .expect("all sensors work");
+        if i == 500 {
+            assert!(device.stand());
+        }
+        if (510..900).contains(&i) && i % 15 == 0 {
+            device.see(&picture, 0);
+        }
+        if i > 2000 {
+            most = most.max(-answer.torque);
+        }
+    }
+    let seen = device.rise();
+    assert!(device.stand());
+    (seen, most, device.rise())
+}
+
+#[test]
+fn a_step_that_the_lidar_sees_lifts_the_toes_higher_until_somebody_stands_again() {
+    let (none, usual, _) = walks_after_seeing(0.0);
+    let (seen, more, left) = walks_after_seeing(0.15);
+    assert!(none < 0.01, "{none}");
+    assert!((seen - 0.15).abs() < 0.02, "{seen}");
+    assert!(more > usual + 2.0, "{more} and usually {usual}");
+    assert_eq!(left, 0.0);
 }

@@ -9,7 +9,8 @@ import dataclasses
 import numpy as np
 
 from course.drop import WEAK
-from course.exos import SHARE, SNUG, lift_for, smooth
+from course.exos import NEUTRAL, NEUTRAL_WITH_LIDAR, SHARE, SNUG, lift_for, smooth
+from course.lidar import wear
 from course.people import PEOPLE, TESTED
 from course.person import SIDES, Exo
 from course.terrain import COURSES
@@ -61,7 +62,7 @@ def nominal(course, person, weak=False, seed=5000):
     return Draw(course, person, weak, (0.0,) * len(RANGES), seed)
 
 
-def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, need=None, square=0.0):
+def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, need=None, square=0.0, look=None, lidar=None):
     """The walk of a draw, and its devices. `known` is `fit` of the person."""
     value, usual = draw.value, Sensors()
     noise = value("noise")
@@ -77,7 +78,7 @@ def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, n
     body = dataclasses.replace(PEOPLE[draw.person], shin=WEAK) if draw.weak else PEOPLE[draw.person]
     exo = Exo(delay=value("delay"), stiffness=value("cuff"), slack=value("slack"), drag=value("drag"))
     run = Run(COURSES[draw.course](np.random.default_rng(draw.seed)), body, exo, seed=draw.seed, sensors=sensors)
-    lift = lift_for(run, returns=returns)
+    lift = lift_for(run, returns=returns, neutral=NEUTRAL_WITH_LIDAR if look else NEUTRAL)
     lift[1], lift[4] = lift[1] * value("foot"), lift[4] * value("foot")
     settings = [run.weight * value("weight"), 0.53 * body.height * value("leg"), share, SNUG]
     hinges = {side: known[side][0] for side in SIDES}
@@ -86,7 +87,9 @@ def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, n
         return foot, shank, encoder, distance and max(distance + value("moved") * (time > 2.5), 0.001)
 
     # The distance sensor sits beside the ball, wherever that is. Somebody typed in another place.
-    run.controllers, devices = smooth(settings, [body.heel, body.ball + value("ball"), body.ankle], hinges, run.distances, harm, lift if lifts else None, clearance, need, square)
+    run.controllers, devices = smooth(settings, [body.heel, body.ball + value("ball"), body.ankle], hinges, run.distances, harm, lift if lifts else None, clearance, need, square, look)
+    if lidar:
+        wear(run, devices, lidar, draw.seed)
     return run, devices
 
 

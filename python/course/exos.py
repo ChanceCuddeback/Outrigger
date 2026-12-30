@@ -105,16 +105,21 @@ CLEARANCE = [0.03, 0.5, 5.0]
 # more, but for 11° down once on stairs down, and people with drop foot at 20 to 30° down.
 # Nobody is thought to need it at first. For somebody with drop foot, take 1 as the last number.
 NEED = [-0.21, -0.07, 0.0]
+# With a lidar on the shank: how much higher the toes go before a step up in rad, from which height on it counts and from which in full in m, how long it
+# keeps that in s, and where it begins to look in m in front of the ankle. The 34° were chosen on the people that are not in the tests. With 20°, a
+# weak lift did not get the toes over the first stair.
+LOOK = [0.6, 0.02, 0.05, 1.5, 0.12]
 
 
-def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=None, need=None, square=0.0):
+def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=None, need=None, square=0.0, look=None):
     """One device without states for each leg. They tell each other how much their foot is on the floor. See `Smooth`.
 
     `distances` has the last reading of the distance sensor of each side. `harm` may change the readings, and gets the distance as the last one.
-    `lift` holds up the toes, and `clearance` lifts them higher if they came too low, see `Smooth`.
+    `lift` holds up the toes, `clearance` lifts them higher if they came too low, `need` leaves healthy ones
+    alone, and `look` lifts them before a step up that a lidar sees, see `Smooth`.
     `square` is what the encoder reads with a right angle at the ankle. With `None`, the pose at 1.6 s counts as that.
     """
-    devices = {side: Smooth(hinges[side], settings, foot, LIMITS, lift, clearance, need) for side in SIDES}
+    devices = {side: Smooth(hinges[side], settings, foot, LIMITS, lift, clearance, need, look) for side in SIDES}
 
     def controller(side):
         device, other, count = devices[side], devices[SIDES[1 - SIDES.index(side)]], [0]
@@ -134,7 +139,13 @@ def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=No
     return {side: controller(side) for side in SIDES}, devices
 
 
-def lift_for(run, share=1.0, neutral=0.087, returns=0.15, most=12.0):
+# How far up the toes are held, in rad from a right angle on. Without a lidar, that has to do for stairs, too: 24°. People still fall going up stairs if the
+# lift is as weak as the errors allow. 34° would prevent that, but then the toes slap down on stairs down. With a lidar, 10° do, because it adds more
+# before a step up. All were chosen on the people that are not in the tests.
+NEUTRAL, NEUTRAL_WITH_LIDAR = 0.42, 0.175
+
+
+def lift_for(run, share=1.0, neutral=NEUTRAL, returns=0.15, most=12.0):
     """What holds up the toes of a person of `course`. The weight of the foot is from Winter's tables, and that of the plate is weighed."""
     body, exo = run.body, run.exo
     kg = 0.0145 * body.mass + exo.plate
