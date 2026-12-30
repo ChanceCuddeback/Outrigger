@@ -13,10 +13,11 @@ import unittest
 
 import numpy as np
 
-from checks import control, observe, robust
+from checks import control, observe, robust, worst
 from checks.draws import RANGES, draw, nominal, share_of
 from checks.online import Board, dither
 from checks.run import many, seen
+from course.people import fit
 from course.walk import DT
 
 DRAWS = int(os.environ.get("DRAWS", 0))
@@ -117,6 +118,49 @@ class OnPaper(unittest.TestCase):
         self.assertEqual(set(Board.__dataclass_fields__), {"foot", "shank", "encoder", "distance", "motor", "tried", "hold", "trust", "hinge"})
 
 
+    def test_the_search_finds_the_smallest_error_behind_a_flat_wall(self):
+        # Everything beyond a flat wall is a fall. The nearest point of it lies straight ahead: distance · wall / |wall|.
+        wall, distance = np.array([3.0, -2, 1, 0, 0, 0, 0, 0, 0, 0, 0.5]), 1.5
+        falls = lambda point: (wall @ point > distance, (wall @ point + 6) / (distance + 6))
+        nearest = distance * wall / (wall @ wall)
+        found = worst.search(falls, 11)
+        self.assertTrue(found.fell)
+        self.assertLess(found.size, 1.12 * np.linalg.norm(nearest))
+        self.assertLess(np.linalg.norm(found.point - nearest), 0.15)
+        self.assertLess(found.tries, 70)
+        # A round wall that is nearest where the first look does not point.
+        middle = np.r_[-1.2, -0.4, np.zeros(9)]
+        round_ = lambda point: (np.linalg.norm(point - middle) > 1.7, np.linalg.norm(point - middle) / 1.7)
+        self.assertLess(worst.search(round_, 11).size, 1.12 * (1.7 - np.linalg.norm(middle)))
+        # Without a fall within the limits, it says so.
+        self.assertFalse(worst.search(lambda point: (False, 0.1 * point[0]), 11).fell)
+
+    def test_the_search_takes_away_what_a_fall_does_not_need(self):
+        falls = lambda point: (point[0] + 0.5 * point[1] > 0.5, 0.0)
+        kept = worst.simpler(falls, [0.6, 0.3, 0.2, -0.4])
+        np.testing.assert_allclose(kept, [0.6, 0, 0, 0])
+        self.assertAlmostEqual(worst.edge(falls, kept, 10) * 0.6, 0.5, delta=0.001)
+        self.assertIsNone(worst.edge(falls, [0.1, 0, 0, 0]))
+
+    def test_the_slope_tells_every_error_from_the_others(self):
+        ways = np.arange(-5.0, 6.0)
+        np.testing.assert_allclose(worst.slope(lambda point: (False, ways @ point), np.ones(11), 0.5), 0.5 * ways, atol=1e-9)
+
+    def test_a_warning_only_counts_before_the_fall(self):
+        n = 3000
+        time, one = np.arange(n) * DT, np.ones(n)
+        # Toes 3 mm above the floor at 3 s while the leg swings, and on the floor before that.
+        low = (time > 3.0) & (time < 3.05)
+        shank = np.zeros((n, 6))
+        shank[low, 1] = 4.0
+        board = Board(np.zeros((n, 6)), shank, 0 * one, np.where(time < 2.9, 0.05, np.where(low, 0.053, 0.1)), 0 * one, 0 * one, np.where(time < 2.9, 1.0, 0.0), one, ([0.0, 1.0, 0.0],) * 4)
+        times = worst.Watch(board).low_toes()
+        self.assertAlmostEqual(worst.warned(times, 4.0), 1.0, delta=0.01)
+        self.assertIsNone(worst.warned(times, 2.9))
+        self.assertTrue(worst.warned(times, None))
+        self.assertFalse(worst.warned(worst.Watch(board).bent(), None))
+
+
 @unittest.skipUnless(DRAWS, "takes some minutes. Set DRAWS=24 to run it")
 class ByChance(unittest.TestCase):
     def test_observability(self):
@@ -153,6 +197,16 @@ class ByChance(unittest.TestCase):
             )
             self.assertLessEqual(len(falls), 0.1 * DRAWS if weak else 0)
             self.assertGreater(np.median([row["shape"] for row in up]), 0.85)
+
+    def test_the_smallest_error_that_makes_somebody_fall(self):
+        # One quick look with 12 walks for the slope, and then straight ahead. `python -m checks.worst` looks longer.
+        known = {0: fit(0)}
+        falls = worst.judge_for("stairs up", 0, True, known)
+        self.assertFalse(falls(np.zeros(len(RANGES)))[0])
+        found = worst.search(falls, len(RANGES), rounds=1 if DRAWS < 50 else 3, halvings=4)
+        print(f"\ndrop foot on stairs up falls with errors of size {found.size:.2f} (1 is at a limit) after {found.tries} walks:", ", ".join(f"{name} {x:+.2f}" for name, x in zip(RANGES, found.point) if abs(x) > 0.05))
+        # A known weak spot. If this fails because nobody falls any more, the controller has become better.
+        self.assertTrue(found.fell)
 
 
 if __name__ == "__main__":
