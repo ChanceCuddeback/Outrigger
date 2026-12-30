@@ -7,8 +7,11 @@
 //! # The same delay for everything
 //!
 //! What is felt every 20 ms and then held for 20 ms is 10 ms late on average, and never the same: it depends on when in those 20 ms the heel
-//! came down. So walkers that were found that way fall if the answers come every 2 ms without any delay. With all senses 12 ms late, they
-//! walk as before, without new numbers. And they walk more evenly: two walks that begin almost the same stay together for much longer.
+//! came down. So walkers that were found that way fall if the answers come every 2 ms without any delay. With all senses 10 to 12 ms late, they
+//! walk on, without new numbers. And two walks that begin almost the same mostly stay together for longer.
+//!
+//! With `sturdy --exam 2000 --each 8`, `elastic` passes 41, 36 and 32 % with `--nerves 2:10` and tendons of 0.08, 0.10 and 0.12, and 11, 13 and
+//! 8 % without. `level` with stiff muscles gains nothing: 42 % with `--nerves 2:12`, and 41 % without.
 //!
 //! # The delays of people
 //!
@@ -27,6 +30,8 @@
 //!
 //! # What does not work
 //!
+//! - No walker walks with all of the delays of people yet. They fall in the first step. `elastic` walks with a quarter of them and `2:9:0.25`.
+//! - The best delay is narrow: with 14 ms instead of 10, `elastic` falls almost always.
 //! - The load has a single delay here. In MyoAssist, how much a leg carries takes 3 ms, and whether it stands 5 ms.
 //! - The force that a muscle has now is known one step of the physics late, because MuJoCo works it out while it steps. That is taken off the
 //!   delays, so with none at all, forces and loads are still 2 ms old. Only an answer every 20 ms gets those of this moment.
