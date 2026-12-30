@@ -51,6 +51,7 @@ use trimline::{
 use crate::{
     ankle::{Ankle, Hinge, JointAngle},
     limits::{Guard, Limits},
+    swing::Lift,
 };
 
 /// What belongs to the person and to what they want.
@@ -88,7 +89,7 @@ pub struct Senses {
 /// What comes out, and why.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Answer {
-    /// What the motor has to do, in N·m. Positive pushes the toes down.
+    /// What the motor has to do, in N·m. Positive pushes the toes down, and negative lifts them.
     pub torque: f32,
     /// What the ankle has to hold, calf and motor together, in N·m, if the feet carry the person. `None` without good readings.
     pub needs: Option<f32>,
@@ -102,6 +103,7 @@ pub struct Answer {
 #[derive(Clone, Copy, Debug)]
 pub struct Smooth {
     settings: Settings,
+    lift: Lift,
     ankle: JointAngle,
     guard: Guard,
     /// The last readings of the encoder in rad and of the distance sensor in m, and those while standing.
@@ -119,6 +121,8 @@ struct State {
     ground: f32,
     /// Which share of the weight this foot carries, from 0 to 1.
     load: f32,
+    /// How far the ball is in the air, from 0 to 1.
+    air: f32,
     /// How far the shank leans on average, and how much it has moved lately, in rad.
     leaned: f32,
     moved: f32,
@@ -193,6 +197,7 @@ impl State {
         blind: 0.0,
         ground: 0.0,
         load: 0.5,
+        air: 0.0,
         leaned: 0.0,
         moved: 0.0,
         motor: None,
@@ -253,6 +258,7 @@ impl Smooth {
                 share: share.min(LARGEST_SHARE),
                 ..settings
             },
+            lift: Lift::NONE,
             ankle: JointAngle::new(hinge),
             guard: Guard::new(if sane {
                 limits
@@ -266,6 +272,13 @@ impl Smooth {
             zero: None,
             state: State::START,
         }
+    }
+
+    /// The same, but it also holds the toes up while the ball of the foot is in the air. See [`swing`](crate::swing).
+    #[must_use]
+    pub const fn lifting(mut self, lift: Lift) -> Self {
+        self.lift = lift;
+        self
     }
 
     /// Learns where 0 is, from a person who stands upright and still, with straight knees, on level ground. `false` if there was no good
@@ -366,7 +379,9 @@ impl Smooth {
         state.moved =
             (state.moved * (1.0 - new(seconds, REMEMBERS))).max((lean - state.leaned).abs());
         let help = 1.0 - fades(state.moved, MOVES);
-        let wanted = trust * help * (share * needs).max(snug * state.load);
+        state.air += (1.0 - contact - state.air) * new(seconds, SHIFTS);
+        let lift = state.air * self.lift.torque(tilt, bend, ankle.rate);
+        let wanted = trust * help * ((share * needs).max(snug * state.load) - lift);
         state.torque = self.guard.step(&Some(wanted), time)?;
         Some(Answer {
             torque: state.torque,

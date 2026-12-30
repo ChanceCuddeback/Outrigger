@@ -15,3 +15,4 @@ pub mod rolling;
 pub mod shaping;
 pub mod smooth;
 pub mod steps;
+pub mod swing;

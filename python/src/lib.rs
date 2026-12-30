@@ -16,6 +16,7 @@ use outrigger::{
     shaping::{Shaping, TERMS},
     smooth,
     steps::{Gait, Phase},
+    swing::Lift,
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 use trimline::{
@@ -401,12 +402,33 @@ struct Smooth {
 impl Smooth {
     /// `settings` are the weight in kg, the length of the leg in m, the share, and the least torque in N·m. `foot` has in m: heel and ball in
     /// front of the ankle, and the height of the ankle. The distance sensor sits beside the ball. `limits` are as in `Exo`.
+    /// `lift` holds up the toes: the share, the weight of the foot in kg, how far its middle is in front of the ankle and above it in m, how
+    /// hard it is to turn in kg·m², the neutral angle in rad, the time in s, and the most torque in N·m. See `outrigger::swing`.
     #[new]
-    fn new(hinge: [[f32; 3]; 4], settings: [f32; 4], foot: [f32; 3], limits: [f32; 4]) -> Self {
+    #[pyo3(signature = (hinge, settings, foot, limits, lift=None))]
+    fn new(
+        hinge: [[f32; 3]; 4],
+        settings: [f32; 4],
+        foot: [f32; 3],
+        limits: [f32; 4],
+        lift: Option<[f32; 8]>,
+    ) -> Self {
         let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
         let [strongest, average, seconds, rate] = limits;
         let [kg, leg, share, snug] = settings;
         let [heel, ball, height] = foot;
+        let lift = lift.map_or(
+            Lift::NONE,
+            |[share, kg, ahead, above, turns, neutral, returns, most]| Lift {
+                share,
+                kg,
+                middle: [ahead, above],
+                turns,
+                neutral,
+                returns,
+                most,
+            },
+        );
         Self {
             device: smooth::Smooth::new(
                 Hinge {
@@ -430,7 +452,8 @@ impl Smooth {
                     seconds,
                     rate,
                 },
-            ),
+            )
+            .lifting(lift),
             last: None,
         }
     }

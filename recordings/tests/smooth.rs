@@ -5,6 +5,7 @@ use outrigger::{
     footing::arc,
     limits::Limits,
     smooth::{Answer, Senses, Settings, Smooth, push_point},
+    swing::Lift,
 };
 use recordings::made_up::{Dice, ROLLS, Roller, Touch};
 use trimline::{imu::Imu, nalgebra::Vector3, skeg::Elapsed};
@@ -106,7 +107,17 @@ fn walk(
     seconds: f64,
     change: impl Fn(&mut Pair, f64),
 ) -> Vec<[Answer; 2]> {
-    let (mut devices, mut dice) = ([Smooth::new(hinge(), settings, LIMITS); 2], Dice(6));
+    walk_with(Smooth::new(hinge(), settings, LIMITS), leg, seconds, change)
+}
+
+/// The same with this device on both legs.
+fn walk_with(
+    device: Smooth,
+    leg: &Roller,
+    seconds: f64,
+    change: impl Fn(&mut Pair, f64),
+) -> Vec<[Answer; 2]> {
+    let (mut devices, mut dice) = ([device; 2], Dice(6));
     let mut holds = [Some(1.0); 2];
     (0..((STAND + seconds) / DT) as usize)
         .map(|i| {
@@ -518,4 +529,135 @@ fn begins_anew_after_a_gap() {
     let before = (0..4000).map(|i| step(i, DT)).last().unwrap();
     assert!(before > 0.95);
     assert!(step(4000, 0.2) < 0.1);
+}
+
+const LIFT: Lift = Lift {
+    share: 1.0,
+    kg: 1.6,
+    middle: [0.05, -0.04],
+    turns: 0.02,
+    neutral: 0.0,
+    returns: 0.15,
+    most: 12.0,
+};
+
+fn lifting(share: f32) -> Smooth {
+    Smooth::new(hinge(), SETTINGS, LIMITS).lifting(Lift { share, ..LIFT })
+}
+
+#[test]
+fn without_a_share_of_the_lift_nothing_changes() {
+    let (old, new) = (
+        walk(SETTINGS, &LEG, 8.0, |_, _| {}),
+        walk_with(lifting(0.0), &LEG, 8.0, |_, _| {}),
+    );
+    assert_eq!(old, new);
+}
+
+#[test]
+fn lifts_the_toes_only_in_the_air_and_leaves_the_push_off_alone() {
+    let (old, new) = (
+        walk(SETTINGS, &LEG, 12.0, |_, _| {}),
+        walk_with(lifting(1.0), &LEG, 12.0, |_, _| {}),
+    );
+    let mut lifts = 0;
+    for (i, ([old, _], [new, _])) in old.iter().zip(&new).enumerate().skip(3000) {
+        let touches = |later: f64| LEG.foot(at(i as f64 * DT + later)).2;
+        // The ankle is still bent down by more than 7° for a while after this leg has left the floor.
+        let (tilt, lean) = (LEG.foot(at(i as f64 * DT)).1, LEG.lean(at(i as f64 * DT)));
+        // The ball is well above the floor.
+        if touches(0.0) == Touch::Air
+            && tilt + lean < -0.12
+            && LEG.gap(at(i as f64 * DT - 0.04), LEG.ball) > 0.02
+        {
+            assert!(new.torque < -1.0, "{} at {i}", new.torque);
+            lifts += 1;
+        }
+        // On the floor, from when the sensors have settled until the ball leaves.
+        if [0.0, -0.04]
+            .iter()
+            .all(|later| matches!(touches(*later), Touch::Flat | Touch::Ball))
+        {
+            assert!(
+                (new.torque - old.torque).abs() < 0.3,
+                "{} at {i}",
+                new.torque
+            );
+        }
+    }
+    assert!(lifts > 100, "{lifts}");
+}
+
+#[test]
+fn never_jumps_with_the_lift() {
+    let answers = walk_with(lifting(1.0), &LEG, 30.0, |_, _| {});
+    for (i, pair) in answers.windows(6).enumerate() {
+        let change = f64::from(pair[5][0].torque - pair[0][0].torque) / (5.0 * DT);
+        assert!(change.abs() < 400.0, "{change} N·m/s at {i}");
+    }
+}
+
+/// Holds the first leg still in the air from 8.3 s on, with the toes 20° down. `change` may break something.
+fn dangles(change: impl Fn(&mut Senses, f64)) -> Vec<[Answer; 2]> {
+    walk_with(lifting(1.0), &LEG, 14.0, |pair, time| {
+        if time > 8.3 {
+            (pair[0].imus, pair[0].distance) = ([STILL; 2], Some(0.10));
+            pair[0].encoder = 1.3 - 0.35;
+        }
+        change(&mut pair[0], time);
+    })
+}
+
+#[test]
+fn does_not_hold_the_toes_up_for_ever_while_nothing_moves() {
+    // Somebody sits, and the toes hang down.
+    let answers = dangles(|_, _| {});
+    assert!(answers.last().unwrap()[0].torque == 0.0);
+}
+
+#[test]
+fn lets_the_toes_go_without_a_reading() {
+    let answers = walk_with(lifting(1.0), &LEG, 10.0, |pair, time| {
+        if time > 8.3 {
+            pair[0].imus[0].gyro.y = f32::NAN;
+        }
+    });
+    let begin = (8.3 / DT) as usize;
+    // It was lifting just then, or this shows nothing.
+    assert!(
+        answers[begin - 1][0].torque < -1.0,
+        "{}",
+        answers[begin - 1][0].torque
+    );
+    assert!(
+        answers[begin + 15..]
+            .iter()
+            .all(|[answer, _]| answer.torque == 0.0)
+    );
+}
+
+#[test]
+fn a_distance_sensor_that_is_stuck_ends_the_lift_too() {
+    // Dirt: it always sees the floor.
+    let answers = walk_with(lifting(1.0), &LEG, 14.0, |pair, time| {
+        if time > 8.0 {
+            pair[0].distance = Some(0.05);
+        }
+    });
+    assert!(
+        answers[6000..]
+            .iter()
+            .all(|[answer, _]| answer.torque > -2.0)
+    );
+    // It always sees nothing.
+    let answers = walk_with(lifting(1.0), &LEG, 14.0, |pair, time| {
+        if time > 8.0 {
+            pair[0].distance = None;
+        }
+    });
+    assert!(
+        answers[4300..]
+            .iter()
+            .all(|[answer, _]| answer.torque == 0.0)
+    );
 }
