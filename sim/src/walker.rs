@@ -372,7 +372,14 @@ pub struct Settings {
     /// How steep it is, in rad. Uphill is positive. See [`Ground::slope`] for a floor that is really tilted.
     ///
     /// Gravity is tilted instead of the floor. So heights, and the lean that the nerves feel, are measured from the floor and not from upright.
+    /// [`plumb`](Self::plumb) puts the lean right.
     pub slope: f64,
+    /// Whether the nerves feel the lean of the trunk against true upright if gravity is tilted, as the inner ear does.
+    ///
+    /// Without it, they feel it against the floor, as in MyoAssist: uphill, somebody who stands upright seems to lean forward by the slope. It
+    /// also moves where the leg should land, which is measured from upright. It changes nothing if gravity is not tilted, and
+    /// [`Ground::slope`] does not need it.
+    pub plumb: bool,
     /// How much the nerves feel of how fast the trunk leans over, from 0 to 1.
     ///
     /// MyoAssist reads the turning about the wrong axis, which is always 0 in a plane. So its walkers never had this reflex, and 0 is right for
@@ -590,6 +597,8 @@ pub struct Walker {
     meters: PerSide<Meter>,
     pelvis: Body,
     balance: f64,
+    /// So much of the lean over the floor is the slope and no lean, in rad.
+    sloping: f64,
     forward: Joint,
     push: Option<Push>,
     reflexes: Reflexes,
@@ -741,6 +750,7 @@ impl Walker {
         let mut walker = Self {
             pelvis: world.body("pelvis")?,
             balance: settings.balance,
+            sloping: if settings.plumb { settings.slope } else { 0.0 },
             forward: world.joint("pelvis_tx")?,
             push: settings.push,
             reflexes: Reflexes::new(
@@ -867,7 +877,7 @@ impl Walker {
                 / (self.mass * ROUNDED_GRAVITY)
         };
         Senses {
-            lean: self.lean(),
+            lean: self.lean() - self.sloping,
             lean_rate: self.balance * self.lean_rate(),
             pelvis: world.place(self.pelvis)[0],
             pelvis_speed: world.velocity(self.pelvis)[0],
@@ -890,7 +900,7 @@ impl Walker {
         }
     }
 
-    /// How far the trunk leans forward, in rad, from -π/2 to π/2.
+    /// How far the trunk leans forward over the floor, in rad, from -π/2 to π/2.
     fn lean(&self) -> f64 {
         let [w, x, y, z] = self.world.quaternion(self.pelvis);
         (2.0 * (w * y - z * x)).clamp(-1.0, 1.0).asin()

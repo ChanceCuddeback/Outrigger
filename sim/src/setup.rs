@@ -22,6 +22,7 @@ pub const OPTIONS: &str = "Options:
   --balance yes the nerves feel how fast the trunk leans over. Only for walkers that were tuned with it
   --nerves T    the reflexes answer every 2, 4, 10 or 20 ms. 20 at first. T:LATE makes all senses so many ms late, 2:12 is close to 20. And
                 T:LATE:SHARE adds this share of the delays of people, such as 2:0:1
+  --plumb yes   with --tilt, the nerves feel the lean of the trunk against true upright, and not against the floor
   --device D    ours or tutorial
   --exo E       off, timed:N·m, pjmc:N·m/kg, shaping:SHARE, reactive:SHARE, rolling:SHARE, seeing:SHARE
   --fit FILE    another walker of the same body, who finds out on level ground how the sensors sit. For walkers who only walk elsewhere
@@ -293,6 +294,7 @@ impl Setup {
                         people: amount(name, people, false)?,
                     }
                 }
+                "plumb" => setup.settings.plumb = yes(name, &value)?,
                 "device" => {
                     setup.settings.device = match value.as_str() {
                         "ours" => Device::default(),

@@ -562,3 +562,68 @@ fn the_nerves_can_feel_how_fast_the_trunk_leans_over() {
     }
     assert!(most > 0.3, "it has to lean over for this to say anything");
 }
+
+/// The inner ear feels gravity. So the lean that is felt has to be the angle between the trunk and gravity, however the floor is.
+#[test]
+fn plumb_makes_the_lean_that_against_gravity() {
+    let level = outrigger_sim::ground::Ground::level();
+    let person = Person::new(level, outrigger_sim::walker::Muscles::MuJoCo).unwrap();
+    let numbers = Numbers::read(home().join("walkers/tutorial.txt")).unwrap();
+    for slope in [-0.2_f64, -0.03, 0.03, 0.2] {
+        let settings = Settings {
+            slope,
+            plumb: true,
+            ..Settings::default()
+        };
+        let mut plumb = Walker::new(&person, &numbers, &settings).unwrap();
+        let mut floor = Walker::new(
+            &person,
+            &numbers,
+            &Settings {
+                plumb: false,
+                ..settings
+            },
+        )
+        .unwrap();
+        let still = plumb
+            .reflexes_mut()
+            .step(&Senses::default(), &PerSide::default());
+        for _ in 0..10 {
+            let world = plumb.world();
+            let axes = world.axes(world.body("pelvis").unwrap());
+            // The second axis of the pelvis points to the head. Where that is, seen from the pelvis, and where gravity says that up is. Both in the plane of the walk.
+            let head = [axes[1], axes[7]];
+            let gravity = world.mujoco().model().opt().gravity;
+            let up = [-gravity[0], -gravity[2]];
+            let ahead = head[0] * up[1] - head[1] * up[0];
+            let along = head[0] * up[0] + head[1] * up[1];
+            let lean = plumb.senses().lean;
+            assert!((lean - ahead.atan2(along)).abs() < 1e-9, "{slope}: {lean}");
+            // Uphill, somebody upright seems to lean forward over the floor.
+            assert!((floor.senses().lean - lean - slope).abs() < 1e-12);
+            plumb.step_with(&still, &mut Off).unwrap();
+            floor.step_with(&still, &mut Off).unwrap();
+        }
+    }
+}
+
+/// Where gravity is not tilted, both are the same to the last bit. With tilted gravity they are not, or the switch does nothing.
+#[test]
+fn plumb_only_matters_on_a_slope() {
+    let level = outrigger_sim::ground::Ground::level();
+    let person = Person::new(level, outrigger_sim::walker::Muscles::MuJoCo).unwrap();
+    let numbers = Numbers::read(home().join("walkers/level.txt")).unwrap();
+    let walk = |slope: f64, plumb: bool| {
+        let settings = Settings {
+            slope,
+            plumb,
+            ..Settings::default()
+        };
+        Walker::new(&person, &numbers, &settings)
+            .unwrap()
+            .walk(&mut Off, 4.0)
+            .unwrap()
+    };
+    assert_eq!(walk(0.0, false), walk(0.0, true));
+    assert_ne!(walk(0.01, false), walk(0.01, true));
+}
