@@ -18,6 +18,7 @@ python -m unittest test_module test_course
 | Command | What it does | How long on two cores |
 | --- | --- | --- |
 | `python -m course.compare` | Three people on eight grounds, with each controller | 20 minutes |
+| `python -m course.drop` | Healthy people and drop foot, with and without a motor that lifts the toes | 10 minutes |
 | `python -m course.broken` | Breaks one sensor after another | 5 minutes |
 | `python -m course.learn` | Learns the correction of the torque from three other people | 10 minutes |
 | `MUJOCO_GL=egl python -m course.film walk.mp4` | A video. It also needs FFmpeg, Pillow and Matplotlib | 5 minutes |
@@ -112,6 +113,38 @@ and half of the numbers. Three people, motors on, nobody fell. "States" is `roll
 
 The fit check (`course.fit`) found the slack of the cuff within 0.1°, its stiffness within 3 %, and the friction within 0.15 N·m. The cuff in the
 simulation is as simple as the check thinks it is. A real one is not.
+
+### Holding up the toes
+
+`smooth` can also do what the muscle on the shin does, see [`swing`](../crates/outrigger/src/swing.rs). `course.drop` tests it on a person with drop foot: the
+shin muscle of the right leg gives 0.5 N·m at most, so the foot hangs and swings freely. Three people on each ground. "Drop foot" has motors that only push off.
+
+| Ground | Falls: drop foot, with lift | Ankle in mid-swing: healthy, drop foot, with lift | Toes above the ground: healthy, drop foot, with lift | Ball lands: healthy, drop foot, with lift |
+| --- | --- | --- | --- | --- |
+| Level | 1 of 3, 0 of 3 | 10, -27, 13° | 47, 23, 47 mm | 0.62, 0.55, 0.80 m/s |
+| Level, fast | 2 of 3, 0 of 3 | 13, -35, 6° | 50, 15, 44 mm | 0.66, 0.69, 1.13 m/s |
+| 6° up | 3 of 3, 0 of 3 | 37, -32, 15° | 54, 25, 48 mm | 0.71, 0.59, 1.00 m/s |
+| 6° down | 1 of 3, 0 of 3 | -5, -25, 15° | 59, 47, 59 mm | 0.67, 0.58, 1.32 m/s |
+| Stairs up | 3 of 3, 0 of 3 | 30, -20, 17° | 32, 31, 26 mm | 0.44, 0.66, 0.53 m/s |
+| Stairs down | 1 of 3, 0 of 3 | 4, -4, 20° | 49, 43, 61 mm | 0.62, 1.05, 2.19 m/s |
+| Over logs | 1 of 3, 0 of 3 | 24, -9, 18° | 80, 60, 80 mm | 0.48, 0.50, 0.95 m/s |
+| Stop and go | 1 of 3, 0 of 3 | 4, -25, 14° | 45, 25, 54 mm | 0.58, 0.39, 0.83 m/s |
+
+- **Without the lift, 13 of 24 walks end in a fall, and with it none.** The toes stay as far from the ground as those of a healthy person, except on stairs up:
+  there, the closest tenth of the steps comes within 3 mm, and 5 % touch.
+- **The foot lands harder** with the lift than that of a healthy person, above all going down stairs. The toes are 20° up when they should point down, because
+  the calf of this person rests in the air. A real one can use it.
+- The motor lifts with up to 11 N·m, and most of that is needed after the heel has landed, as in healthy people.
+- A healthy person needs 12 to 34 % less from the shin with it, and pushes off with 2 to 4 % less work.
+- The settings were chosen on the three other people. The one that matters most is the time to bring the toes back: with 0.2 s instead of 0.15 s, the others
+  fell on the stairs.
+
+**In MyoAssist**, the shin of the right leg gets weak after 5 s: 10 % of its strength. Without the lift, each of 6 walks ends within a second. With it, 6 of 9 go on
+to the end at 40 s, and 3 fall after 11 to 39 s. The ankle is still 9° down in the middle of the swing, against 7° up with a healthy shin, and the toes
+sometimes scrape. `used_drop_lifting.txt` is a walker that got used to a weak shin with the lift. That did not make it safer. Without the lift, it could not learn to walk like that.
+
+> **If the device lets go, the toes drop at once.** For somebody who relies on it, that is no safe state. A device for drop foot needs something that holds the
+> toes up without power, such as a spring.
 
 ### What it can and cannot show
 

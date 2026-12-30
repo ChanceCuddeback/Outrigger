@@ -26,6 +26,8 @@
 //!
 //! # What does not work
 //!
+//! - **If the device lets go, the toes drop at once.** Somebody who relies on it may trip. A device for drop foot needs something that holds the
+//!   toes up without power, such as a spring.
 //! - It does not know why the toes point down. Somebody who goes down stairs with the toes first has to push against it with the calf.
 //! - Neutral is one angle for every ground. On stairs, healthy people lift the toes further.
 //! - The accelerometer does not sit exactly at the middle of the foot. So it also feels a part of how the foot itself turns.

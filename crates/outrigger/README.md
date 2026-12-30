@@ -15,6 +15,7 @@ Control of exoskeletons, for chips and computers. It has no `std`, no heap and n
 - `rolling` is its smaller sister, and needs no force sensor: only the IMUs, the encoder of the motor, and a device on the other leg. `footing`
   finds out for it which part of the foot stands on the floor. A distance sensor beside the ball of the foot can help it, but is not needed.
 - `smooth` does the same without any states: one formula that changes smoothly. It needs the distance sensor.
+- `swing` holds the toes up in the air and lowers them softly after the heel has landed, for people with drop foot. `smooth` can use it.
 - `fit` measures how loose the cuff is, with a slow sweep of the motor.
 - `limits` keeps the motor within its torque, its rate and its heat.
 

@@ -14,6 +14,8 @@
 //!   [`arc`](crate::footing::arc) of a wheel, and as the heel comes up. It levels off at the heel and at the ball.
 //! - **Trust** goes from 0 to 1. It falls as the sensors begin to contradict each other, and comes back after some seconds without that.
 //!
+//! With [`lifting`](Smooth::lifting), it also holds up the toes, as far as the foot is in the air, with the same trust. That torque is negative.
+//!
 //! All of these change smoothly, so the motor has nothing to jump to. What it remembers are averages of the last moments, and the errors of
 //! the gyroscopes.
 //!
