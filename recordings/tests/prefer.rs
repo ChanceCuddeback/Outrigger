@@ -208,6 +208,7 @@ fn reading(time: f64, toes: f32, rate: f32) -> Reading {
             0.3,
             match phase {
                 p if (0.88..0.90).contains(&p) => -2.0 * rate,
+                p if (0.92..0.95).contains(&p) => -1.5 * rate,
                 p if (0.95..0.99).contains(&p) => -rate,
                 p if p >= 0.99 => 0.0,
                 _ => 1.0,
@@ -320,4 +321,72 @@ fn waits_with_the_old_value_while_the_sensors_do_not_agree() {
     assert!(needed < 500, "{needed}");
     let value = (0..5).map(|_| prefer.step(&FINE)).last().unwrap();
     assert!(value > 0.175);
+}
+
+#[test]
+fn finds_the_slap_even_if_the_foot_counts_as_landed_before_it_hits() {
+    let strides = measure(|r, t| {
+        if t % 1.0 > 0.98 {
+            r.hold = Some(1.0);
+        }
+    });
+    assert_eq!(strides.len(), 3);
+    assert!(
+        strides
+            .iter()
+            .all(|stride| (stride.slap - 0.8).abs() < 0.01)
+    );
+}
+
+#[test]
+fn follows_a_distance_sensor_that_has_moved() {
+    let strides = measure(|r, t| {
+        if t > 1.3 {
+            r.distance = r.distance.map(|distance| distance + 0.01);
+        }
+    });
+    assert!((strides[2].toes - 0.03).abs() < 0.002, "{strides:?}");
+}
+
+#[test]
+fn does_not_mix_up_two_swings() {
+    // The toes nearly touch at first, and later not any more. Then the sensor misses just the moment when they are closest.
+    let strides = measure(|r, t| {
+        let through = (t % 1.0 - 0.6) / 0.4;
+        if (0.4..0.6).contains(&through) {
+            r.distance = (t < 3.0).then_some(0.051);
+        }
+    });
+    assert!(
+        strides[0].toes < 0.002 && strides[2].toes > 0.03,
+        "{strides:?}"
+    );
+}
+
+#[test]
+fn finds_the_best_value_while_the_ground_changes() {
+    // Everything gets dearer all the time. That must not make the first values look better than the later ones.
+    let cost = |value: f32, step: u32| {
+        1.0 + ((value - 0.18) / 0.02).powi(2) * 0.2 + 0.03 * step.min(60) as f32
+    };
+    let good = (1..=200)
+        .filter(|seed| (walk(RANGE, cost, 0.1, *seed).0.value() - 0.18).abs() < 0.0101)
+        .count();
+    assert!(good >= 180, "{good} of 200");
+}
+
+#[test]
+fn toes_that_come_close_with_the_old_value_do_not_end_the_proof() {
+    let (mut prefer, mut dice, mut hits) = (Prefer::new(RANGE, PRICE), Dice(5), 0);
+    for _ in 0..600 {
+        let old = (prefer.value() - RANGE.start).abs() < 1e-6;
+        let slap = 2.0 - 5.0 * prefer.value() + 0.02 * dice.noise() as f32;
+        // Every second step with the old value.
+        let close = old && prefer.phase() == Phase::Proves && dice.noise() > 0.0;
+        hits += u32::from(close);
+        let toes = if close { 0.0 } else { FINE.toes };
+        let _ = prefer.step(&Stride { slap, toes, ..FINE });
+    }
+    assert!(hits > 5);
+    assert_eq!(prefer.phase(), Phase::Keeps);
 }

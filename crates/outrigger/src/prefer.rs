@@ -297,7 +297,7 @@ pub struct Prefer {
     /// How many blocks there were, and how much the cost differs between steps with the same value, as a sum of squares and a count.
     blocks: u32,
     differs: (f32, u32),
-    /// What the old value costs, in the first block.
+    /// What the old value costs now, as far as it knows.
     usual: f32,
     /// How much cheaper the new value was in each A B B A.
     pairs: [f32; PAIRS],
@@ -315,7 +315,7 @@ const ALIKE: f32 = 3.0;
 /// How much the cost may depend on the value, compared to how much it differs between steps.
 const MATTERS: f32 = 2.0;
 /// How much the cost of everything drifts from one block to the next, compared to the same.
-const DRIFTS: f32 = 0.3;
+const DRIFTS: f32 = 1.0;
 /// How far it goes from the last value to try another one, on the grid.
 const FAR: usize = 2;
 /// A step that costs more than usual by so many times the difference between steps is a bad one.
@@ -473,10 +473,8 @@ impl Prefer {
         if self.phase == Phase::Tries {
             self.differs.0 += (squares - count * mean * mean).max(0.0);
             self.differs.1 += STEPS - 1;
-            if self.blocks == 0 {
-                self.usual = mean;
-            }
             self.learn(mean, count);
+            self.usual = self.mean[self.start];
             self.blocks += 1;
             if self.blocks < TRIES {
                 self.goal = self.next();
@@ -499,6 +497,9 @@ impl Prefer {
         let (pair, place) = (turn / 4, turn % 4);
         let new = place == 1 || place == 2;
         self.pairs[pair] += if new { -mean } else { mean } / 2.0;
+        if !new {
+            self.usual = mean;
+        }
         self.blocks += 1;
         let next = (turn + 1) % 4;
         let best = self.allowed.0;
