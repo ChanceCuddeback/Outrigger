@@ -93,6 +93,12 @@ impl Ahead {
         self.rise
     }
 
+    /// How far the lidar leans back when the shank is upright, in rad, as learned from somebody who stands.
+    #[must_use]
+    pub const fn lean(&self) -> f32 {
+        self.lean
+    }
+
     /// How much higher than usual the toes should go, in rad.
     #[must_use]
     pub fn raise(&self) -> f32 {

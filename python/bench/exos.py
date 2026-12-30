@@ -7,18 +7,21 @@ nothing about them was fitted to this walker.
 import pathlib
 import types
 
+import mujoco
 import numpy as np
 import outrigger_python as outrigger
 
 from bench.walker import ANKLE, PLACES, SIDES, SOLE, Walker, readings
 from course import exos as course
 from course.learn import FILE
+from course.lidar import MOUNTS, Lidar, ways
 
 # Of the CubeMars AK80-8: 25 N·m at most, 10 N·m forever. The time to warm up is a guess, and so is the rate.
 LIMITS = [25.0, 10.0, 20.0, 500.0]
 KG = 78.0  # the simulated person
 HEIGHT = 1.75  # m. A guess from the length of its legs
 LIFT = 0.042  # m that the ankle is above the origin of the heel bone
+STANDS = 1000  # moments of 2 ms that the person stands at first
 HERE = pathlib.Path(__file__).parent
 SHAPING = HERE / "shaping.txt"
 INSOLE = HERE / "insole.txt"
@@ -43,11 +46,57 @@ def lift_for(walker, share=1.0, neutral=0.087, returns=0.15, most=12.0):
     return [share, *walker.foot(), neutral, returns, most]
 
 
+class Eye:
+    """The small lidar of `course` on the shank of this walker. It only sees the floor, which is flat here, and not the own legs."""
+
+    def __init__(self, seed, lidar=None):
+        self.lidar, self.random = lidar or Lidar(), np.random.default_rng(9000 + seed)
+        self.gain = 1 + self.random.uniform(-1, 1) * self.lidar.error
+        self.place, self.ways = np.array(MOUNTS[self.lidar.mount][1:]), ways(self.lidar)
+        self.waiting, self.count = [], 0
+
+    def look(self, device, height, forward, up):
+        """One moment. `height` is that of the ankle in m. `forward` and `up` say how much those axes of the shank point up in the room."""
+        lidar, late = self.lidar, round(self.lidar.delay / 0.002)
+        if self.count % round(lidar.every / 0.002) == 0:
+            above, down = height + self.place @ [forward, up], -(self.ways[:, [0, 2]] @ [forward, up])
+            far = above / np.maximum(down, 1e-6)
+            good = (far > lidar.least) & (far < lidar.most) & (self.random.random(len(far)) > lidar.misses)
+            far = self.gain * far[good] + self.random.normal(0, lidar.noise, good.sum())
+            self.waiting.append((self.count + late, self.place + far[:, None] * self.ways[good][:, [0, 2]]))
+        if self.waiting and self.waiting[0][0] <= self.count:
+            device.see(self.waiting.pop(0)[1].tolist(), late)
+        self.count += 1
+
+
+def wear(walker, both):
+    """Puts a lidar on each shank. Before `start_standing`."""
+    model, data = walker.physics()
+    still = mujoco.MjData(model)
+    still.qpos[:] = model.qpos0
+    mujoco.mj_forward(model, still)
+    eyes = {side: Eye(number) for number, side in enumerate(SIDES)}
+
+    def watching(side, inner):
+        def step(*senses):
+            torque = inner(*senses)
+            stands = eyes[side].count < STANDS
+            now = still if stands else data
+            axes = now.body(f"tibia_{side}").xmat.reshape(3, 3)
+            height = SOLE[3] if stands else now.joint(f"ankle_angle_{side}").xanchor[2]
+            eyes[side].look(walker.devices[side], height, axes[2, 0], axes[2, 1])
+            return torque
+
+        return step
+
+    return {side: watching(side, both[side]) for side in SIDES}
+
+
 def start_standing(walker, both):
     """The person stands still for 2 s first, so that the devices know where 0 is. Then the simulation begins in the middle of a step."""
     still = {side: walker.standing(side) for side in SIDES}
     walker.distances.update(dict.fromkeys(SIDES, 0.05))
-    for _ in range(1000):
+    for _ in range(STANDS):
         for side in SIDES:
             both[side](*still[side], 0.002)
     first = dict.fromkeys(SIDES, True)
@@ -78,6 +127,15 @@ def put_on(walker, fits, kind, amount):
         sole = [heel, 0.8 * ball, tip - 0.2 * ball, height, place[0] - ANKLE, place[1] - LIFT, ball]
         both, walker.devices = course.rolling([walker.weight(), 0.53 * HEIGHT, amount, course.SNUG], sole, {side: fits[side][0] for side in SIDES}, distances=walker.distances if kind == "seeing" else None)
         start_standing(walker, both)
+        return
+    if kind == "lidar" and amount:
+        heel, ball, _, height = SOLE
+        settings, place = [walker.weight(), 0.53 * HEIGHT, amount, course.SNUG], walker.imus["r"][0].place
+        hinges, need = {side: fits[side][0] for side in SIDES}, [*course.NEED[:2], float(walker.shin < 1)]
+        sight = [place[0] - ANKLE, place[1] - LIFT, course.LOOK[4]]
+        lift = lift_for(walker, neutral=course.NEUTRAL_WITH_LIDAR)
+        both, walker.devices = course.smooth(settings, [heel, ball, height], hinges, walker.distances, lift=lift, need=need, look=course.LOOK, sight=sight)
+        start_standing(walker, wear(walker, both))
         return
     if kind in ("smooth", "lifting", "clearing", "needing") and amount:
         heel, ball, _, height = SOLE

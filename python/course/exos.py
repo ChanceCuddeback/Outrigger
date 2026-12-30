@@ -111,7 +111,7 @@ NEED = [-0.21, -0.07, 0.0]
 LOOK = [0.6, 0.02, 0.05, 1.5, 0.12]
 
 
-def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=None, need=None, square=0.0, look=None):
+def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=None, need=None, square=0.0, look=None, sight=None):
     """One device without states for each leg. They tell each other how much their foot is on the floor. See `Smooth`.
 
     `distances` has the last reading of the distance sensor of each side. `harm` may change the readings, and gets the distance as the last one.
@@ -119,7 +119,7 @@ def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=No
     alone, and `look` lifts them before a step up that a lidar sees, see `Smooth`.
     `square` is what the encoder reads with a right angle at the ankle. With `None`, the pose at 1.6 s counts as that.
     """
-    devices = {side: Smooth(hinges[side], settings, foot, LIMITS, lift, clearance, need, look) for side in SIDES}
+    devices = {side: Smooth(hinges[side], settings, foot, LIMITS, lift, clearance, need, look, sight) for side in SIDES}
 
     def controller(side):
         device, other, count = devices[side], devices[SIDES[1 - SIDES.index(side)]], [0]

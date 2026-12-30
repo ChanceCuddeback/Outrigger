@@ -378,6 +378,29 @@ impl Smooth {
         self.ahead.rise()
     }
 
+    /// Takes this for the last reading of the distance, in m.
+    pub(crate) const fn stands_at(&mut self, distance: f32) {
+        self.last.1 = Some(distance);
+    }
+
+    /// How far the lidar leans back when the shank is upright, in rad.
+    #[must_use]
+    pub const fn lean(&self) -> f32 {
+        self.ahead.lean()
+    }
+
+    /// How steep the ground seems, in rad. Toes up is positive.
+    #[must_use]
+    pub const fn ground(&self) -> f32 {
+        self.state.ground
+    }
+
+    /// How fast foot and shank turn, in rad/s. `None` before the first reading.
+    #[must_use]
+    pub fn turning(&self) -> Option<[f32; 2]> {
+        self.ankle.turning()
+    }
+
     /// How much higher than neutral it holds the toes now, in rad, because they came too low.
     #[must_use]
     pub const fn raised(&self) -> f32 {
@@ -434,6 +457,32 @@ impl Smooth {
         self.ahead.stand();
         self.state = State::START;
         true
+    }
+
+    /// How far foot and shank are tilted, in rad. The shank is taken from the foot and the encoder, which are better than its own IMU, but not
+    /// before somebody stood. `None` before the first reading.
+    #[must_use]
+    pub fn tilts(&self) -> Option<[f32; 2]> {
+        let [foot, shank] = self.ankle.tilts()?;
+        let bend = self
+            .last
+            .0
+            .zip(self.zero)
+            .map(|(encoder, (zero, _))| encoder - zero);
+        Some([foot, bend.map_or(shank, |bend| foot - bend)])
+    }
+
+    /// What the IMU on the foot feels, see [`JointAngle::foot_push`].
+    #[must_use]
+    pub fn foot_push(&self, foot: &Imu<f32>) -> Option<[f32; 2]> {
+        self.ankle.foot_push(foot)
+    }
+
+    /// How surely the foot does not move, the ball does not, and the person stands on it, from 0 to 1, if foot and shank turn like this, in rad/s.
+    #[must_use]
+    pub fn calm(turning: [f32; 2]) -> [f32; 3] {
+        let [lies, stays] = [fades(turning[0].abs(), LIES), fades(turning[1], SWINGS)];
+        [lies * stays, stays, lies * (1.0 - fades(-turning[1], TIPS))]
     }
 
     /// How far the distance sensor has moved away from the floor since the person stood, as learned, in m.
@@ -511,6 +560,8 @@ impl Smooth {
             * near
             * fades(ankle.turning[0].abs(), LIES)
             / (1.0 + doubtful * doubtful);
+        // Beyond this there is no trust, and from far beyond, it would take very long to come back.
+        state.ground = state.ground.clamp(-1.1 * STEEP, 1.1 * STEEP);
         let up = state.ground - tilt;
 
         let leaves = up.max(0.0) / LEAVES;

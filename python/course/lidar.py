@@ -42,6 +42,16 @@ class Lidar:
     misses: float = 0.05  # share of zones with nothing
     least: float = 0.05  # m
     most: float = 2.0  # m
+    slips: float = 0.0  # rad that it looks further up from 2.5 s on, because it has slipped on the leg. The board does not know
+
+
+def ways(eye):
+    """Where each zone looks: forward, to the side and up, along the part of the body that carries the lidar."""
+    up = eye.tall * ((np.arange(eye.rows) + 0.5) / eye.rows - 0.5) - eye.down
+    first = (eye.columns - eye.used) // 2
+    over = eye.wide * ((np.arange(first, first + eye.used) + 0.5) / eye.columns - 0.5)
+    up, over = (one.ravel() for one in np.meshgrid(up, over, indexing="ij"))
+    return np.stack([np.cos(over) * np.cos(up), np.sin(over), np.cos(over) * np.sin(up)], 1)
 
 
 class Eye:
@@ -60,11 +70,7 @@ class Eye:
         # From the start of the body part, which hangs down from its joint.
         self.place, self.sensor = np.array([x, 0.0, z - long]), np.array([x, z])
         eye = self.lidar
-        up = eye.tall * ((np.arange(eye.rows) + 0.5) / eye.rows - 0.5) - eye.down
-        first = (eye.columns - eye.used) // 2
-        over = eye.wide * ((np.arange(first, first + eye.used) + 0.5) / eye.columns - 0.5)
-        up, over = (one.ravel() for one in np.meshgrid(up, over, indexing="ij"))
-        self.ways = np.stack([np.cos(over) * np.cos(up), np.sin(over), np.cos(over) * np.sin(up)], 1)
+        self.ways = ways(eye)
         self.waiting, self.start = [], self.random.integers(round(eye.every / DT))
 
     def cast(self, data, ways=None):
@@ -78,7 +84,9 @@ class Eye:
     def look(self, data, n):
         eye, got = self.lidar, None
         if (n - self.start) % round(eye.every / DT) == 0:
-            far, _ = self.cast(data)
+            sin, cos = np.sin(eye.slips), np.cos(eye.slips)
+            ways = self.ways if n * DT < 2.5 else np.stack([cos * self.ways[:, 0] - sin * self.ways[:, 2], self.ways[:, 1], sin * self.ways[:, 0] + cos * self.ways[:, 2]], 1)
+            far, _ = self.cast(data, ways)
             good = (far > eye.least) & (far < eye.most) & (self.random.random(len(far)) > eye.misses)
             far = self.gain * far[good] + self.random.normal(0, eye.noise, good.sum())
             self.waiting.append((n + round(eye.delay / DT), self.sensor + far[:, None] * self.ways[good][:, [0, 2]]))

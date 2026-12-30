@@ -9,7 +9,7 @@ import dataclasses
 import numpy as np
 
 from course.drop import WEAK
-from course.exos import NEUTRAL, NEUTRAL_WITH_LIDAR, SHARE, SNUG, lift_for, smooth
+from course.exos import NEUTRAL, NEUTRAL_WITH_LIDAR, SHARE, SNUG, LOOK, lift_for, smooth
 from course.lidar import wear
 from course.people import PEOPLE, TESTED
 from course.person import SIDES, Exo
@@ -62,7 +62,7 @@ def nominal(course, person, weak=False, seed=5000):
     return Draw(course, person, weak, (0.0,) * len(RANGES), seed)
 
 
-def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, need=None, square=0.0, look=None, lidar=None):
+def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, need=None, square=0.0, look=None, lidar=None, sees=False):
     """The walk of a draw, and its devices. `known` is `fit` of the person."""
     value, usual = draw.value, Sensors()
     noise = value("noise")
@@ -87,7 +87,16 @@ def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, n
         return foot, shank, encoder, distance and max(distance + value("moved") * (time > 2.5), 0.001)
 
     # The distance sensor sits beside the ball, wherever that is. Somebody typed in another place.
-    run.controllers, devices = smooth(settings, [body.heel, body.ball + value("ball"), body.ankle], hinges, run.distances, harm, lift if lifts else None, clearance, need, square, look)
+    run.controllers, devices = smooth(settings, [body.heel, body.ball + value("ball"), body.ankle], hinges, run.distances, harm, lift if lifts else None, clearance, need, square, look, [0.09, 0.05 - body.ankle, LOOK[4]] if sees else None)
+    if lidar and sees:
+        # What the errors of the distance sensor are for a lidar: it slips by up to 2°, and comes later by up to 20 ms.
+        lidar = dataclasses.replace(
+            lidar,
+            delay=lidar.delay + value("late") - RANGES["late"][1],
+            misses=lidar.misses * noise,
+            noise=lidar.noise * (1 + noise) / 2,
+            slips=np.radians(2) * value("moved") / RANGES["moved"][2],
+        )
     if lidar:
         wear(run, devices, lidar, draw.seed)
     return run, devices

@@ -273,6 +273,14 @@ impl JointAngle {
         self.state.known.map(|both| both.map(|tilt| tilt.angle))
     }
 
+    /// How fast foot and shank turn, in rad/s, without the errors of the gyroscopes. `None` before the first reading.
+    #[must_use]
+    pub fn turning(&self) -> Option<[f32; 2]> {
+        self.state
+            .known
+            .map(|both| both.map(|tilt| tilt.rate - tilt.offset))
+    }
+
     /// How far the shank seems to be tilted by its accelerometer alone, in rad. `None` if that makes no sense.
     ///
     /// It takes everything for gravity that pushes the shank. So it is only good to some degrees while the foot stands, and useless in the swing.
