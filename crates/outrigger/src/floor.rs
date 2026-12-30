@@ -36,6 +36,8 @@ pub struct Foot {
 /// How long a slice of the map is, in m, and how many there are. Together 2.56 m.
 const SLICE: f32 = 0.02;
 const SLICES: usize = 128;
+/// The same number, for slices that may lie behind.
+const AROUND: i32 = 128;
 /// The last poses are kept for so many moments. With 500 per second, that is 0.25 s.
 const KEPT: usize = 128;
 /// So many points of the past count in one slice. More makes it slow to change, and fewer noisy.
@@ -106,6 +108,11 @@ fn turn([x, z]: [f32; 2], tilt: f32) -> [f32; 2] {
     [x * cos - z * sin, x * sin + z * cos]
 }
 
+/// Where a slice is kept. The map goes around, so a slice that is far behind gives its place to one ahead.
+fn index(number: i32) -> usize {
+    number.rem_euclid(AROUND).unsigned_abs() as usize
+}
+
 fn slice(x: f32) -> i32 {
     ComplexField::floor(x / SLICE) as i32
 }
@@ -144,7 +151,7 @@ impl Floor {
         self.under = Some(self.foot.ball[1]);
         let far = slice(self.foot.from + LEVEL);
         for number in -far..=far {
-            self.map[number.rem_euclid(SLICES as i32) as usize] = Slice {
+            self.map[index(number)] = Slice {
                 height: self.foot.ball[1],
                 count: COUNTS,
                 number,
@@ -278,7 +285,7 @@ impl Floor {
         let mut seen = 0;
         for ([ahead, up], weight) in points.iter().filter_map(place) {
             let number = slice(ahead);
-            let slice = &mut self.map[number.rem_euclid(SLICES as i32) as usize];
+            let slice = &mut self.map[index(number)];
             if slice.number != number {
                 *slice = Slice {
                     height: 0.0,
@@ -296,7 +303,7 @@ impl Floor {
     }
 
     fn height(&self, number: i32) -> Option<f32> {
-        let slice = &self.map[number.rem_euclid(SLICES as i32) as usize];
+        let slice = &self.map[index(number)];
         (slice.number == number && slice.count > 0.0).then_some(slice.height)
     }
 

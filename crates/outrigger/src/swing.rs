@@ -17,9 +17,9 @@
 //! | When | Torque that lifts the toes | Source |
 //! | --- | --- | --- |
 //! | Just after the foot has left the floor | about 0.02 N·m/kg, so 1.5 N·m with 75 kg, and then less | [PMC11191291] |
-//! | From when the heel lands until the foot is flat | like a spring of 0.2 to 0.4 N·m/rad/kg, so 15 to 33 N·m/rad with 75 kg | [PMC3943831] |
+//! | From when the heel lands until the foot is flat | like a spring of 0.2 (normal speed) to 0.6 N·m/rad/kg (very slow), so 15 to 47 N·m/rad with 75 kg, but it differs a lot between people | [PMC3943831] |
 //!
-//! A foot of 0.02 kg·m² that has to be back within 0.15 s gives a spring of 20 N·m/rad. So the same spring fits both.
+//! A foot of 0.02 kg·m² that has to be back within 0.15 s gives a spring of 20 N·m/rad. So the same spring fits both at normal speed.
 //!
 //! [PMC11191291]: https://pmc.ncbi.nlm.nih.gov/articles/PMC11191291/
 //! [PMC3943831]: https://pmc.ncbi.nlm.nih.gov/articles/PMC3943831/

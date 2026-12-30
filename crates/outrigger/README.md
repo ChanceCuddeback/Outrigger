@@ -15,7 +15,9 @@ Control of exoskeletons, for chips and computers. It has no `std`, no heap and n
 - `rolling` is its smaller sister, and needs no force sensor: only the IMUs, the encoder of the motor, and a device on the other leg. `footing`
   finds out for it which part of the foot stands on the floor. A distance sensor beside the ball of the foot can help it, but is not needed.
 - `feel` finds out how hard a foot is to turn, from a small test torque. Nothing uses it yet.
-- `smooth` does the same without any states: one formula that changes smoothly. It needs the distance sensor.
+- **`seeing` is the whole controller, for both directions of the ankle.** It has a small lidar on the shank, and no sensor below the foot.
+  `floor` keeps a map of what the lidar has seen, and follows the foot over it.
+- `smooth` is the law inside: one formula without any states. It takes the gap below the foot from `floor`, or from a distance sensor.
 - `need` finds out whether the toes hang at all, and leaves a healthy shin alone.
 - `clearance` lifts the toes higher for the next steps if they came too close to the floor, such as on stairs.
 - `ahead` sees a step up with a small lidar on the shank, and lifts the toes before it.

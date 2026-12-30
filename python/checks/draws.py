@@ -9,8 +9,8 @@ import dataclasses
 import numpy as np
 
 from course.drop import WEAK
-from course.exos import NEUTRAL, NEUTRAL_WITH_LIDAR, SHARE, SNUG, LOOK, lift_for, smooth
-from course.lidar import wear
+from course.exos import LOOK, NEED, NEUTRAL, NEUTRAL_WITH_LIDAR, SHARE, SNUG, lift_for, smooth
+from course.lidar import Lidar, wear
 from course.people import PEOPLE, TESTED
 from course.person import SIDES, Exo
 from course.terrain import COURSES
@@ -62,8 +62,16 @@ def nominal(course, person, weak=False, seed=5000):
     return Draw(course, person, weak, (0.0,) * len(RANGES), seed)
 
 
+def with_lidar(weak):
+    """The device as it should be: a lidar on each shank, and no sensor below the foot. `weak` if the person is known to have drop foot."""
+    return {"need": [*NEED[:2], float(weak)], "look": LOOK, "lidar": Lidar(), "sees": True}
+
+
 def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, need=None, square=0.0, look=None, lidar=None, sees=False):
-    """The walk of a draw, and its devices. `known` is `fit` of the person."""
+    """The walk of a draw, and its devices. `known` is `fit` of the person.
+
+    With `sees`, the lidar takes the place of the distance sensor, see `with_lidar`. Without it, the distance sensor is what the lidar gets compared to.
+    """
     value, usual = draw.value, Sensors()
     noise = value("noise")
     sensors = dataclasses.replace(

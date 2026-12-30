@@ -7,7 +7,7 @@
 
 import numpy as np
 
-from checks.draws import put_on
+from checks.draws import put_on, with_lidar
 from checks.online import Recorder
 from course.person import SIDES
 from course.walk import STAND, column
@@ -43,8 +43,8 @@ def drawn_margins(count, seed=0):
 
 
 def judge(draw, known, **settings):
-    """Walks with one draw. `known` has the fitting of every person."""
-    run, devices = put_on(draw, known[draw.person], **settings)
+    """Walks with one draw, with the lidar if `settings` do not say otherwise. `known` has the fitting of every person."""
+    run, devices = put_on(draw, known[draw.person], **(settings or with_lidar(draw.weak)))
     recorders = {side: Recorder(run, devices, side, known[draw.person][side][0]) for side in SIDES}
     log, fell = run.go()
     boards = {side: recorders[side].board(log) for side in SIDES}

@@ -568,3 +568,29 @@ no false step, and uphill for 2 % of the time.
 
 **What is not simulated:** zones that see two distances at once and mix them, which happens at every edge, blur while the leg swings, sun, glass, water, shiny edges of stairs, dirt, and trousers. A lidar
 below the knee has to look past the trouser leg, so it has to sit outside of it.
+
+### The lidar in place of the distance sensor
+
+December 30, 2026. The device has no sensor below the foot any more. [`floor`](../crates/outrigger/src/floor.rs) keeps a map of what the lidar has seen and follows the foot
+over it, and [`seeing`](../crates/outrigger/src/seeing.rs) is the whole controller. In Python, `with_lidar` of `checks/draws.py` gives its settings, and `python -m checks` uses
+them. The distance sensor stays as the yardstick.
+
+| Drop foot or healthy, errors drawn by chance, people 0 to 2 | Falls, distance sensor | Falls, lidar | Shape of the push | Size of the push |
+| --- | --- | --- | --- | --- |
+| Healthy, all grounds | 0 of 42 | 0 of 42 | 0.93 → 0.89 | 0.88 → 0.83 |
+| Drop foot, all grounds | 0 of 42 | 0 of 42 | 0.92 → 0.89 | 0.88 → 0.83 |
+| Drop foot, stairs up | 0 of 48 | 0 of 48 | 0.95 → 0.95 | 0.93 → 0.93 |
+| Drop foot, stairs up, foot, slack and friction at their limits | 0 of 12 | 0 of 12 | 0.95 → 0.95 | 0.89 → 0.89 |
+
+- The lidar slips by up to 2° on the leg here, comes up to 20 ms later than usual, and loses up to three times as many zones.
+- **MyoAssist:** healthy walkers fell in 2 of 18 walks with the lidar and in 1 of 18 with the distance sensor, and those with a weak shin in 5 of 27 and 13 of 27. The lift was not
+  quite the same: 10° for the toes with the lidar, and 5° with the distance sensor. The lidar only sees a flat floor there.
+- **The IMUs alone are not enough.** On 21 recorded walks, the shape falls from 0.98 to 0.81 without pictures, and on stairs only half of the push arrives.
+- **The weakest ground is stairs down,** with a shape of 0.87. The floor where the foot lands is in view only for a moment.
+- **It is no ruler for the toes.** On the floor, the gap is right to some mm, but in the middle of a swing it is off by about 40 mm. So `clearance` is not used with it.
+- `clearance` changed nothing any more once the lidar saw the steps. That is one part less.
+- A foot that is held still less than 4 cm above the floor counts as standing on it.
+
+MyoAssist begins in the middle of a step. The sensors used to jump there from standing, and the map could not know where the foot went. Now they see one second in which the body moves
+smoothly into that pose, and the motors begin softly within 1.7 s, for both sensors alike. MyoAssist itself was not changed. So the numbers for MyoAssist in the sections above
+differ a little from these.

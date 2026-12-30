@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from checks.draws import RANGES, Draw, nominal, put_on
+from checks.draws import RANGES, Draw, nominal, put_on, with_lidar
 from course import drop, terrain
 from course.exos import CLEARANCE, LOOK, NEED, SHARE, reactive, rolling_for, smooth_for
 from course.fit import check
@@ -180,6 +180,31 @@ class Walks(unittest.TestCase):
         seen = (far > 0) & (down > 0.4)
         self.assertGreater(seen.sum(), 50)
         np.testing.assert_allclose(far[seen], height / down[seen], atol=1e-6)
+
+    def test_with_the_lidar_alone_it_pushes_like_with_a_distance_sensor(self):
+        # Going down stairs is the hardest: the floor below the foot was in view only for a moment.
+        for course, least in (("level", 0.9), ("stairs up", 0.9), ("stairs down", 0.8)):
+            walk, devices = put_on(nominal(course, 0), self.known, **with_lidar(False))
+            log, fell = walk.go()
+            self.assertIsNone(fell)
+            walks = column(log, "time") > STAND + 1
+            motor = np.maximum(column(log, "r_motor")[walks], 0)
+            ankle = np.maximum(column(log, "r_calf") + column(log, "r_cuff"), 0)[walks]
+            self.assertGreater(motor @ ankle / np.sqrt((motor @ motor) * (ankle @ ankle)), least)
+            self.assertGreater(devices["r"].trust, 0.9)
+
+    def test_with_the_lidar_alone_a_weak_shin_gets_up_the_stairs(self):
+        # Foot, slack and friction at their limits. With a push only, this person falls on the first stair.
+        errors = tuple({"foot": -1.0, "slack": 1.0, "drag": 1.0}.get(name, 0.0) for name in RANGES)
+        draw = Draw("stairs up", 0, True, errors, 95000)
+        walk, _ = put_on(draw, self.known, **with_lidar(True))
+        log, fell = walk.go()
+        self.assertIsNone(fell)
+        # It pushes the toes down and lifts them.
+        walks = column(log, "time") > STAND + 1
+        self.assertGreater(column(log, "r_motor")[walks].max(), 5)
+        self.assertLess(column(log, "r_motor")[walks].min(), -5)
+        self.assertIsNotNone(put_on(draw, self.known, lifts=False)[0].go()[1])
 
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)

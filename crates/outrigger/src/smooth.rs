@@ -21,9 +21,10 @@
 //! All of these change smoothly, so the motor has nothing to jump to. What it remembers are averages of the last moments, and the errors of
 //! the gyroscopes.
 //!
-//! # The distance sensor
+//! # The gap below the foot
 //!
-//! It is **required**. It sits beside the ball of the foot, and looks straight down along the foot. While the ball is on the floor, it always
+//! It is **required**. [`seeing`](crate::seeing) takes it from a small lidar on the shank, and is what a device should use. A distance sensor on the foot
+//! works, too, and is what everything here was first tested with. It sits beside the ball of the foot, and looks straight down along the foot. While the ball is on the floor, it always
 //! reads the same, even if the heel is up. The place of the ball is not learned: it is where you put the sensor.
 //!
 //! If it moves on the shoe, or the sole wears down, it finds the floor again within some steps: a foot that lies still while the shank tips
