@@ -6,7 +6,8 @@
 //! # What is made up
 //!
 //! The noise is about that of real parts, and does not depend on what happened before. Real sensors also drift, get warm, wear out and slip.
-//! None of that is in here. An IMU sits right on the bone, without skin that moves.
+//! None of that is in here. An IMU sits right on the bone, without skin that moves. That of the shank can sit on the frame of the exoskeleton
+//! instead, see [`Sensors::frames`]. Then it turns with the frame, but how quickly the frame starts to turn is missing in its accelerometer.
 
 use mujoco_rs::prelude::MjtObjBase;
 
@@ -78,14 +79,23 @@ impl Imu {
     /// Along the axes of the sensor what is `vector` along those of the bone.
     fn seen(&self, vector: [f64; 3]) -> [f64; 3] {
         let angle = dot(self.turned, self.turned).sqrt();
-        let axis = self.turned.map(|part| part / angle.max(1e-9));
-        let (sin, cos) = angle.sin_cos();
-        let (side, along) = (cross(axis, vector), dot(axis, vector) * (1.0 - cos));
-        std::array::from_fn(|i| vector[i] * cos + side[i] * sin + axis[i] * along)
+        turned(
+            vector,
+            self.turned.map(|part| part / angle.max(1e-9)),
+            angle,
+        )
     }
 
     /// Three rates in rad/s, then three pushes in m/s².
-    fn read(&self, world: &World, bone: Body, random: &mut Random) -> [f64; 6] {
+    ///
+    /// It can sit on something that leans over the bone. Then `leans` says around which axis of the bone, how far and how fast.
+    fn read(
+        &self,
+        world: &World,
+        bone: Body,
+        leans: Option<([f64; 3], Frame)>,
+        random: &mut Random,
+    ) -> [f64; 6] {
         let (data, kind) = (world.mujoco(), MjtObjBase::mjOBJ_XBODY);
         // Both along the axes of the bone, and first how it turns, then how its origin moves. Gravity is part of the push.
         let [x, y, z, ..] = data.object_velocity(kind, bone.0, true);
@@ -97,7 +107,13 @@ impl Imu {
         );
         let origin = [along, up, aside];
         let push = std::array::from_fn(|i| origin[i] + faster[i] + outward[i]);
-        self.with_errors(turn, push, random)
+        let Some((axis, frame)) = leans else {
+            return self.with_errors(turn, push, random);
+        };
+        let turn = std::array::from_fn(|i| turn[i] + frame.rate * axis[i]);
+        // What is still for the bone turns the other way for the frame.
+        let back = |vector| turned(vector, axis, -frame.lean);
+        self.with_errors(back(turn), back(push), random)
     }
 
     fn with_errors(&self, turn: [f64; 3], push: [f64; 3], random: &mut Random) -> [f64; 6] {
@@ -109,6 +125,22 @@ impl Imu {
             .map(|push| (push + self.accel_noise * random.normal()).clamp(-self.range, self.range));
         [a, b, c, x, y, z]
     }
+}
+
+/// How the frame of an exoskeleton leans over the shank.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Frame {
+    /// In rad, about the ankle. Positive is backwards.
+    pub lean: f64,
+    /// In rad/s.
+    pub rate: f64,
+}
+
+/// Turns a vector around an axis of length 1.
+fn turned(vector: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
+    let (sin, cos) = angle.sin_cos();
+    let (side, along) = (cross(axis, vector), dot(axis, vector) * (1.0 - cos));
+    std::array::from_fn(|i| vector[i] * cos + side[i] * sin + axis[i] * along)
 }
 
 fn cross([a, b, c]: [f64; 3], [x, y, z]: [f64; 3]) -> [f64; 3] {
@@ -285,6 +317,8 @@ pub struct Sensors {
     pub encoder_noise: f64,
     /// The distance sensors.
     pub distance: Distance,
+    /// How the frames lean, if the IMUs of the shanks sit on them. Otherwise they sit on the bones.
+    pub frames: PerSide<Option<Frame>>,
     floor: Option<Floor>,
     legs: PerSide<Leg>,
     random: Random,
@@ -332,6 +366,7 @@ impl Sensors {
                 noise: 0.002,
                 missing: 0.02,
             },
+            frames: PerSide::default(),
             floor: None,
             legs: PerSide::try_new(|side| Leg::find(world, side))?,
             random,
@@ -405,9 +440,14 @@ impl Sensors {
         self.until -= seconds;
         let readings = PerSide::new(|side| {
             let ([foot, shank], leg) = (&self.imus[side], &legs[side]);
+            let leans = self.frames[side].map(|frame| {
+                let (axes, axis) = (world.axes(leg.shank), world.axis(leg.ankle));
+                let along = |i: usize| (0..3).map(|j| axes[3 * j + i] * axis[j]).sum();
+                (std::array::from_fn(along), frame)
+            });
             Readings {
-                foot: foot.read(world, leg.heel, &mut random),
-                shank: shank.read(world, leg.shank, &mut random),
+                foot: foot.read(world, leg.heel, None, &mut random),
+                shank: shank.read(world, leg.shank, leans, &mut random),
                 insole: insoles[side],
                 encoder: encoders[side] + self.encoder_noise * random.normal(),
                 distance: self.said[side],

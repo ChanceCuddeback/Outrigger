@@ -19,7 +19,7 @@ use crate::look::{Look, Looking};
 use crate::muscle::{Fiber, Shape, Tendon, Traits, pullers, reach};
 use crate::nerves::{Lines, Nerves};
 use crate::reflex::{Aim, Drive, Gains, LegSenses, Muscle, Reflexes, Senses};
-use crate::sensors::Sensors;
+use crate::sensors::{Frame, Sensors};
 use crate::stride::Meter;
 use crate::world::{Actuator, Blueprint, Body, Error, Joint, Sensor, World};
 use crate::{GRAVITY, PerSide, Side};
@@ -29,7 +29,7 @@ const STIFFEST_CUFF: f64 = 1000.0;
 /// How often the motors get a new torque in each step of the muscles.
 pub(crate) const TURNS: usize = 10;
 /// How long a step of the physics has to be, in s. The numbers of the walkers were found with it.
-pub(crate) const TURN: f64 = 0.002;
+pub const TURN: f64 = 0.002;
 /// How long a step of the muscles is, in s.
 pub const STEP: f64 = 0.02;
 /// Averages of a [`Walk`] begin after this time, in s, because the first steps are not like the others.
@@ -522,6 +522,10 @@ pub struct Leg {
     pub helped: f64,
     /// What the muscles do at the ankle, in N·m. Positive pushes the toes down.
     pub own: f64,
+    /// The angle of the motor in rad, toes up. Without a cuff, it is that of the ankle.
+    pub encoder: f64,
+    /// How hard the cuff presses on the shin and on the calf, in N·m about the ankle. See [`Worn::holds`].
+    pub presses: [f64; 2],
 }
 
 /// One step of the physics.
@@ -1098,6 +1102,15 @@ impl Walker {
         });
         if feels {
             self.world.peek();
+            for side in Side::BOTH {
+                self.sensors.frames[side] = self.cuffs[side]
+                    .as_ref()
+                    .filter(|cuff| cuff.worn().carries_imu)
+                    .map(|cuff| Frame {
+                        lean: self.world.position(self.parts[side].ankle) - cuff.angle(),
+                        rate: self.world.speed(self.parts[side].ankle) - cuff.rate(),
+                    });
+            }
             return self.sensors.read(&self.world, motors, TURN);
         }
         Ok(PerSide::new(|side| Readings {
@@ -1236,9 +1249,20 @@ impl Walker {
                 self.world.position(parts.ankle),
                 self.world.speed(parts.ankle),
             );
-            let helped = match &mut self.cuffs[side] {
-                Some(cuff) => cuff.step(torque, ankle, rate, TURN),
-                None => torque,
+            // The muscles right under the cuff.
+            let shin = self.activation(side, Muscle::Ta as usize);
+            let calf = f64::midpoint(
+                self.activation(side, Muscle::Gas as usize),
+                self.activation(side, Muscle::Sol as usize),
+            );
+            let (helped, encoder, presses) = match &mut self.cuffs[side] {
+                Some(cuff) => {
+                    // Where the encoder was when the controller read it.
+                    let encoder = cuff.angle();
+                    cuff.tense(shin, calf);
+                    (cuff.step(torque, ankle, rate, TURN), encoder, cuff.holds())
+                }
+                None => (torque, ankle, [0.0; 2]),
             };
             row.legs[side] = Leg {
                 ankle: self.world.position(parts.ankle),
@@ -1246,6 +1270,8 @@ impl Walker {
                 load: self.world.read(parts.heel_load) + self.world.read(parts.toes_load),
                 torque,
                 helped,
+                encoder,
+                presses,
                 own: self.world.force(parts.motor) - self.world.actuated(parts.ankle),
             };
             self.push(side, helped);

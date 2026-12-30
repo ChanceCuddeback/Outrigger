@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use crate::adapt::Rates;
-use crate::cuff::Cuff;
+use crate::cuff::{Cuff, Strap};
 use crate::exo::{Assisted, Exo, Fit, Off, Proportional, Reactive, Readings, Rolling, Wearer};
 use crate::ground::Ground;
 use crate::muscle::{Speeds, Traits};
@@ -23,7 +23,12 @@ pub const OPTIONS: &str = "Options:
   --like sturdy the body and nerves that walkers/sturdy.txt was tuned with: --muscles elastic --nerves 2:10 --plumb yes.
                 Options after it can change that again
   --traits T    how elastic muscles are otherwise: hill, damping:0.1, same-at:0.4, slower:1.5, passive:1 (as in MuJoCo, 0.5 at first), with commas in between
-  --cuff yes    puts slack and flesh between the motor and the leg
+  --cuff yes    puts slack and flesh between the motor and the leg. The simple one, which most results are from
+  --strap P     a cuff with a shin and a calf, whose flesh gets firmer and thicker when the muscles work. P is how tight it is: loose, snug, tight,
+                or a pressure in mmHg. The IMU of the shank sits on its frame
+  --flesh T     changes that of --strap, which has to come before: soft:1 (times as stiff at rest), firmer:1 (so much stiffer in a muscle that
+                is fully active), bulge:1 (times as much swelling), frame:0 (the IMU of the
+                shank sits on the bone), with commas in between. firmer:0,bulge:0 is flesh that knows no muscles
   --balance yes the nerves feel how fast the trunk leans over. Only for walkers that were tuned with it
   --nerves T    the reflexes answer every 2, 4, 10 or 20 ms. 20 at first. T:LATE makes all senses so many ms late, 2:12 is close to 20. And
                 T:LATE:SHARE adds this share of the delays of people, such as 2:0:1
@@ -310,6 +315,40 @@ impl Setup {
                     }
                 }
                 "cuff" => setup.settings.cuff = yes(name, &value)?.then(Cuff::default),
+                "strap" => {
+                    let pressure = match kind {
+                        "loose" => 0.0,
+                        "snug" => 30.0,
+                        "tight" => 80.0,
+                        _ => amount(name, &value, false)?,
+                    };
+                    if pressure > 200.0 {
+                        return Err(unknown());
+                    }
+                    setup.settings.cuff = Some(Cuff::strapped(Strap {
+                        pressure,
+                        ..Strap::default()
+                    }));
+                }
+                "flesh" => {
+                    let Some(cuff) = &mut setup.settings.cuff else {
+                        return Err(Error::Input("--flesh needs --strap before it".to_owned()));
+                    };
+                    for part in value.split(',') {
+                        let (kind, size) = part.split_once(':').unwrap_or((part, ""));
+                        let size = amount(name, size, false)?;
+                        match kind {
+                            "soft" => cuff.stiffness *= size,
+                            "firmer" => (cuff.front.firmer, cuff.back.firmer) = (size, size),
+                            "frame" => cuff.carries_imu = size > 0.0,
+                            "bulge" => {
+                                cuff.front.bulge *= size;
+                                cuff.back.bulge *= size;
+                            }
+                            _ => return Err(unknown()),
+                        }
+                    }
+                }
                 "balance" => setup.settings.balance = f64::from(u8::from(yes(name, &value)?)),
                 "nerves" => {
                     let (late, people) = size.split_once(':').unwrap_or((size, "0"));

@@ -42,6 +42,7 @@ Or use the feature `download`, which takes a build of the people who make the bi
 | `sturdy -- walkers/sturdy.txt --like sturdy --shake 0.01 --exam 3000` | Says how many of 80 trials a walker passes, with four kinds of tendons |
 | `sturdy -- walkers/ground.txt --like sturdy --shake 0.01 --on ground --tread 0.7` | The same for steps, stairs, ramps and bumps |
 | `harden -- walkers/sturdy.txt new.txt --like sturdy --shake 0.01 --minutes 20` | Makes a walker sturdier, with new trials in each round |
+| `flesh -- walkers/sturdy.txt --like sturdy --strap snug --exo pjmc:0.26 --after 20` | Says what the flesh under the cuff does to the help |
 | `tendon -- senses walkers/level.txt` | Says what tendons that stretch do to the reflexes |
 | `adapt -- walkers/tutorial.txt --device tutorial --exo reactive:0.15 --after 20 --ramp 40 --learn 10 --seconds 120` | Compares getting used to a motor with not doing so |
 
@@ -55,7 +56,7 @@ Each one prints its options if it gets a wrong one.
 | `reflex.rs` | The reflexes, after Song and Geyer (2015) |
 | `walker.rs` | The person: puts everything together |
 | `muscle.rs` | Muscles with tendons that stretch |
-| `cuff.rs` | Slack, flesh and drag between the motor and the leg |
+| `cuff.rs` | Slack, strap, flesh and drag between the motor and the leg. The flesh gets firmer when the muscles work |
 | `ground.rs` | Slopes, stairs, single steps, logs and uneven ground |
 | `look.rs` | Where to put the feet, and how the gait shifts with the grade |
 | `nerves.rs` | How often the reflexes answer, and how late they feel |
@@ -128,6 +129,35 @@ Stairs of 5 cm: still none.
 
 **What is a choice, and not a finding:** half the passive pull was picked because it scored best, and is what elastic muscles have at first. The curve that Thelen (2003) gives for young adults is weaker still for most
 muscles, so it goes the right way. The delay of 10 ms is the same for all senses. In people, it is longer for the ankle than for the hip.
+
+### Flesh under the cuff
+
+On December 30, 2026. **Use `--strap snug` for data of the exoskeleton.** `--cuff yes` is the simple one from before, and what was measured with it stays the same to the last bit.
+
+With `--strap`, the shin and the calf are two springs that a strap squeezes. They get firmer and thicker when the muscles under them work, and the IMU of the shank sits on the frame,
+which moves against the leg. [`cuff.rs`](src/cuff.rs) says which numbers were measured on people and which are guesses.
+
+`sturdy`, 6 walks of 90 s for each line, measured from 50 s on, with learning. *Snug* is 30 mmHg.
+
+| Controller | Fit | Motor's peak | At the ankle | Shank moves in the cuff | Ankle gets in each push-off | Effort of the calf |
+| --- | --- | --- | --- | --- | --- | --- |
+| PJMC, 0.26 N·m/kg | rigid | 18.8 N·m | 18.8 N·m | 0 mm | 6.7 J | 0.0345 |
+| | loose | 19.0 | **23.5** | 26 mm | 6.1 J | 0.0346 |
+| | snug | 18.9 | 18.1 | 12 mm | 6.2 J | 0.0348 |
+| Reactive, 15 % | rigid, snug | 18.8, 18.2 | 18.8, 17.6 | 0, 12 mm | 7.5, 6.4 J | 0.0335, 0.0337 |
+| IMUs only, 15 % | rigid, snug | 19.7, 20.5 | 19.7, 19.1 | 0, 12 mm | 8.4, 7.5 J | 0.0346, 0.0351 |
+| **Energy shaping, 15 %** | rigid, snug | 22.0, **17.4** | 22.0, 16.9 | 0, 12 mm | 6.5, **4.4 J** | 0.0338, 0.0361 |
+| Timed push, 20 N·m | rigid, snug | 19.9, 19.9 | 19.9, 19.8 | 0, 13 mm | 4.0, 3.4 J | 0.0347, 0.0358 (2 of 6 fell) |
+
+Without a motor, the calf's effort is 0.0469.
+
+- **Slack is worst.** The rotor runs through it and hits the leg, so the ankle feels a jolt of 23.5 N·m where the motor makes 19.
+- **Tighter than snug does not help.** In walks of 60 s with PJMC, 80 mmHg moved as much as 30 (12 mm), and the pressure on the skin doubled from 59 to 119 mmHg.
+- **Energy shaping goes by the angle of the shank,** and the frame leans up to 2.4° over it. With the IMU on the bone, its peak is 20.4 N·m and not 17.4.
+- **The activation of the muscles changes the pressure, and hardly the torque.** 4 to 7 mmHg more on shin and calf. The motor pushes through the flesh, so its torque arrives however firm that is.
+- **The guesses matter for motion, and not for torque.** With flesh half or twice as stiff, the shank moves 19 or 7 mm and the ankle gets 17.6 or 18.5 N·m.
+
+A rigid cuff has the drag of the motor as well, but no rotor. So these differences are not the flesh alone.
 
 ### Ramps, steps and stairs
 
