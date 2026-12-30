@@ -22,6 +22,8 @@ use crate::stride::Meter;
 use crate::world::{Actuator, Blueprint, Body, Error, Joint, Sensor, World};
 use crate::{GRAVITY, PerSide, Side};
 
+/// A cuff that is stiffer than this, in N·m/rad, makes the light foot shake in the air at steps of 2 ms.
+const STIFFEST_CUFF: f64 = 1000.0;
 /// How often the motors get a new torque in each step of the muscles.
 const TURNS: usize = 10;
 /// How long a step of the physics has to be, in s. The numbers of the walkers were found with it.
@@ -327,7 +329,7 @@ pub struct Settings {
     /// What the person wears.
     pub device: Device,
     /// What is between the motor and the leg. Without one, the motor sits right on the joint. With one, the drag is that of the cuff, and not that
-    /// of the device.
+    /// of the device. More than 1000 N·m/rad is an error, because the foot would shake at steps of 2 ms.
     pub cuff: Option<Cuff>,
     /// How steep it is, in rad. Uphill is positive. See [`Ground::slope`] for a floor that is really tilted.
     ///
@@ -561,6 +563,15 @@ impl Walker {
             return Err(Error::Input(format!(
                 "nobody can walk on a slope of {} rad",
                 settings.slope
+            )));
+        }
+        if let Some(cuff) = settings
+            .cuff
+            .filter(|cuff| !(0.0..=STIFFEST_CUFF).contains(&cuff.stiffness))
+        {
+            return Err(Error::Input(format!(
+                "a cuff can have up to {STIFFEST_CUFF} N·m/rad here, and not {}",
+                cuff.stiffness
             )));
         }
         let mut blueprint = person.blueprint.clone();
