@@ -168,7 +168,7 @@ impl FitInsole {
     #[must_use]
     pub fn scale(&self) -> Option<f32> {
         (self.seconds >= LONG_ENOUGH && self.average > 0.0)
-            .then(|| 0.5 * GRAVITY as f32 / self.average)
+            .then_some(0.5 * GRAVITY as f32 / self.average)
     }
 }
 
