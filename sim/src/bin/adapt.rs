@@ -106,22 +106,31 @@ fn line(name: &str, learns: &str, outcomes: &[Outcome]) {
     } else {
         format!("{:.0} s", average(fell.iter().copied()))
     };
-    let of = |what: fn(&End) -> f64| {
-        average(outcomes.iter().filter_map(|one| one.end.as_ref()).map(what))
+    // A dash if nobody got that far.
+    let text = |value: f64, digits: usize| {
+        if value.is_finite() {
+            format!("{value:.digits$}")
+        } else {
+            "-".to_owned()
+        }
+    };
+    let of = |what: fn(&End) -> f64, digits: usize| {
+        let ends = outcomes.iter().filter_map(|one| one.end.as_ref());
+        text(average(ends.map(what)), digits)
     };
     println!(
-        "| {name} | {learns} | {} of {} | {after} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.2} | {:.3} | {:.0} |",
+        "| {name} | {learns} | {} of {} | {after} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
         fell.len(),
         outcomes.len(),
-        of(|end| end.calf),
-        of(|end| end.effort),
-        of(|end| end.own),
-        average(outcomes.iter().map(|one| one.at_first)),
-        of(|end| end.total),
-        of(|end| end.seconds),
-        of(|end| end.factor),
-        of(|end| end.wobbles),
-        of(|end| end.strides),
+        of(|end| end.calf, 2),
+        of(|end| end.effort, 2),
+        of(|end| end.own, 2),
+        text(average(outcomes.iter().map(|one| one.at_first)), 2),
+        of(|end| end.total, 2),
+        of(|end| end.seconds, 2),
+        of(|end| end.factor, 2),
+        of(|end| end.wobbles, 3),
+        of(|end| end.strides, 0),
     );
 }
 

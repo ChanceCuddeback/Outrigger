@@ -42,8 +42,9 @@ fn total(one: &Strode) -> f64 {
 fn without_a_motor_nobody_learns_anything() {
     let (learns, does_not) = (walk("--seconds 40 --learn 10"), walk("--seconds 40"));
     assert_eq!(learns.fell, None);
-    // Not only nearly the same.
-    assert!(learns == does_not);
+    // Not only nearly the same. `assert_eq` would print all of both walks.
+    let same = learns == does_not;
+    assert!(same);
     let strides = &learns.strides.right;
     assert!((35..42).contains(&strides.len()), "{}", strides.len());
     assert!(strides.iter().all(|one| one.factors == Factors::default()));

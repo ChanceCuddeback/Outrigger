@@ -46,7 +46,12 @@
 //! - What somebody is used to belongs to one speed and one slope. At another speed, the total torque *should* be different, and this person would
 //!   wrongly fight that. Start with a new one there.
 //! - The torque of a muscle that is excited by its own force can change much more than the factor. Then the person adapts faster than
-//!   [`Rates::strides`] says. If the torque changes by more than 2 [`Rates::strides`] times as much as the factor, it swings back and forth.
+//!   [`Rates::strides`] says, unless [`Rates::answers`] tells how much. If the torque changes by more than 2 [`Rates::strides`] times
+//!   [`Rates::answers`] times as much as the factor, it swings back and forth.
+//! - The simulated person walks on a narrow path. With 3 to 6 % more or less of the factor, and no motor, most walks end with a fall. So it
+//!   can only get used to help that comes slowly, over some 40 strides, and still falls in many walks.
+//! - If the help stops at once, the calf is too weak at first. After energy shaping, with a factor of 0.96, 7 walks of 7 ended with a fall within
+//!   8 s. After the reactive controller, with 0.98, 3 of 3 went on.
 //! - It does not learn *when* to push, only how much.
 
 use std::collections::VecDeque;

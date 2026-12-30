@@ -79,7 +79,7 @@ fn toes_that_brush_over_the_floor_do_not_land() {
 
 #[test]
 fn a_foot_that_stays_on_the_floor_makes_no_strides() {
-    assert!(walk(&mut Meter::new(WEIGHT), 6, |_, _| 0.5).is_empty());
-    assert!(walk(&mut Meter::new(WEIGHT), 6, |_, _| 0.0).is_empty());
-    assert!(walk(&mut Meter::new(WEIGHT), 6, |_, _| f64::NAN).is_empty());
+    for load in [0.5, 0.0, f64::NAN] {
+        assert_eq!(walk(&mut Meter::new(WEIGHT), 6, |_, _| load), []);
+    }
 }
