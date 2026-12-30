@@ -266,6 +266,15 @@ impl World {
         }
     }
 
+    /// Works out where everything is and how fast, but no forces. The next [`step`](Self::step) goes on from there and does the same as without
+    /// this. Muscles of our own need it, because their force depends on how long they are now.
+    pub fn look(&mut self) {
+        if !self.fresh {
+            self.data.step1();
+            self.fresh = true;
+        }
+    }
+
     /// Works out places, forces, sensors and contacts for the state as it is now.
     ///
     /// This also changes from where MuJoCo starts to look for the forces of the next step, and with that its last digits. See

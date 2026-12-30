@@ -7,6 +7,7 @@ pub mod ground;
 pub mod muscle;
 pub mod reflex;
 pub mod sensors;
+pub mod setup;
 mod side;
 pub mod tune;
 pub mod walker;
