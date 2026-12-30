@@ -12,7 +12,7 @@ The controllers of `outrigger` as a Python module, and two simulated persons to 
 cd python
 pip install maturin mujoco numpy scipy
 maturin develop --release
-python -m unittest test_module test_course
+python -m unittest test_module test_course test_checks
 ```
 
 | Command | What it does | How long on two cores |
@@ -21,6 +21,8 @@ python -m unittest test_module test_course
 | `python -m course.drop` | Healthy people and drop foot, with and without a motor that lifts the toes | 10 minutes |
 | `python -m course.broken` | Breaks one sensor after another | 5 minutes |
 | `python -m course.learn` | Learns the correction of the torque from three other people | 10 minutes |
+| `DRAWS=24 python -m unittest -v test_checks` | Optional tests of observability, controllability and robustness, with walks drawn by chance | 6 minutes |
+| `python -m checks 48` | The same, and prints the numbers | 12 minutes |
 | `MUJOCO_GL=egl python -m course.film walk.mp4` | A video. It also needs FFmpeg, Pillow and Matplotlib | 5 minutes |
 
 ### What came out so far

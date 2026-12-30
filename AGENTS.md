@@ -30,7 +30,7 @@ cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 cargo build --release -p outrigger --target thumbv7em-none-eabihf
 python -m unittest discover tools
-cd python && maturin develop --release && python -m unittest test_module test_course
+cd python && maturin develop --release && python -m unittest test_module test_course test_checks
 ```
 
 ## Branches
