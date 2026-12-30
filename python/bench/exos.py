@@ -71,20 +71,14 @@ class Eye:
 
 def wear(walker, both):
     """Puts a lidar on each shank. Before `start_standing`."""
-    model, data = walker.physics()
-    still = mujoco.MjData(model)
-    still.qpos[:] = model.qpos0
-    mujoco.mj_forward(model, still)
     eyes = {side: Eye(number) for number, side in enumerate(SIDES)}
 
     def watching(side, inner):
         def step(*senses):
             torque = inner(*senses)
-            stands = eyes[side].count < STANDS
-            now = still if stands else data
-            axes = now.body(f"tibia_{side}").xmat.reshape(3, 3)
-            height = SOLE[3] if stands else now.joint(f"ankle_angle_{side}").xanchor[2]
-            eyes[side].look(walker.devices[side], height, axes[2, 0], axes[2, 1])
+            data = walker.shown
+            axes = data.body(f"tibia_{side}").xmat.reshape(3, 3)
+            eyes[side].look(walker.devices[side], data.joint(f"ankle_angle_{side}").xanchor[2], axes[2, 0], axes[2, 1])
             return torque
 
         return step
@@ -92,19 +86,66 @@ def wear(walker, both):
     return {side: watching(side, both[side]) for side in SIDES}
 
 
+def way_in(model, start, first, speed, seconds):
+    """The pose in which the simulation begins, reached smoothly from standing: angles, speeds and accelerations for each step of 2 ms."""
+    for t in np.arange(0.002, seconds + 0.001, 0.002):
+        s, a, b = t / seconds, first - start, speed * seconds
+        # The one curve of fifth order that begins at rest and ends with this speed, without a push at both ends.
+        c3, c4, c5 = 10 * a - 4 * b, -15 * a + 7 * b, 6 * a - 3 * b
+        yield (
+            start + c3 * s**3 + c4 * s**4 + c5 * s**5,
+            (3 * c3 * s**2 + 4 * c4 * s**3 + 5 * c5 * s**4) / seconds,
+            (6 * c3 * s + 12 * c4 * s**2 + 20 * c5 * s**3) / seconds**2,
+        )
+
+
+def softly(time):
+    """How much of the torque reaches the motor in the first 1.7 s, from 0 to 1. The walkers in `walkers` were found with a push that begins like the trust
+    of `Smooth` after somebody has stood. A full push in the first step throws them.
+    """
+    left = np.clip((1.0 - np.exp(-time / 4.0)) / 0.35, 0.0, 1.0)
+    return float(left * left * (3.0 - 2.0 * left))
+
+
 def start_standing(walker, both):
-    """The person stands still for 2 s first, so that the devices know where 0 is. Then the simulation begins in the middle of a step."""
+    """The person stands still for 2 s first, so that the devices know where 0 is. MyoAssist begins in the middle of a step. So the sensors then see one
+    second in which the body moves smoothly from standing into that pose. The simulation itself only begins after that, as always.
+    """
+    model, data = walker.physics()
+    shown = mujoco.MjData(model)
+    shown.qpos[:] = model.qpos0
+    mujoco.mj_forward(model, shown)
+    # So that the feet stand on the floor.
+    up = model.joint("pelvis_ty").qposadr[0]
+    shown.qpos[up] += SOLE[3] - shown.joint("ankle_angle_r").xanchor[2]
+    mujoco.mj_forward(model, shown)
+    walker.shown = shown
     still = {side: walker.standing(side) for side in SIDES}
     walker.distances.update(dict.fromkeys(SIDES, 0.05))
     for _ in range(STANDS):
         for side in SIDES:
             both[side](*still[side], 0.002)
-    first = dict.fromkeys(SIDES, True)
+
+    def begin():
+        random, start = np.random.default_rng(1), shown.qpos.copy()
+        # It walks in from behind.
+        start[model.joint("pelvis_tx").qposadr[0]] = data.qpos[model.joint("pelvis_tx").qposadr[0]] - 0.6
+        for angles, speeds, changes in way_in(model, start, data.qpos.copy(), data.qvel.copy(), 1.0):
+            shown.qpos[:], shown.qvel[:] = angles, speeds
+            mujoco.mj_fwdPosition(model, shown)
+            mujoco.mj_fwdVelocity(model, shown)
+            shown.qacc[:] = changes
+            mujoco.mj_rnePostConstraint(model, shown)
+            for side in SIDES:
+                imus = [imu.read(model, shown, model.body(f"{bone}_{side}").id, random) for imu, bone in zip(walker.imus[side], ("calcn", "tibia"))]
+                walker.distances[side] = walker.sees(shown, side)
+                both[side](*imus, still[side][2], float(shown.joint(f"ankle_angle_{side}").qpos[0]), 0.002)
+        walker.shown = data
 
     def step(side, foot, shank, insole, seconds):
-        # The jump from standing to walking is a gap in time.
-        seconds, first[side] = (0.2 if first[side] else seconds), False
-        return both[side](foot, shank, insole, walker.encoders[side], seconds)
+        if walker.shown is shown:
+            begin()
+        return softly(data.time) * both[side](foot, shank, insole, walker.encoders[side], seconds)
 
     walker.controllers = {side: lambda *readings, side=side: step(side, *readings) for side in SIDES}
 

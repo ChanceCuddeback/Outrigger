@@ -206,13 +206,17 @@ class Walker(myoLeg_reflex):
 
     def look(self, side):
         """100 times per second, 10 ms late, with 2 mm of noise and 2 % of missing readings, as in `course`."""
-        _, data = self.physics()
+        far = self.sees(self.physics()[1], side)
+        return max(far + self.eyes.normal(0, 0.002), 0.001) if far is not None and self.eyes.random() > 0.02 else None
+
+    def sees(self, data, side):
+        """How far it is from the distance sensor to the floor, in m, along the foot. `None` if that is too far."""
         axes = data.body(f"calcn_{side}").xmat.reshape(3, 3)
         heel, ball, tip, height = SOLE
         # 5 cm above the sole. The second axis of the bone points up.
         place = data.joint(f"ankle_angle_{side}").xanchor + axes @ [ball, 0.05 - height, 0]
         far = place[2] / axes[2, 1] if axes[2, 1] > 0.1 else np.inf
-        return max(far + self.eyes.normal(0, 0.002), 0.001) if far < 1.3 and self.eyes.random() > 0.02 else None
+        return max(far, 0.001) if far < 1.3 else None
 
     def standing(self, side):
         """What foot, shank, insole and encoder read while the person stands upright on both feet, without noise."""

@@ -63,6 +63,8 @@ const FOLLOWS: f32 = 0.015;
 const AWAY: f32 = 0.09;
 /// After a longer gap than this, in s, it starts anew.
 pub(crate) const LONGEST_GAP: f32 = 0.1;
+/// So far beyond where it begins to look, the floor has to be level while somebody stands, in m. The first pictures need some of that floor.
+const LEVEL: f32 = 0.3;
 /// How far to look for a slice that is known, in slices.
 const NEXT: i32 = 10;
 
@@ -132,7 +134,7 @@ impl Floor {
         }
     }
 
-    /// Somebody stands with a flat foot on level ground. So the floor around the foot is known, and the rest of the map is empty.
+    /// Somebody stands with a flat foot on level ground. So the floor is known up to 30 cm in front of where it begins to look, and the rest is empty.
     pub fn stand(&mut self) {
         *self = Self {
             old: self.old,
@@ -140,7 +142,7 @@ impl Floor {
         };
         self.at = self.foot.imu;
         self.under = Some(self.foot.ball[1]);
-        let far = slice(self.foot.from + 0.1);
+        let far = slice(self.foot.from + LEVEL);
         for number in -far..=far {
             self.map[number.rem_euclid(SLICES as i32) as usize] = Slice {
                 height: self.foot.ball[1],
@@ -249,7 +251,7 @@ impl Floor {
         let [x, z, tilt] = self.past[(self.next + KEPT - 1 - old) % KEPT];
         let place = |point: &[f32; 2]| {
             let [ahead, up] = turn(*point, tilt + lean);
-            (ahead.is_finite() && up.is_finite() && ahead >= self.foot.from).then_some((
+            (up.is_finite() && ahead >= self.foot.from).then_some((
                 [x + ahead, z + up],
                 1.0 / (1.0 + ahead * ahead / (FAR * FAR)),
             ))

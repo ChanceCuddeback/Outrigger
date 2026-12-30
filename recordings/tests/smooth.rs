@@ -1267,3 +1267,106 @@ fn a_step_that_the_lidar_sees_lifts_the_toes_higher_until_somebody_stands_again(
     assert!(more > usual + 2.0, "{more} and usually {usual}");
     assert_eq!(left, 0.0);
 }
+
+#[test]
+fn a_gap_in_time_forgets_the_step_ahead() {
+    let look = Look {
+        raise: 0.35,
+        counts: [0.03, 0.08],
+        keeps: 1000.0,
+        from: 0.2,
+    };
+    let picture: Vec<[f32; 2]> = (12..50)
+        .map(|k| 0.02 * k as f32)
+        .map(|ahead| [ahead, if ahead > 0.55 { 0.07 } else { -0.083 }])
+        .collect();
+    let (mut device, mut dice) = (lifting(1.0).looking(look), Dice(6));
+    let [mut mine, _] = senses(&LEG, 0.0, &mut dice);
+    mine.other = Some(1.0);
+    for i in 0..100 {
+        let _ = device.step(&mine, Elapsed::seconds(DT as f32));
+        if i > 50 && i % 5 == 0 {
+            device.see(&picture, 0);
+        }
+    }
+    assert!(device.rise() > 0.1);
+    let _ = device.step(&mine, Elapsed::seconds(0.2));
+    assert_eq!(device.rise(), 0.0);
+}
+
+#[test]
+fn a_step_ahead_counts_less_while_there_is_little_trust() {
+    // The person stands only just before walking off, so the trust is still low in the first swing.
+    let look = Look {
+        raise: 0.35,
+        counts: [0.03, 0.08],
+        keeps: 1000.0,
+        from: 0.2,
+    };
+    let picture: Vec<[f32; 2]> = (12..50)
+        .map(|k| 0.02 * k as f32)
+        .map(|ahead| [ahead, if ahead > 0.55 { 0.07 } else { -0.083 }])
+        .collect();
+    let walks = |sees: bool| {
+        let (mut device, mut dice) = (lifting(1.0).looking(look), Dice(6));
+        (0..6000)
+            .map(|i| {
+                let time = f64::from(i) * DT;
+                let [mut mine, _] = senses(&LEG, time, &mut dice);
+                mine.other = Some(0.0);
+                let answer = device.step(&mine, Elapsed::seconds(DT as f32)).unwrap();
+                if i == 900 {
+                    assert!(device.stand());
+                }
+                if sees && (910..990).contains(&i) && i % 15 == 0 {
+                    device.see(&picture, 0);
+                }
+                (answer.torque, answer.trust)
+            })
+            .collect::<Vec<_>>()
+    };
+    let (none, seen) = (walks(false), walks(true));
+    // How much more it lifts because of the step, for each bit of trust, in the same part of the first swing and of a later one, in N·m.
+    let more = |from: f64| {
+        let first = ((STAND - 0.25 + from) / DT) as usize;
+        let range = first..first + 60;
+        let trust = none[range.clone()].iter().map(|one| one.1).sum::<f32>() / 60.0;
+        let sum: f32 = none[range.clone()]
+            .iter()
+            .zip(&seen[range])
+            .map(|(none, seen)| (none.0 - seen.0) / none.1.max(0.05))
+            .sum();
+        (trust, sum / 60.0)
+    };
+    let ((little, first), (full, later)) = (more(0.78), more(0.78 + 6.0 * ROLLS[3]));
+    assert!(little < 0.7 && full > 0.99, "{little} {full}");
+    assert!(later > 1.0 && first < 0.8 * later, "{first} {later}");
+}
+
+#[test]
+fn no_ground_is_steeper_than_what_ends_the_trust() {
+    // Somebody sits and lifts the toes by 57°, with something under the ball. That is no ground to walk on.
+    let (mut device, mut dice) = (Smooth::new(hinge(), SETTINGS, LIMITS), Dice(6));
+    let tilt =
+        |time: f64| ((time - 1.5) / 0.5).clamp(0.0, 1.0) - ((time - 4.0) / 0.5).clamp(0.0, 1.0);
+    let mut most = 0.0_f32;
+    for i in 0..4000 {
+        let time = f64::from(i) * DT;
+        let [mut mine, _] = senses(&LEG, 0.0, &mut dice);
+        let (now, rate) = (tilt(time), (tilt(time + DT) - tilt(time)) / DT);
+        let (sin, cos) = now.sin_cos();
+        mine.imus[0] = Imu {
+            gyro: Vector3::new(0.0, -rate as f32, 0.0),
+            accel: Vector3::new(9.81 * sin as f32, 0.0, 9.81 * cos as f32),
+        };
+        mine.encoder += now as f32;
+        mine.other = Some(0.0);
+        let _ = device.step(&mine, Elapsed::seconds(DT as f32));
+        if i == 500 {
+            assert!(device.stand());
+        }
+        most = most.max(device.ground().abs());
+    }
+    // It does learn that the foot is tilted, but no more than 22°.
+    assert!(most > 0.35 && most < 0.39, "{most}");
+}
