@@ -105,7 +105,8 @@ and half of the numbers. Three people, motors on, nobody fell. "States" is `roll
 
 - Its numbers were chosen on the three other people of `course` and on the walker of MyoAssist. The limits of its doubts come from all of them.
 - It pushes more in the air uphill and on stairs, because the distance sensor is 10 ms late, and the push is large until the foot leaves.
-- A ball that is measured wrong by 2 cm changes the shape by up to 0.02. A distance sensor that has moved by 1 cm takes half of the help.
+- A ball that is measured wrong by 2 cm changes the shape by up to 0.02. If the distance sensor moves by
+  1 cm in either direction, it finds the floor again within some steps, and helps as before on all grounds and in MyoAssist. Before that, half of the help was gone.
 
 **It cannot feel whether the feet carry the person.** Somebody who sits and moves the knees by 10° gets up to 4 N·m, and by 20° up to 6 N·m.
 

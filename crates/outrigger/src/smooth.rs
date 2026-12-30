@@ -22,6 +22,9 @@
 //! It is **required**. It sits beside the ball of the foot, and looks straight down along the foot. While the ball is on the floor, it always
 //! reads the same, even if the heel is up. The place of the ball is not learned: it is where you put the sensor.
 //!
+//! If it moves on the shoe, or the sole wears down, it finds the floor again within some steps: a foot that lies still while the shank tips
+//! forward over it is on the floor, and the IMUs know that without it. If it has moved by 3 cm, it hangs loose, and the device lets go.
+//!
 //! If it reads nothing for 60 ms, the foot counts as in the air. After half a second, the device lets go and tells the other one.
 //!
 //! # When it does not push
@@ -34,8 +37,8 @@
 //!
 //! # What does not work
 //!
-//! - **If the distance sensor moves by 1 cm away from the floor, half of the help is gone,** and with more, all of it. If it moves closer, a
-//!   foot 1 cm above the floor counts as on it. It does not notice either. Let the person stand again to learn 0 anew.
+//! - It does not notice a distance sensor that suddenly moves by more than 3 cm away from the floor. Then the foot always seems to be in the
+//!   air, and gets no help. Let the person stand again to learn 0 anew.
 //! - **It only believes that the feet carry the person.** If hands on a railing or a chair do, it pushes too hard for the ankle.
 //! - It does not notice a foot that is only on its heel. The ankle has little to do then, but the other device also learns it late.
 //! - It takes the force to be the weight. If somebody lands hard or pushes off, the real force is larger.
@@ -109,6 +112,8 @@ pub struct Smooth {
     /// The last readings of the encoder in rad and of the distance sensor in m, and those while standing.
     last: (Option<f32>, Option<f32>),
     zero: Option<(f32, f32)>,
+    /// How far the distance sensor has moved since, in m.
+    shift: f32,
     state: State,
 }
 
@@ -161,6 +166,15 @@ const LIES: (f32, f32) = (0.12, 0.38);
 const GROUND: f32 = 0.05;
 /// But if the heel seems to be up by this angle, in rad, that counts only half as much. A smaller one makes it slow on a new slope.
 const TIPTOE: f32 = 0.15;
+/// A foot that lies still is on the floor if the shank tips forward faster than the first, in rad/s, and surely from the second one on.
+const TIPS: (f32, f32) = (0.3, 0.8);
+/// After so much time like this, in s, most of the way to the new floor is learned. That takes about 5 steps.
+const MOUNTS: f32 = 0.5;
+/// If the floor seems further off than the first, in m, it begins to count less, and from the second on, not at all. Then somebody rather
+/// holds the foot in the air while the body tips forward.
+const STRAYS: (f32, f32) = (0.02, 0.035);
+/// If the sensor has moved this far, in m, it hangs loose.
+const FAR: f32 = 0.03;
 /// If the heel is up by this angle, in rad, the foot holds half as much.
 const LEAVES: f32 = 0.2;
 /// How long the weight takes to go over, in s.
@@ -275,6 +289,7 @@ impl Smooth {
             }),
             last: (None, None),
             zero: None,
+            shift: 0.0,
             state: State::START,
         }
     }
@@ -298,8 +313,15 @@ impl Smooth {
             return false;
         }
         self.zero = Some((encoder, distance));
+        self.shift = 0.0;
         self.state = State::START;
         true
+    }
+
+    /// How far the distance sensor has moved away from the floor since the person stood, as learned, in m.
+    #[must_use]
+    pub const fn shift(&self) -> f32 {
+        self.shift
     }
 
     /// Uses one reading. `None` only if the time makes no sense, such as NaN. Then nothing is remembered.
@@ -339,7 +361,8 @@ impl Smooth {
             });
         };
         let bend = encoder - zero;
-        let near = fades(distance - floor, NEAR) * fades(self.state.blind, BLIND);
+        self.find_floor(&ankle, distance - floor, seconds);
+        let near = fades(distance - floor - self.shift, NEAR) * fades(self.state.blind, BLIND);
         let trust = fades(
             self.doubt(&ankle, bend, near, senses.other, seconds),
             DOUBTS,
@@ -404,6 +427,17 @@ impl Smooth {
         })
     }
 
+    /// Learns where the floor is for the distance sensor, in case it has moved on the shoe. `gap` is what it reads more than while standing, in m.
+    ///
+    /// If the foot lies still while the shank tips forward over it, the foot is on the floor. The IMUs know that on their own.
+    fn find_floor(&mut self, ankle: &Ankle, gap: f32, seconds: f32) {
+        let [foot, shank] = ankle.turning;
+        let stands = fades(foot.abs(), LIES) * (1.0 - fades(-shank, TIPS));
+        let error = gap - self.shift;
+        let fresh = if self.state.blind > 0.0 { 0.0 } else { 1.0 };
+        self.shift += error * fresh * stands * fades(error.abs(), STRAYS) * new(seconds, MOUNTS);
+    }
+
     /// The worst contradiction lately. Each kind is compared to how large it may be, so 1 is too much, and it fades within some s.
     fn doubt(
         &mut self,
@@ -428,7 +462,8 @@ impl Smooth {
             .abs()
             .max((state.apart / APART).abs())
             .max((state.ground / STEEP).abs())
-            .max(state.stuck / STUCK);
+            .max(state.stuck / STUCK)
+            .max(self.shift.abs() / FAR);
         let silent = if other.is_some_and(f32::is_finite) {
             0.0
         } else {

@@ -102,6 +102,17 @@ class Walks(unittest.TestCase):
             push[lifts] = np.percentile(column(log, "r_motor"), 99)
         self.assertAlmostEqual(push[True] / push[False], 1, delta=0.05)
 
+    def test_a_distance_sensor_that_has_moved_finds_the_floor_again(self):
+        for moved in (0.01, -0.01):
+            walk = run("stairs up", 0)
+            walk.controllers, devices = smooth_for(
+                walk, self.known, harm=lambda side, time, foot, shank, encoder, far: (foot, shank, encoder, far and max(far + moved * (time > 2.5), 0.001))
+            )
+            log, fell = walk.go()
+            self.assertIsNone(fell)
+            for side in "rl":
+                self.assertAlmostEqual(devices[side].shift, moved, delta=0.004)
+
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)
 
