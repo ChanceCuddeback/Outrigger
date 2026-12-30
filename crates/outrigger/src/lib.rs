@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 #![no_std]
 
+pub mod ahead;
 pub mod ankle;
 pub mod assist;
 pub mod clearance;

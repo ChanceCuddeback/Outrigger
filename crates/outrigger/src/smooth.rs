@@ -15,7 +15,8 @@
 //! - **Trust** goes from 0 to 1. It falls as the sensors begin to contradict each other, and comes back after some seconds without that.
 //!
 //! With [`lifting`](Smooth::lifting), it also holds up the toes, as far as the foot is in the air, with the same trust. That torque is negative.
-//! With [`clearing`](Smooth::clearing), it lifts them higher for the next steps if they came too close to the floor.
+//! With [`clearing`](Smooth::clearing), it lifts them higher for the next steps if they came too close to the floor. With
+//! [`looking`](Smooth::looking) and a small lidar, it lifts them higher before a step up.
 //!
 //! All of these change smoothly, so the motor has nothing to jump to. What it remembers are averages of the last moments, and the errors of
 //! the gyroscopes.
@@ -55,6 +56,7 @@ use trimline::{
 };
 
 use crate::{
+    ahead::{Ahead, Look},
     ankle::{Ankle, Hinge, JointAngle},
     clearance::Clearance,
     limits::{Guard, Limits},
@@ -121,6 +123,7 @@ pub struct Smooth {
     /// How far the distance sensor has moved since, in m.
     shift: f32,
     state: State,
+    ahead: Ahead,
     clearance: Clearance,
     /// How much higher than neutral it holds the toes, in rad. It outlives a gap in time, because the stairs do.
     raised: f32,
@@ -316,6 +319,7 @@ impl Smooth {
             shift: 0.0,
             state: State::START,
             clearance: Clearance::NONE,
+            ahead: Ahead::new(Look::NONE),
             raised: 0.0,
         }
     }
@@ -328,7 +332,27 @@ impl Smooth {
         self
     }
 
-    /// How much higher than neutral it holds the toes now, in rad.
+    /// The same, but it lifts the toes higher before a step up that a small lidar sees, see [`ahead`](crate::ahead). It needs a
+    /// [`lifting`](Self::lifting). Without pictures, nothing changes.
+    #[must_use]
+    pub const fn looking(mut self, look: Look) -> Self {
+        self.ahead = Ahead::new(look);
+        self
+    }
+
+    /// Takes one picture of the lidar: points forward and up from the ankle along the shank, in m. `old` is how many steps of this controller ago
+    /// the light came back.
+    pub fn see(&mut self, points: &[[f32; 2]], old: usize) {
+        self.ahead.see(points, old);
+    }
+
+    /// The highest step up that the lidar has seen lately, in m.
+    #[must_use]
+    pub const fn rise(&self) -> f32 {
+        self.ahead.rise()
+    }
+
+    /// How much higher than neutral it holds the toes now, in rad, because they came too low.
     #[must_use]
     pub const fn raised(&self) -> f32 {
         self.raised
@@ -367,6 +391,7 @@ impl Smooth {
         self.zero = Some((encoder, distance));
         self.shift = 0.0;
         self.raised = 0.0;
+        self.ahead.stand();
         self.state = State::START;
         true
     }
@@ -437,6 +462,7 @@ impl Smooth {
         let tilt = ankle.angle + ankle.shank_tilt;
         // The encoder knows the ankle better than two IMUs, and the foot is calm more often than the shank.
         let lean = bend - tilt;
+        self.ahead.step(-lean, seconds);
         let contact = near * fades(ankle.turning[1], SWINGS);
         // Somebody may pause with the heel up. That is no new ground, so it counts less the further the heel is up.
         let doubtful = (state.ground - tilt).max(0.0) / TIPTOE;
@@ -481,7 +507,7 @@ impl Smooth {
             seconds,
         );
         let lift = Lift {
-            neutral: self.lift.neutral + self.raised,
+            neutral: self.lift.neutral + self.raised.max(self.ahead.raise()),
             ..self.lift
         };
         let lift = state.air * lift.torque(tilt, bend, ankle.rate, state.pushed);

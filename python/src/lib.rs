@@ -3,6 +3,7 @@
 //! An IMU reading is a list of six numbers: how fast it turns around x, y and z in rad/s, and what pushes along them in m/s².
 
 use outrigger::{
+    ahead::Look,
     ankle::{Ankle, FindHinge, Hinge},
     assist::{Assist, Follow, Law, Profile, Rest},
     clearance::Clearance,
@@ -425,7 +426,10 @@ impl Smooth {
     ///
     /// `clearance` lifts the toes higher for the next steps if they came too close to the floor: the least gap in m, the highest angle of the ankle
     /// in rad, and how long it keeps that in s.
-    #[pyo3(signature = (hinge, settings, foot, limits, lift=None, clearance=None))]
+    ///
+    /// `look` lifts them before a step up that a small lidar sees: how much in rad, from which height on it counts and from which in full, in m, how
+    /// long it keeps that in s, and where it begins to look, in m in front of the ankle. Give the pictures to `see`.
+    #[pyo3(signature = (hinge, settings, foot, limits, lift=None, clearance=None, look=None))]
     fn new(
         hinge: [[f32; 3]; 4],
         settings: [f32; 4],
@@ -433,6 +437,7 @@ impl Smooth {
         limits: [f32; 4],
         lift: Option<[f32; 8]>,
         clearance: Option<[f32; 3]>,
+        look: Option<[f32; 5]>,
     ) -> Self {
         let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
         let [strongest, average, seconds, rate] = limits;
@@ -470,9 +475,29 @@ impl Smooth {
                     highest,
                     keeps,
                 }),
-            ),
+            )
+            .looking(look.map_or(
+                Look::NONE,
+                |[raise, from_height, full, keeps, from]| Look {
+                    raise,
+                    counts: [from_height, full],
+                    keeps,
+                    from,
+                },
+            )),
             last: None,
         }
+    }
+
+    /// One picture of the lidar: points forward and up from the ankle along the shank, in m, and how many steps ago the light came back.
+    fn see(&mut self, points: Vec<[f32; 2]>, old: usize) {
+        self.device.see(&points, old);
+    }
+
+    /// The highest step up that the lidar has seen lately, in m.
+    #[getter]
+    fn rise(&self) -> f32 {
+        self.device.rise()
     }
 
     /// How much higher than neutral it holds the toes now, in rad.

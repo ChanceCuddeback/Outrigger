@@ -103,13 +103,13 @@ def rolling_for(run, fit, share=SHARE, harm=None, sees=False):
 CLEARANCE = [0.03, 0.5, 5.0]
 
 
-def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=None):
+def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=None, look=None):
     """One device without states for each leg. They tell each other how much their foot is on the floor. See `Smooth`.
 
     `distances` has the last reading of the distance sensor of each side. `harm` may change the readings, and gets the distance as the last one.
-    `lift` holds up the toes, and `clearance` lifts them higher if they came too low, see `Smooth`.
+    `lift` holds up the toes, `clearance` lifts them higher if they came too low, and `look` before a step up that a lidar sees, see `Smooth`.
     """
-    devices = {side: Smooth(hinges[side], settings, foot, LIMITS, lift, clearance) for side in SIDES}
+    devices = {side: Smooth(hinges[side], settings, foot, LIMITS, lift, clearance, look) for side in SIDES}
 
     def controller(side):
         device, other, count = devices[side], devices[SIDES[1 - SIDES.index(side)]], [0]
