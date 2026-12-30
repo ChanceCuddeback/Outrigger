@@ -34,7 +34,21 @@ The frame leans by about torque / stiffness, so a controller could take that awa
 - *With a third IMU on the shin, it can be learned while walking.* A line through lean and torque that forgets over about three strides was within 10 % after 10 s, with a loose, snug and tight
   strap. The skin was taken to wobble by 0.5°, which is a guess.
 
+**An IMU on the fabric between cuff and leg,** which is what the device can have. Fabric follows the leg only in part, and the calf tilts it when it swells. Both numbers are
+unknown, so this was tried with made-up ones (PJMC, snug strap):
+
+| Fabric follows the leg by | Muscle tilts it by, at full activation | Learned stiffness / true one |
+| --- | --- | --- |
+| 100, 70, 50, 30 % | 0° | 1.0, 1.4, 2.0, 3.3 |
+| 100, 70, 50 % | 2° one way | 0.75, 0.97, 1.2 |
+| 100, 70, 50 % | 2° the other way | 1.5, 2.7, 6.1 |
+
+So it mostly finds a cuff that is too stiff. That is the safe side: the correction gets smaller, and not too large. Changing the help from time to time did not tell the muscle from the cuff.
+
+**The distance sensor** (`seeing`) looks from the foot at the floor, so it does not see the cuff either. On level ground, with a snug strap, `seeing` and `rolling` push 18.9 and 19.1 N·m at the ankle, and
+lose 4 and 11 % of their push-off work against a rigid cuff. Energy shaping loses 32 %. **So the correction matters for energy shaping, and little for the others.**
+
 **Next**
-- *An IMU on the shin* in the simulation, and an estimator of slack and stiffness for each leg in `outrigger`, with limits, and with a stiff guess until it is sure.
+- *An IMU on the fabric* in the simulation, high in front on the bone and away from the calf, and an estimator of slack and stiffness for each leg in `outrigger`, with limits, and with a stiff guess until it is sure.
 - *Measure the real device* with it: relaxed, and standing on the toes.
 - *Slip along the leg,* and a strap that gives.
