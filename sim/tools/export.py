@@ -29,4 +29,5 @@ def local(found):
 
 text = re.sub(r'file="([^"]+)"', local, text)
 text = text.replace('<compiler angle="radian" />', '<compiler angle="radian" meshdir="meshes" />', 1)
-(out / "walker.xml").write_text(text, encoding="utf8")
+NOTICE = "<!-- From myo_sim (Copyright 2020 Vikash Kumar, Vittorio Caggiano, Huawei Wang) and assist_sim, Apache License 2.0. Composed and changed, see NOTICE.md. -->\n"
+(out / "walker.xml").write_text(NOTICE + text, encoding="utf8")

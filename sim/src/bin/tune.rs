@@ -27,6 +27,7 @@ const MINE: &str = "Only for tune:
   --tries N     how many tries each round has. 16 at first
   --minutes M   after that, it stops. What came closest to the goal is in <file for the new ones>.closest.txt all the time
   --rounds N    how long it goes on at the end to get used to it. 10 at first
+  --proof S     so many s the result has to walk without a fall. 30 at first. A try takes a third of it
   --enough C    a walk that costs less is good enough. 25 at first";
 
 fn main() -> ExitCode {
@@ -49,6 +50,8 @@ struct Goal {
     from_speed: f64,
     /// So many run-ups for each try. 0 is a single walk after the usual one.
     run_ups: usize,
+    /// How long a walk has to be that proves something, in s.
+    proof: f64,
 }
 
 /// How much of a number of [`Look`] one of the search is. Those are for the reflexes, and `Look` needs larger steps.
@@ -102,8 +105,9 @@ impl Goal {
             match what.as_str() {
                 "ground" => setup.place = setup.place.scaled(share),
                 "muscles" => {
-                    if let Muscles::Elastic { achilles } = &mut setup.muscles {
+                    if let Muscles::Elastic { achilles, others } = &mut setup.muscles {
                         *achilles *= share.max(0.01);
+                        *others *= share.max(0.01);
                     }
                 }
                 "exo" => setup.kind = setup.kind.scaled(share),
@@ -126,7 +130,7 @@ impl Goal {
         let mut setup = self.at(share);
         if self.run_ups == 0 {
             // Long walks have to prove that it was no luck.
-            setup.seconds = if long { 30.0 } else { 10.0 };
+            setup.seconds = if long { self.proof } else { self.proof / 3.0 };
             return vec![setup];
         }
         // Until 3 m behind the last edge, or 8 m for a proof.
@@ -149,7 +153,8 @@ impl Goal {
     /// Low for a walk that does not fall, is as fast as it should be, and needs little effort. The same as in `python/bench/tune.py`.
     fn cost(&self, walk: &Walk, share: f64) -> f64 {
         if let Some(time) = walk.fell {
-            return 1000.0 - 50.0 * time.min(9.0);
+            // The 9 of 10 s that a try takes at first.
+            return 1000.0 - 50.0 * (time * 30.0 / self.proof).min(9.0);
         }
         let level = self.setup.settings.slope == 0.0 && self.setup.place.is_level();
         // People choose another speed on a slope, too.
@@ -168,6 +173,7 @@ fn number(name: &str, value: &str) -> Result<f64, Error> {
 fn run() -> Result<(), Error> {
     let (mut grow, mut speed, mut from_speed) = (Vec::new(), 1.25, None);
     let (mut learns, mut run_ups, mut minutes) = (Learns::Reflexes, 0, f64::INFINITY);
+    let mut proof = 30.0;
     let mut way = Way {
         last_rounds: 40,
         ..Way::default()
@@ -194,6 +200,7 @@ fn run() -> Result<(), Error> {
                 way.last_rounds = way.rounds;
             }
             "rounds" => way.used = number(name, value)? as usize,
+            "proof" => proof = number(name, value)?.max(3.0),
             "enough" => way.enough = number(name, value)?,
             _ => return Ok(false),
         }
@@ -213,17 +220,30 @@ fn run() -> Result<(), Error> {
     }
     way.seed = setup.settings.seed + 1;
     let start = Numbers::read(start)?;
-    let fit = if setup.kind == Kind::Off {
-        None
-    } else {
-        Some(setup.fit(&start)?)
-    };
+    if end
+        .parent()
+        .is_some_and(|folder| !folder.as_os_str().is_empty() && !folder.is_dir())
+    {
+        return Err(Error::Input(format!(
+            "there is no folder for {}",
+            end.display()
+        )));
+    }
     let goal = Goal {
         from_speed: from_speed.unwrap_or(speed),
         speed,
         grow,
         setup,
         run_ups,
+        proof,
+    };
+    // What cannot be made should say so now, and not after a long search.
+    Walker::new(&goal.setup.person()?, &start, &goal.setup.settings)?;
+    // At first, everything is as the walker knows it.
+    let fit = if goal.setup.kind == Kind::Off {
+        None
+    } else {
+        Some(goal.at(0.0).fit(&start)?)
     };
     let people = People::default();
     let began = Instant::now();
@@ -278,7 +298,11 @@ fn run() -> Result<(), Error> {
     };
     numbers.write(&file)?;
     println!("wrote {}", file.display());
-    result
+    if let Err(stuck) = result {
+        eprintln!("{stuck}");
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 type Walks = Arc<Vec<(Setup, Person)>>;

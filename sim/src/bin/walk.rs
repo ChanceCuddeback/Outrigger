@@ -37,6 +37,11 @@ fn run() -> Result<(), Error> {
     if setup.files.is_empty() {
         return Err(Error::Input("which walker?".to_owned()));
     }
+    if setup.files.len() > 1 && (rows.is_some() || strides.is_some()) {
+        return Err(Error::Input(
+            "--rows and --strides are for one walker".to_owned(),
+        ));
+    }
     if let Some(count) = run_ups {
         return prove(&setup, count);
     }

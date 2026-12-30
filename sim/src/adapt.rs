@@ -50,7 +50,7 @@
 //!   [`Rates::answers`] times as much as the factor, it swings back and forth.
 //! - The simulated person walks on a narrow path. With 3 to 6 % more or less of the factor, and no motor, most walks end with a fall. So it
 //!   can only get used to help that comes slowly, over some 40 strides, and still falls in many walks.
-//! - If the help stops at once, the calf is too weak at first. After energy shaping, with a factor of 0.96, 7 walks of 7 ended with a fall within
+//! - If the help stops at once, the calf is too weak at first. After energy shaping, with a factor of 0.96, 4 walks of 5 ended with a fall within
 //!   8 s. After the reactive controller, with 0.98, 3 of 3 went on.
 //! - It does not learn *when* to push, only how much.
 

@@ -42,4 +42,5 @@ New work goes to the `dev` branch through pull requests.
 
 ## License
 
-Either of the [Apache License 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), as you like.
+Either of the [Apache License 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), as you like. Parts of [`sim`](sim) come from MyoAssist and
+its models, and are under the Apache License 2.0 alone. Its README says which.

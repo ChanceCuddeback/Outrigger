@@ -9,7 +9,7 @@ use std::thread;
 
 use outrigger_sim::Side;
 use outrigger_sim::adapt::Rates;
-use outrigger_sim::setup::{OPTIONS, Setup};
+use outrigger_sim::setup::{OPTIONS, Setup, yes};
 use outrigger_sim::walker::{Numbers, Strode, Walk};
 use outrigger_sim::world::Error;
 
@@ -42,7 +42,7 @@ fn run() -> Result<(), Error> {
                     .parse()
                     .map_err(|_| Error::Input(format!("--seeds cannot be {value:?}")))?;
             }
-            "show" => show = value == "yes",
+            "show" => show = yes(name, value)?,
             _ => return Ok(false),
         }
         Ok(true)

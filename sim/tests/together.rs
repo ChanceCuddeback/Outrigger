@@ -9,7 +9,7 @@ use outrigger_sim::reflex::Muscle;
 use outrigger_sim::walker::{Muscles, Numbers, Person, STEP, Settings, Walker};
 use outrigger_sim::{PerSide, Side};
 
-const ELASTIC: Muscles = Muscles::Elastic { achilles: 0.10 };
+const ELASTIC: Muscles = Muscles::ELASTIC;
 
 fn numbers(name: &str) -> Numbers {
     Numbers::read(

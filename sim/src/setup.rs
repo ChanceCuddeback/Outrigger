@@ -21,6 +21,7 @@ pub const OPTIONS: &str = "Options:
   --balance yes the nerves feel how fast the trunk leans over. Only for walkers that were tuned with it
   --device D    ours or tutorial
   --exo E       off, timed:N·m, pjmc:N·m/kg, shaping:SHARE, reactive:SHARE, rolling:SHARE, seeing:SHARE
+  --fit FILE    another walker of the same body, who finds out on level ground how the sensors sit. For walkers who only walk elsewhere
   --after S     the motors start so many s after the person
   --ramp S      the motors take so many s until they do all that the controller wants. 0 at first
   --until S     the motors stop at once, so many s after the start of the walk
@@ -84,15 +85,23 @@ pub enum Place {
     Logs(u64),
 }
 
+/// This share of a height, but not less than `least` if there is any.
+fn lower(height: f64, share: f64, least: f64) -> f64 {
+    if height == 0.0 || share == 0.0 {
+        return 0.0;
+    }
+    (height * share).abs().max(least).copysign(height)
+}
+
 impl Place {
-    /// The same ground with this share of its height. Logs stay as they are.
+    /// The same ground with this share of its height. Logs stay as they are. What would be lower than [`Ground`] can make is as low as that.
     #[must_use]
     pub fn scaled(self, share: f64) -> Self {
         match self {
             Self::Slope(angle) => Self::Slope(angle * share),
-            Self::Stairs(rise) => Self::Stairs(rise * share),
-            Self::Step(height) => Self::Step(height * share),
-            Self::Uneven(most, seed) => Self::Uneven(most * share, seed),
+            Self::Stairs(rise) => Self::Stairs(lower(rise, share, 0.01)),
+            Self::Step(height) => Self::Step(lower(height, share, 0.001)),
+            Self::Uneven(most, seed) => Self::Uneven(lower(most, share, 0.001), seed),
             other => other,
         }
     }
@@ -122,7 +131,7 @@ impl Place {
             if amount.is_empty() {
                 Ok(usual)
             } else {
-                number("--ground", amount)
+                finite("ground", amount)
             }
         };
         Ok(match kind {
@@ -162,6 +171,8 @@ pub struct Setup {
     pub learn: Option<Rates>,
     /// How long, in s.
     pub seconds: f64,
+    /// Who finds out how the sensors sit, if not the walker.
+    pub fitter: Option<PathBuf>,
     /// What was given without a name, such as files.
     pub files: Vec<PathBuf>,
 }
@@ -179,15 +190,47 @@ impl Default for Setup {
             until: f64::INFINITY,
             learn: None,
             seconds: 20.0,
+            fitter: None,
             files: Vec::new(),
         }
+    }
+}
+
+/// A number that is not negative, and not infinite unless `endless`.
+fn amount(name: &str, value: &str, endless: bool) -> Result<f64, Error> {
+    let found: f64 = number(name, value)?;
+    if found >= 0.0 && (endless || found.is_finite()) {
+        Ok(found)
+    } else {
+        Err(Error::Input(format!("--{name} cannot be {value}")))
+    }
+}
+
+/// A number that may be negative, but not infinite.
+fn finite(name: &str, value: &str) -> Result<f64, Error> {
+    let found: f64 = number(name, value)?;
+    if found.is_finite() {
+        Ok(found)
+    } else {
+        Err(Error::Input(format!("--{name} cannot be {value}")))
+    }
+}
+
+/// What `yes` and `no` mean.
+pub fn yes(name: &str, value: &str) -> Result<bool, Error> {
+    match value {
+        "yes" => Ok(true),
+        "no" => Ok(false),
+        _ => Err(Error::Input(format!(
+            "--{name} is yes or no, and not {value:?}"
+        ))),
     }
 }
 
 fn number<T: FromStr>(name: &str, value: &str) -> Result<T, Error> {
     value
         .parse()
-        .map_err(|_| Error::Input(format!("{name} {value:?} is not a number that fits")))
+        .map_err(|_| Error::Input(format!("--{name} {value:?} is not a number that fits")))
 }
 
 impl Setup {
@@ -210,24 +253,25 @@ impl Setup {
             let value = words
                 .next()
                 .ok_or_else(|| Error::Input(format!("--{name} needs a value")))?;
-            let (kind, amount) = value.split_once(':').unwrap_or((&value, ""));
+            let (kind, size) = value.split_once(':').unwrap_or((&value, ""));
             let unknown = || Error::Input(format!("--{name} cannot be {value:?}"));
             match name {
                 "ground" => ground.clone_from(&value),
-                "run-up" => setup.run_up = number(name, &value)?,
-                "tilt" => setup.settings.slope = number::<f64>(name, &value)?.to_radians(),
+                "run-up" => setup.run_up = amount(name, &value, false)?,
+                "tilt" => setup.settings.slope = finite(name, &value)?.to_radians(),
                 "muscles" => {
                     setup.muscles = match kind {
                         "stiff" => Muscles::MuJoCo,
-                        "elastic" if amount.is_empty() => Muscles::Elastic { achilles: 0.10 },
+                        "elastic" if size.is_empty() => Muscles::ELASTIC,
                         "elastic" => Muscles::Elastic {
-                            achilles: number(name, amount)?,
+                            achilles: amount(name, size, false)?,
+                            others: 0.049,
                         },
                         _ => return Err(unknown()),
                     }
                 }
-                "cuff" => setup.settings.cuff = (value == "yes").then(Cuff::default),
-                "balance" => setup.settings.balance = f64::from(u8::from(value == "yes")),
+                "cuff" => setup.settings.cuff = yes(name, &value)?.then(Cuff::default),
+                "balance" => setup.settings.balance = f64::from(u8::from(yes(name, &value)?)),
                 "device" => {
                     setup.settings.device = match value.as_str() {
                         "ours" => Device::default(),
@@ -239,7 +283,7 @@ impl Setup {
                     let amount = if kind == "off" {
                         0.0
                     } else {
-                        number(name, amount)?
+                        amount(name, size, false)?
                     };
                     setup.kind = match kind {
                         "off" => Kind::Off,
@@ -252,16 +296,20 @@ impl Setup {
                         _ => return Err(unknown()),
                     }
                 }
-                "after" => setup.after = number(name, &value)?,
-                "ramp" => setup.ramp = number(name, &value)?,
-                "until" => setup.until = number(name, &value)?,
+                "after" => setup.after = amount(name, &value, false)?,
+                "ramp" => setup.ramp = amount(name, &value, false)?,
+                "until" => setup.until = amount(name, &value, true)?,
+                "fit" => setup.fitter = Some(value.into()),
                 "learn" => {
+                    if amount(name, &value, false)? <= 0.0 {
+                        return Err(unknown());
+                    }
                     setup.learn = Some(Rates {
                         strides: number(name, &value)?,
                         ..Rates::REFLEXES
                     });
                 }
-                "seconds" => setup.seconds = number(name, &value)?,
+                "seconds" => setup.seconds = amount(name, &value, false)?,
                 "seed" => setup.settings.seed = number(name, &value)?,
                 _ if other(name, &value)? => {}
                 _ => return Err(Error::Input(format!("there is no option --{name}"))),
@@ -309,15 +357,20 @@ impl Setup {
             .collect()
     }
 
-    /// Lets this person walk without help on level ground for 20 s, to find out how the sensors sit.
+    /// Lets this person walk without help for 20 s, to find out how the sensors sit. The ground is level, and gravity as it is for the walk.
+    ///
+    /// Somebody who falls there gives an error, because the readings of a fall would give a wrong fit. Then name another one with `--fit`.
     pub fn fit(&self, numbers: &Numbers) -> Result<Fit, Error> {
         let person = Person::new(Ground::level(), self.muscles)?;
         let mut recorder = Recorder::default();
-        let settings = Settings {
-            slope: 0.0,
-            ..self.settings
-        };
-        Walker::new(&person, numbers, &settings)?.walk(&mut recorder, 20.0)?;
+        let other = self.fitter.as_ref().map(Numbers::read).transpose()?;
+        let numbers = other.as_ref().unwrap_or(numbers);
+        let walk = Walker::new(&person, numbers, &self.settings)?.walk(&mut recorder, 20.0)?;
+        if let Some(time) = walk.fell {
+            return Err(Error::Input(format!(
+                "to find out how the sensors sit, somebody has to walk on level ground for 20 s, and this walker fell after {time:.1} s. Name another one with --fit"
+            )));
+        }
         Fit::from_readings(&recorder.seen)
     }
 
