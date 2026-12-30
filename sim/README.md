@@ -159,6 +159,19 @@ Without a motor, the calf's effort is 0.0469.
 
 A rigid cuff has the drag of the motor as well, but no rotor. So these differences are not the flesh alone.
 
+**The controllers with a distance sensor cope well with flesh.** `smooth` and `seeing` should do 15 % of what the ankle holds. 6 walks of 90 s for each number, with learning, measured from 50 s on while the
+foot is on the floor. Nobody fell.
+
+| Fit | `smooth`: gives on average | off by (RMS, of 9 N·m) | `seeing`: gives | off by |
+| --- | --- | --- | --- | --- |
+| Rigid | 84 % of what it should | 2.2 N·m | 91 % | 2.2 N·m |
+| Tight, 80 mmHg | 83 % | 2.3 | 90 % | 2.4 |
+| Snug, 30 mmHg | 81 % | 2.4 | 88 % | 2.5 |
+| Snug, flesh half as stiff | 80 % | 2.5 | 88 % | 2.5 |
+| Loose | 77 % | 2.6 | 84 % | 2.8 |
+
+So most of what is missing is missing with a rigid cuff, too.
+
 ### Ramps, steps and stairs
 
 On December 30, 2026. **Use `walkers/ground.txt` for them,** with `--like sturdy`. It is `sturdy` with two additions: 19 numbers for edges, as `looks` has, and 102 that

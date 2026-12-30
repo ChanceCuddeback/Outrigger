@@ -7,6 +7,7 @@
 //! | [`Off`] | Nothing | Never pushes |
 //! | [`Reactive`] | Insole, IMUs, encoder | A share of what the ankle has to hold now |
 //! | [`Rolling`] | IMUs, encoder | The same, worked out from which part of the foot stands on the floor |
+//! | [`Smooth`] | IMUs, encoder, distance sensor | The same in one formula, without states |
 //! | [`Proportional`] | Insole | By how hard the toes push. That is PJMC of `OpenExo` |
 //! | [`Assisted::timed`] | IMUs | By how much of the step is over |
 //! | [`Assisted::shaping`] | IMUs | By where the leg is |
@@ -28,6 +29,7 @@ use outrigger::{
     moment::Correction,
     reactive, rolling,
     shaping::{Shaping, TERMS},
+    smooth,
 };
 use trimline::{
     imu::Imu,
@@ -456,6 +458,77 @@ impl Rolling {
 }
 
 impl Exo for Rolling {
+    fn torque(&mut self, side: Side, readings: &Readings) -> f64 {
+        let seconds = since(&mut self.first, side, readings.seconds);
+        self.step(side, readings, self.other(side), seconds)
+    }
+}
+
+/// The controller that needs the distance sensors, and has no states. See [`outrigger::smooth`].
+///
+/// Both devices tell each other how much their foot is on the floor.
+#[derive(Clone, Copy, Debug)]
+pub struct Smooth {
+    devices: PerSide<smooth::Smooth>,
+    last: PerSide<Option<smooth::Answer>>,
+    first: PerSide<bool>,
+}
+
+impl Smooth {
+    /// Takes this `share` of the torque, from 0 to 0.5, such as 0.15. The person stands still for 2 s first.
+    #[must_use]
+    pub fn new(fit: &Fit, wearer: &Wearer, share: f64) -> Self {
+        let [heel, ball, _, height] = SOLE;
+        let settings = smooth::Settings {
+            kg: wearer.kg as f32,
+            leg: wearer.leg as f32,
+            heel: heel as f32,
+            ball: ball as f32,
+            height: height as f32,
+            share: share as f32,
+            snug: SNUG,
+        };
+        let mut both = Self {
+            devices: PerSide::new(|side| smooth::Smooth::new(fit.hinge[side], settings, LIMITS)),
+            last: PerSide::default(),
+            first: PerSide::default(),
+        };
+        for i in 1..=STANDS.0 {
+            for side in Side::BOTH {
+                // Before the first word of the other device, its foot stands.
+                let other = if i == 1 { Some(1.0) } else { both.other(side) };
+                both.step(side, &wearer.standing[side], other, 0.002);
+                if i == STANDS.1 {
+                    both.devices[side].stand();
+                }
+            }
+        }
+        both.first = PerSide::new(|_| true);
+        both
+    }
+
+    /// What came out last on this leg, and why. `None` before the first reading.
+    pub fn last(&self, side: Side) -> Option<&smooth::Answer> {
+        self.last[side].as_ref()
+    }
+
+    fn other(&self, side: Side) -> Option<f32> {
+        self.last[side.other()]?.hold
+    }
+
+    fn step(&mut self, side: Side, readings: &Readings, other: Option<f32>, seconds: f64) -> f64 {
+        let senses = smooth::Senses {
+            imus: imus(readings),
+            encoder: readings.encoder as f32,
+            distance: readings.distance.map(|far| far as f32),
+            other,
+        };
+        self.last[side] = self.devices[side].step(&senses, time(seconds));
+        self.last[side].map_or(0.0, |answer| f64::from(answer.torque))
+    }
+}
+
+impl Exo for Smooth {
     fn torque(&mut self, side: Side, readings: &Readings) -> f64 {
         let seconds = since(&mut self.first, side, readings.seconds);
         self.step(side, readings, self.other(side), seconds)

@@ -5,7 +5,9 @@ use std::str::FromStr;
 
 use crate::adapt::Rates;
 use crate::cuff::{Cuff, Strap};
-use crate::exo::{Assisted, Exo, Fit, Off, Proportional, Reactive, Readings, Rolling, Wearer};
+use crate::exo::{
+    Assisted, Exo, Fit, Off, Proportional, Reactive, Readings, Rolling, Smooth, Wearer,
+};
 use crate::ground::Ground;
 use crate::muscle::{Speeds, Traits};
 use crate::nerves::Nerves;
@@ -34,7 +36,7 @@ pub const OPTIONS: &str = "Options:
                 T:LATE:SHARE adds this share of the delays of people, such as 2:0:1
   --plumb yes   with --tilt, the nerves feel the lean of the trunk against true upright, and not against the floor
   --device D    ours or tutorial
-  --exo E       off, timed:N·m, pjmc:N·m/kg, shaping:SHARE, reactive:SHARE, rolling:SHARE, seeing:SHARE
+  --exo E       off, timed:N·m, pjmc:N·m/kg, shaping:SHARE, reactive:SHARE, rolling:SHARE, seeing:SHARE, smooth:SHARE
   --fit FILE    another walker of the same body, who finds out on level ground how the sensors sit. For walkers who only walk elsewhere
   --after S     the motors start so many s after the person
   --ramp S      the motors take so many s until they do all that the controller wants. 0 at first
@@ -62,6 +64,8 @@ pub enum Kind {
     Rolling(f64),
     /// The same with a distance sensor.
     Seeing(f64),
+    /// The one without states, which needs the distance sensor, for this share.
+    Smooth(f64),
 }
 
 impl Kind {
@@ -76,6 +80,7 @@ impl Kind {
             Self::Reactive(a) => Self::Reactive(a * share),
             Self::Rolling(a) => Self::Rolling(a * share),
             Self::Seeing(a) => Self::Seeing(a * share),
+            Self::Smooth(a) => Self::Smooth(a * share),
         }
     }
 }
@@ -390,6 +395,7 @@ impl Setup {
                         "reactive" => Kind::Reactive(amount),
                         "rolling" => Kind::Rolling(amount),
                         "seeing" => Kind::Seeing(amount),
+                        "smooth" => Kind::Smooth(amount),
                         _ => return Err(unknown()),
                     }
                 }
@@ -526,6 +532,7 @@ impl Setup {
             Kind::Reactive(share) => Box::new(Reactive::new(fit, &wearer, share)),
             Kind::Rolling(share) => Box::new(Rolling::new(fit, &wearer, share)),
             Kind::Seeing(share) => Box::new(Rolling::seeing(fit, &wearer, share)),
+            Kind::Smooth(share) => Box::new(Smooth::new(fit, &wearer, share)),
         })
     }
 }
