@@ -922,7 +922,7 @@ fn a_new_lift_works_like_one_that_was_there_from_the_start() {
             given.step(&mine, time).unwrap(),
             changed.step(&mine, time).unwrap(),
         );
-        before |= i < 3000 && one.torque != other.torque;
+        before |= i < 3000 && (one.torque - other.torque).abs() > 0.5;
         // The heat of the motor is another one after different walks, so only what is far from its limits is the same.
         lifts |= i > 4000 && one.torque < -0.5;
         assert!(i < 4000 || (one.torque - other.torque).abs() < 0.01);
