@@ -971,6 +971,7 @@ fn notices_an_encoder_that_has_slipped_even_if_the_leg_is_shaken() {
             answers.last().unwrap()[0].trust
         );
     }
+}
 
 #[test]
 fn a_test_torque_only_reaches_a_foot_in_the_air() {
