@@ -69,3 +69,24 @@ jobs:
         working-directory: python
       - run: .venv/bin/python -m unittest test_module test_course
         working-directory: python
+
+  # The simulated person. It links to MuJoCo's own library, which comes with its Python package.
+  sim:
+    name: sim
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sim
+    env:
+      MUJOCO_DYNAMIC_LINK_DIR: ${{ github.workspace }}/mujoco
+      LD_LIBRARY_PATH: ${{ github.workspace }}/mujoco
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: |
+          pip download mujoco==3.17.0 --no-deps --only-binary :all: --python-version 3.12 -d "$RUNNER_TEMP/wheel"
+          unzip -j "$RUNNER_TEMP"/wheel/*.whl 'mujoco/libmujoco.so*' -d "$MUJOCO_DYNAMIC_LINK_DIR"
+          ln -s libmujoco.so.3.17.0 "$MUJOCO_DYNAMIC_LINK_DIR/libmujoco.so"
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked --release

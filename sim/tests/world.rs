@@ -49,5 +49,5 @@ fn the_walker_loads() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/models/walker/walker.xml");
     let world = World::new(&Blueprint::from_file(path).unwrap());
     // The tutorial's person with the tutorial's exoskeleton, see reference/walks.csv.
-    assert!((world.mass() - 80.42046847904193).abs() < 1e-9);
+    assert!((world.mass() - 80.420_468_479).abs() < 1e-9);
 }
