@@ -84,8 +84,9 @@ impl Seeing {
         other: Option<f32>,
         time: Elapsed<f32>,
     ) -> Option<Answer> {
-        let gap =
-            (self.floor.old() < BLIND && time.since_last <= LONGEST_GAP).then(|| self.floor.gap());
+        let gap = (self.floor.old() < BLIND && time.since_last <= LONGEST_GAP)
+            .then(|| self.floor.gap())
+            .flatten();
         let answer = self.smooth.step(
             &Senses {
                 imus: *imus,

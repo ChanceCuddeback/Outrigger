@@ -636,12 +636,13 @@ impl Smooth {
         self.device.smooth().shift()
     }
 
-    /// How far the ball is above the floor in the map of the lidar, in m. `None` without `sight`.
+    /// How far the ball is above the floor in the map of the lidar, in m. `None` without `sight`, or if no
+    /// picture has shown the floor yet.
     #[getter]
     fn gap(&self) -> Option<f32> {
         match &self.device {
             Device::Smooth(_) => None,
-            Device::Seeing(device) => Some(device.floor().gap()),
+            Device::Seeing(device) => device.floor().gap(),
         }
     }
 

@@ -499,6 +499,7 @@ impl Smooth {
         let seconds = time.since_last;
         if seconds > LONGEST_GAP {
             self.state = State::START;
+            self.ahead.forget();
         }
         let ankle = self.ankle.step(&senses.imus, time);
         let encoder = Some(senses.encoder).filter(ComplexField::is_finite);
@@ -598,7 +599,7 @@ impl Smooth {
             seconds,
         );
         let lift = Lift {
-            neutral: self.lift.neutral + self.raised.max(self.ahead.raise()),
+            neutral: self.lift.neutral + self.raised.max(trust * self.ahead.raise()),
             ..self.lift
         };
         if let Some(need) = self.need {

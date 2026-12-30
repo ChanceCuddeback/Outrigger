@@ -63,8 +63,6 @@ const FOLLOWS: f32 = 0.015;
 const AWAY: f32 = 0.09;
 /// After a longer gap than this, in s, it starts anew.
 pub(crate) const LONGEST_GAP: f32 = 0.1;
-/// The height of a floor that nobody has seen yet, in m. Far below, so that the foot counts as in the air.
-const NOWHERE: f32 = -10.0;
 /// How far to look for a slice that is known, in slices.
 const NEXT: i32 = 10;
 
@@ -96,8 +94,8 @@ pub struct Floor {
     tilt: f32,
     /// How freely the foot moves, from 0 to 1. While it stands, a picture changes the map, and not the foot.
     free: f32,
-    /// How high the floor below the ball is in the map, in m.
-    under: f32,
+    /// How high the floor below the ball is in the map, in m. `None` before a picture has shown it.
+    under: Option<f32>,
 }
 
 /// Turns forward and up by `tilt`, in rad. If the toes go up, forward becomes up.
@@ -130,7 +128,7 @@ impl Floor {
             old: f32::INFINITY,
             tilt: 0.0,
             free: 0.0,
-            under: NOWHERE,
+            under: None,
         }
     }
 
@@ -141,7 +139,7 @@ impl Floor {
             ..Self::new(self.foot)
         };
         self.at = self.foot.imu;
-        self.under = self.foot.ball[1];
+        self.under = Some(self.foot.ball[1]);
         let far = slice(self.foot.from + 0.1);
         for number in -far..=far {
             self.map[number.rem_euclid(SLICES as i32) as usize] = Slice {
@@ -172,12 +170,14 @@ impl Floor {
             return;
         }
         if seconds > LONGEST_GAP {
-            // Nobody knows where the foot went. It counts as in the air until a picture shows the floor.
+            // Nobody knows where the foot went, until a picture shows the floor.
             *self = Self::new(self.foot);
             self.at = turn(self.foot.imu, tilts[0]);
         }
         // While the ball stays on the floor, the foot turns around it.
-        let near = 1.0 - (self.gap() / NEAR).clamp(0.0, 1.0);
+        let near = self
+            .gap()
+            .map_or(0.0, |gap| 1.0 - (gap / NEAR).clamp(0.0, 1.0));
         self.free = 1.0 - near * stays.clamp(0.0, 1.0);
         // In the push-off, the foot stops to turn for a moment, too, but not to move. So this only counts near the floor.
         let stops = near * still.clamp(0.0, 1.0) * seconds / (seconds + STOPS);
@@ -215,7 +215,12 @@ impl Floor {
     /// The floor below the ball. In the air, it is that of the map. But a foot that stands on it knows it better, and cannot go through it.
     fn touch(&mut self, still: f32, sure: f32, seconds: f32) {
         let ([ahead, up], within) = (self.ball(), |time| seconds / (seconds + time));
-        let gap = up - self.under;
+        let seen = self.near(slice(ahead));
+        let Some(under) = self.under else {
+            self.under = seen;
+            return;
+        };
+        let gap = up - under;
         // A foot that lies still close to the floor is on it. Further up, somebody may hold it there, and it takes the shank tipping over it, too.
         let strays = gap / STRAYS;
         let close = 1.0 / (1.0 + strays * strays * strays * strays);
@@ -224,11 +229,12 @@ impl Floor {
         } else {
             (still * close + SLOW * sure * (1.0 - close)).clamp(0.0, 1.0)
         };
-        self.under += gap * gives * within(TOUCHES);
-        if let Some(floor) = self.near(slice(ahead)) {
+        let mut under = under + gap * gives * within(TOUCHES);
+        if let Some(floor) = seen {
             let away = (gap / AWAY).clamp(0.0, 1.0);
-            self.under += (floor - self.under) * away * within(FOLLOWS);
+            under += (floor - under) * away * within(FOLLOWS);
         }
+        self.under = Some(under);
     }
 
     /// One picture. The points are forward and up from the ankle along the shank, in m. `old` is how many moments ago the light came back, and
@@ -248,15 +254,21 @@ impl Floor {
                 1.0 / (1.0 + ahead * ahead / (FAR * FAR)),
             ))
         };
-        let (mut sum, mut count) = (0.0, 0.0);
+        let (mut sum, mut all, mut count) = (0.0, 0.0, 0.0);
         for ([ahead, up], weight) in points.iter().filter_map(place) {
             if let Some(height) = self.height(slice(ahead)) {
                 let error = up + self.fixed - height;
                 sum += weight * error.clamp(-DIFFERS, DIFFERS);
+                all += weight * error;
                 count += weight;
             }
         }
-        if count >= 1.0 {
+        if count >= 1.0 && (all / count).abs() > DIFFERS {
+            // The foot is lost. So the map begins anew with this picture, and the speed at 0.
+            self.map = Self::new(self.foot).map;
+            self.under = None;
+            self.speed = [0.0; 2];
+        } else if count >= 1.0 {
             let error = sum / count;
             self.fixed -= CORRECTS * self.free * error;
             self.speed[1] -= SPEEDS * self.free * error;
@@ -300,10 +312,10 @@ impl Floor {
         [x + ahead, z + up]
     }
 
-    /// How far the ball is above the floor, in m.
+    /// How far the ball is above the floor, in m. `None` before a picture has shown the floor.
     #[must_use]
-    pub fn gap(&self) -> f32 {
-        self.ball()[1] - self.under
+    pub fn gap(&self) -> Option<f32> {
+        Some(self.ball()[1] - self.under?)
     }
 
     /// For how long there was no good picture, in s.

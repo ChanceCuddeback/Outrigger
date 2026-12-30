@@ -116,6 +116,11 @@ impl Ahead {
         (self.floor, self.rise) = (0.0, 0.0);
     }
 
+    /// Forgets the steps that it has seen, but not how the lidar sits. After a gap in time, nobody knows where the foot is.
+    pub const fn forget(&mut self) {
+        self.rise = 0.0;
+    }
+
     /// One moment. `tilt` is how far the shank leans back, in rad: 0 if it is upright, and negative if the knee is in front of the ankle.
     pub fn step(&mut self, tilt: f32, seconds: f32) {
         let last = self.tilts[(self.next + KEPT - 1) % KEPT];
