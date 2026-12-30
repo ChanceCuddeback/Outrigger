@@ -8,7 +8,7 @@
 //! - **Too much or too little torque:** the reflexes get weaker or stronger (learning from errors). After [`Rates::strides`] strides, about a
 //!   third of the error is left.
 //! - **With help,** they also slowly get weaker as long as the torque is not too small, because that saves effort (slacking).
-//! - **Without help,** they also slowly go back to how they were at first.
+//! - **Without help,** they only go back to how they were at first, and never away from that. So who walks without a motor learns nothing.
 //! - **An irregular stride,** much longer or shorter or with another load than usual: they go back towards those that last worked.
 //!
 //! That people trade errors against effort in this way is the idea of Emken and others (2007), *Motor adaptation as a greedy optimization of
@@ -106,6 +106,14 @@ impl Default for Factors {
 }
 
 impl Factors {
+    const fn middle(self, other: Self) -> Self {
+        Self {
+            glutes: f64::midpoint(self.glutes, other.glutes),
+            vasti: f64::midpoint(self.vasti, other.vasti),
+            calf: f64::midpoint(self.calf, other.calf),
+        }
+    }
+
     const fn of(&mut self, joint: Joint) -> &mut f64 {
         // Which reflexes act on which joint. The gastrocnemius also bends the knee, which this leaves out.
         match joint {
@@ -136,7 +144,7 @@ pub struct Stride {
     /// What the motor did there, in the same way. If these are peaks, take the motor's torque at the peak of both together, so that the sum
     /// is a torque that was really there.
     pub helped: Moments,
-    /// How much the leg carried at most, as a share of the weight.
+    /// How much the leg carried, as a share of the weight: at most, or on average. Always take the same one.
     pub load: f64,
     /// How long it took, in s.
     pub seconds: f64,
@@ -180,26 +188,47 @@ pub struct Rates {
     pub change: f64,
     /// A stride is irregular if its time or its load is off by more than this share from the average of the last ones. 0.15 at first.
     pub irregular: f64,
+    /// By so many % the torque changes if the factor changes by 1 %. Everything is learned so many times slower. 1 at first, as in a muscle that
+    /// does what it is told. See [`Rates::REFLEXES`].
+    pub answers: f64,
+    /// Both legs share their factors: what one leg learns changes both by half of it. That fits motors on both legs. If the legs learn on their
+    /// own, noise makes one stronger and the other one weaker, and the walk becomes lame. `false` at first.
+    pub together: bool,
     /// So many strides without help it takes to learn what is usual. 10 at first.
     pub to_learn: u32,
 }
 
 impl Default for Rates {
     fn default() -> Self {
-        Self {
-            strides: 20.0,
-            about_right: 0.03,
-            slack: 0.01,
-            least: 0.4,
-            most: 1.3,
-            change: 0.03,
-            irregular: 0.15,
-            to_learn: 10,
-        }
+        Self::PLAIN
     }
 }
 
 impl Rates {
+    /// For a muscle that does what it is told.
+    const PLAIN: Self = Self {
+        strides: 20.0,
+        about_right: 0.03,
+        slack: 0.01,
+        least: 0.4,
+        most: 1.3,
+        change: 0.03,
+        irregular: 0.15,
+        answers: 1.0,
+        together: false,
+        to_learn: 10,
+    };
+
+    /// For the calf of the [`Walker`](crate::walker::Walker). It is excited by its own force, so a little more makes much more: 3 % more of the
+    /// factor gave 11 to 17 % more torque in walks with 2 walkers.
+    pub const REFLEXES: Self = Self {
+        strides: 10.0,
+        about_right: 0.01,
+        answers: 5.0,
+        together: true,
+        ..Self::PLAIN
+    };
+
     /// Takes the default for each number that makes no sense.
     fn checked(self) -> Self {
         let normal = Self::default();
@@ -218,6 +247,12 @@ impl Rates {
             ),
             change: share(self.change, normal.change),
             irregular: or(self.irregular, self.irregular > 0.0, normal.irregular),
+            answers: or(
+                self.answers,
+                self.answers > 0.0 && self.answers.is_finite(),
+                normal.answers,
+            ),
+            together: self.together,
             to_learn: self.to_learn.max(1),
         }
     }
@@ -345,8 +380,15 @@ impl Adapting {
         let leg = &mut self.legs[side];
         if stride.makes_sense() {
             leg.stride(stride, &self.rates);
+            if self.rates.together {
+                let both = self.legs.right.factors.middle(self.legs.left.factors);
+                self.legs = PerSide::new(|side| Leg {
+                    factors: both,
+                    ..self.legs[side].clone()
+                });
+            }
         }
-        leg.factors
+        self.legs[side].factors
     }
 }
 
@@ -410,9 +452,15 @@ impl Leg {
             } else {
                 0.0
             };
-            let change = drift - learns * too_much;
-            *factor = (*factor + change.clamp(-rates.change, rates.change))
-                .clamp(rates.least, rates.most);
+            let change = (drift - learns * too_much) / rates.answers;
+            let next = *factor + change.clamp(-rates.change, rates.change);
+            // Without help, the first reflexes are right. So whatever the torque is, it only goes back to them, and never away.
+            let (least, most) = if help.abs() <= NO_HELP {
+                (factor.min(1.0), factor.max(1.0))
+            } else {
+                (rates.least, rates.most)
+            };
+            *factor = next.clamp(least, most);
         }
     }
 

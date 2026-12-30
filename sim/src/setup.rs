@@ -21,7 +21,9 @@ pub const OPTIONS: &str = "\
   --device D    ours or tutorial
   --exo E       off, timed:N·m, pjmc:N·m/kg, shaping:SHARE, reactive:SHARE, rolling:SHARE, seeing:SHARE
   --after S     the motors start so many s after the person
-  --learn N     the person gets used to the motors while walking, N strides for most of it
+  --ramp S      the motors take so many s until they do all that the controller wants. 0 at first
+  --until S     the motors stop at once, so many s after the start of the walk
+  --learn N     the person gets used to the motors while walking, N strides for most of it. 10 with a ramp of 40 s was tried most
   --seconds S   how long
   --seed N      for the noise of the sensors and for grounds that are made up";
 
@@ -149,6 +151,10 @@ pub struct Setup {
     pub kind: Kind,
     /// The motors start so many s after the person.
     pub after: f64,
+    /// So many s the motors take until they do all that the controller wants. They grow evenly.
+    pub ramp: f64,
+    /// The motors stop at once so many s after the start of the walk, as if the battery was empty. Infinite if they never do.
+    pub until: f64,
     /// How the person gets used to the motors while walking, if at all.
     pub learn: Option<Rates>,
     /// How long, in s.
@@ -165,6 +171,8 @@ impl Default for Setup {
             settings: Settings::default(),
             kind: Kind::Off,
             after: 0.0,
+            ramp: 0.0,
+            until: f64::INFINITY,
             learn: None,
             seconds: 20.0,
             files: Vec::new(),
@@ -237,10 +245,12 @@ impl Setup {
                     }
                 }
                 "after" => setup.after = number(name, &value)?,
+                "ramp" => setup.ramp = number(name, &value)?,
+                "until" => setup.until = number(name, &value)?,
                 "learn" => {
                     setup.learn = Some(Rates {
                         strides: number(name, &value)?,
-                        ..Rates::default()
+                        ..Rates::REFLEXES
                     });
                 }
                 "seconds" => setup.seconds = number(name, &value)?,
@@ -297,6 +307,8 @@ impl Setup {
             &mut Later {
                 exo: exo.as_mut(),
                 after: self.after,
+                ramp: self.ramp,
+                until: self.until,
                 time: 0.0,
             },
             self.seconds,
@@ -337,11 +349,26 @@ impl Exo for Recorder {
     }
 }
 
-/// A controller that only gets its way after some time. Until then, it feels and thinks, and the motors do nothing.
+/// A controller that only gets its way for some time. Before and after, it feels and thinks, and the motors do nothing.
 struct Later<'a> {
     exo: &'a mut dyn Exo,
     after: f64,
+    ramp: f64,
+    until: f64,
     time: f64,
+}
+
+impl Later<'_> {
+    /// How much of what the controller wants the motors do now, from 0 to 1.
+    fn share(&self) -> f64 {
+        if self.time < self.after || self.time >= self.until {
+            0.0
+        } else if self.time < self.after + self.ramp {
+            (self.time - self.after) / self.ramp
+        } else {
+            1.0
+        }
+    }
 }
 
 impl Exo for Later<'_> {
@@ -350,7 +377,8 @@ impl Exo for Later<'_> {
             self.time += readings.seconds;
         }
         let torque = self.exo.torque(side, readings);
-        if self.time < self.after { 0.0 } else { torque }
+        let share = self.share();
+        if share > 0.0 { share * torque } else { 0.0 }
     }
 
     fn feels(&self) -> bool {
