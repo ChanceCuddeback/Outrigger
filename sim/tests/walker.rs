@@ -52,12 +52,7 @@ fn walker(name: &str) -> Walker {
         ),
     };
     let blueprint = Blueprint::from_file(model()).unwrap();
-    Walker::new(
-        &blueprint.clone().into(),
-        &Numbers::read(file).unwrap(),
-        &settings,
-    )
-    .unwrap()
+    Walker::new(&blueprint.into(), &Numbers::read(file).unwrap(), &settings).unwrap()
 }
 
 /// A recording: the names of its columns, and its rows.
@@ -445,7 +440,7 @@ fn a_seed_makes_a_walk_that_can_be_repeated() {
             ..Settings::default()
         };
         let mut exo = Sine::default();
-        let mut one = Walker::new(&blueprint.clone().into(), &numbers, &settings).unwrap();
+        let mut one = Walker::new(&blueprint.into(), &numbers, &settings).unwrap();
         one.step(&mut exo).unwrap();
         exo.0
     };

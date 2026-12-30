@@ -73,17 +73,22 @@ fn prove(setup: &Setup, count: usize) -> Result<(), Error> {
     println!("| Walker | Manages | Falls after |\n| --- | --- | --- |");
     for file in &setup.files {
         let numbers = Numbers::read(file)?;
-        let (mut managed, mut falls) = (0, String::new());
+        let (mut managed, mut falls) = (0, Vec::new());
         for setup in setup.with_run_ups(count) {
             let (walk, walker) = setup.walk(&setup.person()?, &numbers, None)?;
             if setup.manages(&walk, &walker) {
                 managed += 1;
             } else {
-                falls += &format!("{:.1} ", walker.senses().pelvis - setup.run_up);
+                falls.push(format!("{:.1}", walker.senses().pelvis - setup.run_up));
             }
         }
         let name = file.file_stem().unwrap_or_default().display();
-        println!("| {name} | {managed} of {count} | {falls}m |");
+        let falls = if falls.is_empty() {
+            "-".to_owned()
+        } else {
+            falls.join(" ") + " m"
+        };
+        println!("| {name} | {managed} of {count} | {falls} |");
     }
     Ok(())
 }

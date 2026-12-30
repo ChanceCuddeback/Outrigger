@@ -18,7 +18,9 @@
 //! # What does not work
 //!
 //! - It sees the ground perfectly, and at once. People look about two steps ahead, and make errors.
-//! - The numbers were found by a search. That they look like what people do is not shown.
+//! - `walkers/looks.txt` gets over most single steps of up to 5 cm upwards and 2 cm downwards. It falls on stairs and on steps of 10 cm.
+//! - The numbers were found by hand and by a search. That they are like those of people is not shown.
+//! - Most falls come one to three steps behind the edge, because the trunk swings and the reflexes do not catch it. Looking does not help there.
 //! - It thinks that feet are as long as those of the model.
 //! - Where no foothold is long enough for the foot, it takes the middle.
 
@@ -101,9 +103,7 @@ impl Change {
         ]
     }
 
-    const fn from_numbers(
-        [leg, landing, toes, lean, glu, vas, push]: [f64; Self::COUNT],
-    ) -> Self {
+    const fn from_numbers([leg, landing, toes, lean, glu, vas, push]: [f64; Self::COUNT]) -> Self {
         Self {
             leg,
             landing,
@@ -200,7 +200,12 @@ impl Looking {
     }
 
     /// Looks at the ground. `swings` says which legs are in the air. Call it for each step of the reflexes.
-    pub fn see(&mut self, senses: &Senses, swings: PerSide<bool>, ground: &Ground) -> PerSide<Seen> {
+    pub fn see(
+        &mut self,
+        senses: &Senses,
+        swings: PerSide<bool>,
+        ground: &Ground,
+    ) -> PerSide<Seen> {
         let ankle = |side: Side| senses.legs[side.other()].other_ankle;
         if !Side::BOTH.iter().all(|side| ankle(*side).is_finite()) {
             return PerSide::default();
@@ -328,13 +333,18 @@ fn tenths(height: f64) -> f64 {
     height.min(HIGHEST) / PER
 }
 
+/// Not further than `most`. What is no number changes nothing.
 const fn within(x: f64, most: f64) -> f64 {
-    x.clamp(-most, most)
+    if x.is_nan() {
+        0.0
+    } else {
+        x.clamp(-most, most)
+    }
 }
 
 /// How many times as strong. Never less than nothing, and never more than 3 times.
 const fn factor(more: f64) -> f64 {
-    (1.0 + more).clamp(0.0, 3.0)
+    1.0 + within(more, 2.0).max(-1.0)
 }
 
 /// How far a foot that would come down at `planned` should move, so that it and the next ones do not come down on an edge.

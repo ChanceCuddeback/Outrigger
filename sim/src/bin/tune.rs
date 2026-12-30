@@ -1,6 +1,8 @@
 //! Lets a simulated person learn to walk somewhere else, with other tendons, with another device or with help.
 //!
 //! `cargo run --release --bin tune -- walkers/level.txt walkers/up.txt --ground uphill:2 --grow ground`
+//!
+//! To look where to step: `... tune -- walkers/looks.txt higher.txt --ground step:0.07 --look only --run-ups 5 --minutes 9 --spread 0.01`
 
 use std::collections::HashMap;
 use std::process::ExitCode;
@@ -247,9 +249,13 @@ fn run() -> Result<(), Error> {
         }
         let cost = sum / walks.len() as f64;
         if long && goal.run_ups > 0 {
-            println!("{:4.0} s, {share:.2} of the way, a proof costs {cost:.0}", began.elapsed().as_secs_f64());
+            println!(
+                "{:4.0} s, {share:.2} of the way, a proof costs {cost:.0}",
+                began.elapsed().as_secs_f64()
+            );
             let mut closest = closest.lock().unwrap_or_else(PoisonError::into_inner);
-            if share > closest.0 || (share == closest.0 && cost < closest.1) {
+            let further = share > closest.0;
+            if further || (share >= closest.0 && cost < closest.1) {
                 *closest = (share, cost);
                 if let Err(error) = numbers.write(&file) {
                     eprintln!("{}: {error}", file.display());
