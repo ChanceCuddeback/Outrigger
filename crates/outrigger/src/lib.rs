@@ -13,4 +13,5 @@ pub mod probe;
 pub mod reactive;
 pub mod rolling;
 pub mod shaping;
+pub mod smooth;
 pub mod steps;

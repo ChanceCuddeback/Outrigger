@@ -14,6 +14,7 @@ use outrigger::{
     reactive::{Answer, Senses, Settings},
     rolling,
     shaping::{Shaping, TERMS},
+    smooth,
     steps::{Gait, Phase},
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
@@ -389,6 +390,99 @@ fn name(contact: Contact) -> &'static str {
     }
 }
 
+/// The controller without states, see `outrigger::smooth`.
+#[pyclass]
+struct Smooth {
+    device: smooth::Smooth,
+    last: Option<smooth::Answer>,
+}
+
+#[pymethods]
+impl Smooth {
+    /// `settings` are the weight in kg, the length of the leg in m, the share, and the least torque in N·m. `foot` has in m: heel and ball in
+    /// front of the ankle, and the height of the ankle. The distance sensor sits beside the ball. `limits` are as in `Exo`.
+    #[new]
+    fn new(hinge: [[f32; 3]; 4], settings: [f32; 4], foot: [f32; 3], limits: [f32; 4]) -> Self {
+        let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
+        let [strongest, average, seconds, rate] = limits;
+        let [kg, leg, share, snug] = settings;
+        let [heel, ball, height] = foot;
+        Self {
+            device: smooth::Smooth::new(
+                Hinge {
+                    on_foot,
+                    on_shank,
+                    foot_up,
+                    shank_up,
+                },
+                smooth::Settings {
+                    kg,
+                    leg,
+                    heel,
+                    ball,
+                    height,
+                    share,
+                    snug,
+                },
+                Limits {
+                    strongest,
+                    average,
+                    seconds,
+                    rate,
+                },
+            ),
+            last: None,
+        }
+    }
+
+    /// Learns where 0 is, while the person stands upright.
+    fn stand(&mut self) -> bool {
+        self.device.stand()
+    }
+
+    /// Uses one reading. `other` is `hold` of the other foot, and `distance` what the distance sensor reads, in m. Gives the torque that pushes
+    /// the toes down, in N·m.
+    #[pyo3(signature = (foot, shank, encoder, seconds, other=None, distance=None))]
+    fn step(
+        &mut self,
+        foot: [f32; 6],
+        shank: [f32; 6],
+        encoder: f32,
+        seconds: f32,
+        other: Option<f32>,
+        distance: Option<f32>,
+    ) -> PyResult<f32> {
+        let senses = smooth::Senses {
+            imus: [imu(foot), imu(shank)],
+            encoder,
+            distance,
+            other,
+        };
+        self.last = self.device.step(&senses, Elapsed::seconds(seconds));
+        self.last
+            .map(|answer| answer.torque)
+            .ok_or_else(|| PyValueError::new_err(format!("{seconds} s is no time")))
+    }
+
+    /// How much this foot is on the floor to stay, from 0 to 1. `None` without good readings.
+    #[getter]
+    fn hold(&self) -> Option<f32> {
+        self.last?.hold
+    }
+
+    /// What calf and motor hold together, in N·m.
+    #[getter]
+    fn needs(&self) -> Option<f32> {
+        self.last?.needs
+    }
+
+    /// How far it trusts its sensors, from 0 to 1.
+    #[getter]
+    fn trust(&self) -> f32 {
+        self.last.map_or(0.0, |answer| answer.trust)
+    }
+}
+
 #[pymethods]
 impl Rolling {
     /// `settings` are the weight in kg, the length of the leg in m, the share, and the least torque in N·m. `sole` has in m: heel, ball and tip
@@ -557,6 +651,7 @@ fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Exo>()?;
     module.add_class::<Reactive>()?;
     module.add_class::<Rolling>()?;
+    module.add_class::<Smooth>()?;
     module.add_class::<Fit>()?;
     module.add_function(wrap_pyfunction!(corrections, module)?)
 }

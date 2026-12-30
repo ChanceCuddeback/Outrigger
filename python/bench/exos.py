@@ -74,6 +74,13 @@ def put_on(walker, fits, kind, amount):
         both, walker.devices = course.rolling([walker.weight(), 0.53 * HEIGHT, amount, course.SNUG], sole, {side: fits[side][0] for side in SIDES}, distances=walker.distances if kind == "seeing" else None)
         start_standing(walker, both)
         return
+    if kind == "smooth" and amount:
+        heel, ball, _, height = SOLE
+        settings = [walker.weight(), 0.53 * HEIGHT, amount, course.SNUG]
+        both, walker.devices = course.smooth(settings, [heel, ball, height], {side: fits[side][0] for side in SIDES}, walker.distances)
+        start_standing(walker, both)
+        return
+
     def controller_for(side):
         hinge, scale, _ = fits[side]
         exo = outrigger.Exo(hinge, *controller(kind, amount), LIMITS, (PLACES.tolist(), scale))

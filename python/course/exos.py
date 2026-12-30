@@ -2,7 +2,7 @@
 
 import numpy as np
 from outrigger_python import Exo as Timed
-from outrigger_python import Fitting, Reactive, Rolling
+from outrigger_python import Fitting, Reactive, Rolling, Smooth
 
 from course.person import CELLS, SIDES
 from course.walk import DT, PARTS, STAND, Run, column
@@ -96,6 +96,39 @@ def rolling_for(run, fit, share=SHARE, harm=None, sees=False):
     sole = [body.heel, 0.8 * body.ball, 0.8 * body.ball, body.ankle, IMU[0], IMU[1] - body.ankle, body.ball]
     settings = [run.weight, 0.53 * body.height, share, SNUG]
     return rolling(settings, sole, {side: fit[side][0] for side in SIDES}, harm, run.distances if sees else None)
+
+
+def smooth(settings, foot, hinges, distances, harm=None):
+    """One device without states for each leg. They tell each other how much their foot is on the floor. See `Smooth`.
+
+    `distances` has the last reading of the distance sensor of each side. `harm` may change the readings, and gets the distance as the last one.
+    """
+    devices = {side: Smooth(hinges[side], settings, foot, LIMITS) for side in SIDES}
+
+    def controller(side):
+        device, other, count = devices[side], devices[SIDES[1 - SIDES.index(side)]], [0]
+
+        def step(foot, shank, cells, encoder, seconds):
+            count[0] += 1
+            distance = distances[side]
+            if harm:
+                foot, shank, encoder, distance = harm(side, count[0] * seconds, foot, shank, encoder, distance)
+            torque = device.step(foot, shank, encoder, seconds, other.hold if count[0] > 1 else 1.0, distance)
+            if count[0] == round(1.6 / seconds):
+                device.stand()
+            return torque
+
+        return step
+
+    return {side: controller(side) for side in SIDES}, devices
+
+
+def smooth_for(run, fit, share=SHARE, harm=None, off=0.0):
+    """The same for a person of `course`. `off` is how far in m somebody took the ball to be in front of where it is."""
+    body = run.body
+    settings = [run.weight, 0.53 * body.height, share, SNUG]
+    foot = [body.heel, body.ball + off, body.ankle]
+    return smooth(settings, foot, {side: fit[side][0] for side in SIDES}, run.distances, harm)
 
 
 def pjmc(run, fit, setpoint, threshold=0.15):
