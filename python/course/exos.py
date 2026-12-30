@@ -77,7 +77,7 @@ def rolling(settings, sole, hinges, harm=None):
             count[0] += 1
             if harm:
                 foot, shank, cells, encoder = harm(side, count[0] * seconds, foot, shank, cells, encoder)
-            torque = device.step(foot, shank, encoder, seconds, other.contact or "flat")
+            torque = device.step(foot, shank, encoder, seconds, other.contact if count[0] > 1 else "flat")
             if count[0] == round(1.6 / seconds):
                 device.stand()
             return torque

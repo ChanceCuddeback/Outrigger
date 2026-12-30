@@ -20,6 +20,7 @@
 //! # What does not work
 //!
 //! - **It only believes that the feet carry the person.** If hands on a railing or a chair do, it pushes too hard for the ankle.
+//! - Somebody who sits and moves the knees by 10° gets up to 4 N·m, with 78 kg and a share of 15 %.
 //! - It takes the force to be the weight. If somebody lands hard or pushes off, the real force is larger.
 //! - It needs one device on each leg.
 
@@ -58,7 +59,7 @@ pub struct Senses {
     pub imus: [Imu<f32>; 2],
     /// The angle of the ankle by the motor, in rad. Toes up is positive. It does not matter where 0 is.
     pub encoder: f32,
-    /// What the other foot does, from the last [`Answer`] of its own device. `None` if that is silent.
+    /// What the other foot does, from the last [`Answer`] of its own device. `None` if that is silent or does not know.
     pub other: Option<Contact>,
 }
 
@@ -69,8 +70,8 @@ pub struct Answer {
     pub torque: f32,
     /// What the ankle has to hold, calf and motor together, in N·m, if the feet carry the person. It says so even if it is not sure.
     pub needs: Option<f32>,
-    /// What the foot does. The other device needs that.
-    pub contact: Contact,
+    /// What the foot does. The other device needs that. `None` without good readings, and then the other one lets go as well.
+    pub contact: Option<Contact>,
     /// Why it does not push.
     pub doubts: Doubts,
 }
@@ -271,8 +272,9 @@ impl Rolling {
                     .max((lean - self.leaned).abs());
                 self.moment(contact, lean, tilt) * carries
             });
-        let contact = contact.unwrap_or(Contact::Air);
-        let works = doubts.sure() && self.zero.is_some() && contact != Contact::Air;
+        let works = doubts.sure()
+            && self.zero.is_some()
+            && contact.is_some_and(|contact| contact != Contact::Air);
         let help = ((self.moved - MOVES.0) / (MOVES.1 - MOVES.0)).clamp(0.0, 1.0);
         let Settings { share, snug, .. } = self.settings;
         let wanted = needs.map(|needs| {

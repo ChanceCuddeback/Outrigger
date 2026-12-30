@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from course.exos import SHARE, reactive
+from course.exos import SHARE, reactive, rolling_for
 from course.fit import check
 from course.people import fit, run
 from course.person import GRAVITY, SIDES, Exo
@@ -36,6 +36,21 @@ class Walks(unittest.TestCase):
             motor = column(self.log, f"{side}_motor")[late]
             self.assertAlmostEqual(motor @ needs / (needs @ needs), SHARE, delta=0.03)
             self.assertTrue(self.devices[side].sure)
+
+    def test_imus_and_encoder_are_enough(self):
+        walk = run("stairs up", 0)
+        walk.controllers, devices = rolling_for(walk, self.known)
+        log, fell = walk.go()
+        self.assertIsNone(fell)
+        late = column(log, "time") > STAND + 1
+        for side in SIDES:
+            needs = np.maximum(column(log, f"{side}_calf") + column(log, f"{side}_cuff"), 0)[late]
+            motor = column(log, f"{side}_motor")[late]
+            # The same shape as the torque of the ankle.
+            self.assertGreater(motor @ needs / np.sqrt((motor @ motor) * (needs @ needs)), 0.9)
+            self.assertTrue(devices[side].sure)
+            # It began with a ball that was 20 % too far back.
+            self.assertAlmostEqual(devices[side].ball, walk.body.ball, delta=0.015)
 
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)

@@ -1,6 +1,7 @@
 """Films the simulated person on slopes, stairs and logs, with the reactive controller.
 
     MUJOCO_GL=egl python -m course.film walk.mp4
+    MUJOCO_GL=egl python -m course.film walk.mp4 --imus-only
 
 The red curve is the calf. Below, blue is what the motor does, and the dark line is what it would do if it knew the true torque of the ankle.
 Needs FFmpeg, Pillow and Matplotlib. `--still` saves one picture of each scene instead.
@@ -16,7 +17,7 @@ import numpy as np
 from matplotlib import font_manager
 from PIL import Image, ImageDraw, ImageFont
 
-from course.exos import SHARE, reactive
+from course.exos import SHARE, reactive, rolling_for
 from course.learn import FILE
 from course.people import fit, run
 from course.walk import column
@@ -44,14 +45,19 @@ def font(size, bold=False):
 class Take:
     """One walk, and all that is needed to draw it."""
 
-    def __init__(self, title, course, breaks):
-        self.title, self.breaks = title, breaks
+    def __init__(self, title, course, breaks, imus_only):
+        self.title, self.breaks = title if not (breaks and imus_only) else "IMU unplugged", breaks
         walk = run(course, 0)
 
         def harm(side, time, foot, shank, cells, encoder):
-            return foot, shank, [float("nan")] * len(cells) if side == "r" and time > BREAKS else cells, encoder
+            broken = [float("nan")] * 8 if side == "r" and time > BREAKS else None
+            return (foot, shank, broken or cells, encoder) if not imus_only else (broken[:6] if broken else foot, shank, cells, encoder)
 
-        walk.controllers, _ = reactive(walk, fit(0), correction=np.loadtxt(FILE), harm=harm if breaks else None)
+        harm = harm if breaks else None
+        if imus_only:
+            walk.controllers, _ = rolling_for(walk, fit(0), harm=harm)
+        else:
+            walk.controllers, _ = reactive(walk, fit(0), correction=np.loadtxt(FILE), harm=harm)
         log, fell = walk.go()
         assert fell is None
         self.poses, self.model, self.data = walk.poses, walk.model, walk.data
@@ -112,8 +118,8 @@ def frame(take, at):
 
 
 def film(job):
-    number, (title, course, start, stop, breaks), output, still = job
-    take, name = Take(title, course, breaks), f"{output}.{number}"
+    number, (title, course, start, stop, breaks), output, still, imus_only = job
+    take, name = Take(title, course, breaks, imus_only), f"{output}.{number}"
     if still:
         frame(take, stop - 0.6).save(f"{name}.png")
         return f"{name}.png"
@@ -132,9 +138,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("output")
     parser.add_argument("--still", action="store_true")
+    parser.add_argument("--imus-only", action="store_true", help="with the controller that needs no insole")
     args = parser.parse_args()
     with Pool(os.cpu_count()) as pool:
-        parts = pool.map(film, [(i, scene, args.output, args.still) for i, scene in enumerate(SCENES)], chunksize=1)
+        parts = pool.map(film, [(i, scene, args.output, args.still, args.imus_only) for i, scene in enumerate(SCENES)], chunksize=1)
     if args.still:
         return
     with open(f"{args.output}.txt", "w") as list_:

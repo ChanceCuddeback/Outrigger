@@ -93,12 +93,12 @@ fn walk(
     change: impl Fn(&mut Pair, f64),
 ) -> Vec<[Answer; 2]> {
     let (mut devices, mut dice) = ([Rolling::new(hinge(), settings, LIMITS); 2], Dice(6));
-    let mut contacts = [Contact::Flat; 2];
+    let mut contacts = [Some(Contact::Flat); 2];
     (0..((STAND + seconds) / DT) as usize)
         .map(|i| {
             let mut pair = senses(leg, i, &mut dice);
-            pair[0].other = Some(contacts[1]);
-            pair[1].other = Some(contacts[0]);
+            pair[0].other = contacts[1];
+            pair[1].other = contacts[0];
             change(&mut pair, i as f64 * DT);
             let answers = [0, 1].map(|k| {
                 devices[k]
@@ -367,4 +367,24 @@ fn learns_how_long_the_weight_takes_to_shift_and_lets_go_by_then() {
             device.shifts()
         );
     }
+}
+
+#[test]
+fn both_let_go_if_one_does_not_know() {
+    let answers = walk(SETTINGS, &LEG, 12.0, |pair, time| {
+        if time >= 8.0 {
+            pair[0].imus[0].gyro.y = f32::NAN;
+        }
+    });
+    assert!(
+        answers[3000..4000]
+            .iter()
+            .any(|[_, other]| other.torque > 5.0)
+    );
+    assert!(
+        answers[4015..]
+            .iter()
+            .flatten()
+            .all(|answer| answer.torque == 0.0)
+    );
 }

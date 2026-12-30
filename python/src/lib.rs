@@ -466,10 +466,10 @@ impl Rolling {
             .ok_or_else(|| PyValueError::new_err(format!("{seconds} s is no time")))
     }
 
-    /// What touches the floor: `air`, `heel`, `flat` or `ball`.
+    /// What touches the floor: `air`, `heel`, `flat` or `ball`. `None` without good readings.
     #[getter]
     fn contact(&self) -> Option<&'static str> {
-        self.last.map(|answer| name(answer.contact))
+        self.last?.contact.map(name)
     }
 
     /// What calf and motor hold together, in N·m.

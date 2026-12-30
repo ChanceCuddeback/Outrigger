@@ -27,16 +27,16 @@ python -m unittest test_module test_course
 On December 29, 2026, with motors on both legs. *Shape* says how much the torque of the motor looks like what the ankle has to hold: 1 is the
 same shape. *Effort* is the average of the squared torque of the calf, compared to walking without help. Nobody fell.
 
-| Ground | PJMC | Timed push | Reactive, physics alone | Reactive | All-knowing |
-| --- | --- | --- | --- | --- | --- |
-| Level | 0.97, -29 % | 0.72, -18 % | 0.92, -22 % | 0.92, -21 % | 1.00, -27 % |
-| Level, fast | 0.95, -29 % | 0.62, -12 % | 0.93, -24 % | 0.94, -23 % | 0.99, -25 % |
-| 6° up | 0.97, -28 % | 0.70, -17 % | 0.98, -26 % | 0.99, -24 % | 1.00, -26 % |
-| 6° down | 0.97, -30 % | 0.69, -16 % | 0.98, -25 % | 0.98, -24 % | 1.00, -26 % |
-| Stairs up | 0.98, -30 % | 0.64, -13 % | 0.99, -25 % | 0.99, -24 % | 1.00, -26 % |
-| Stairs down | 0.98, -31 % | 0.63, -13 % | 0.99, -26 % | 0.99, -25 % | 1.00, -27 % |
-| Over logs | 0.98, -30 % | 0.52, -13 % | 0.99, -26 % | 0.99, -25 % | 1.00, -27 % |
-| Stop and go | 0.97, -30 % | 0.39, -7 % | 0.98, -26 % | 0.98, -25 % | 1.00, -27 % |
+| Ground | PJMC | Timed push | Reactive, physics alone | Reactive | IMUs only | All-knowing |
+| --- | --- | --- | --- | --- | --- | --- |
+| Level | 0.97, -29 % | 0.72, -18 % | 0.92, -22 % | 0.92, -21 % | 0.85, -16 % | 1.00, -27 % |
+| Level, fast | 0.95, -29 % | 0.62, -12 % | 0.93, -24 % | 0.94, -23 % | 0.88, -16 % | 0.99, -25 % |
+| 6° up | 0.97, -28 % | 0.70, -17 % | 0.98, -26 % | 0.99, -24 % | 0.90, -19 % | 1.00, -26 % |
+| 6° down | 0.97, -30 % | 0.69, -16 % | 0.98, -25 % | 0.98, -24 % | 0.90, -17 % | 1.00, -26 % |
+| Stairs up | 0.98, -30 % | 0.64, -13 % | 0.99, -25 % | 0.99, -24 % | 0.97, -19 % | 1.00, -26 % |
+| Stairs down | 0.98, -31 % | 0.63, -13 % | 0.99, -26 % | 0.99, -25 % | 0.94, -17 % | 1.00, -27 % |
+| Over logs | 0.98, -30 % | 0.52, -13 % | 0.99, -26 % | 0.99, -25 % | 0.93, -21 % | 1.00, -27 % |
+| Stop and go | 0.97, -30 % | 0.39, -7 % | 0.98, -26 % | 0.98, -25 % | 0.84, -15 % | 1.00, -27 % |
 
 - **PJMC** (proportional joint moment control, as in OpenExo) multiplies the push of the toes with a number. That is hard to beat here. The reactive
   controller has the better shape on slopes, stairs and logs, and the worse one on level ground, where false alarms cost it. PJMC takes more off
@@ -67,6 +67,21 @@ It lets go when a sensor breaks. This is for one sensor of the right leg, on all
 
 The false alarms are on level ground. The tilt by the shank's own IMU is off by about 12° there, and the check takes that for a slip. The torque does
 not depend on it.
+
+#### Without a force sensor
+
+The column *IMUs only* is [`rolling`](../crates/outrigger/src/rolling.rs). It has the IMUs, the encoder of the motor, and the device on the other leg.
+Nothing was trained. It knows the weight, the length of the leg and the shape of the foot. While somebody walks, it learns three things:
+
+- the errors of the gyroscopes,
+- where the ball of the foot is. It began 20 % too far back, and ended within 2 cm,
+- how long the person takes to shift the weight from one foot to the other.
+
+In 24 walks, it was never unsure without a reason. A stuck encoder, a stuck foot IMU, and an encoder or a shank IMU that slipped were always
+noticed. A foot IMU that slipped by 25° was noticed in 75 % of the walks, after 5 s. In the air, it still pushes with 0.8 N·m on average (RMS), because it
+notices 50 ms late that a foot has left the floor.
+
+**It cannot feel whether the feet carry the person.** Somebody who sits and moves the knees by 10° gets up to 4 N·m, and by 20° up to 6 N·m.
 
 The fit check (`course.fit`) found the slack of the cuff within 0.1°, its stiffness within 3 %, and the friction within 0.15 N·m. The cuff in the
 simulation is as simple as the check thinks it is. A real one is not.
@@ -139,12 +154,15 @@ fell. The first number is for the first walker, and all are compared to the aver
 | --- | --- | --- | --- | --- |
 | Energy shaping, 15 % | -30 %, -31 % | -16 %, -18 % | 6.1, 7.4 N·m | 0.98 |
 | Reactive, 15 % | -22 %, -28 % | -11 %, -17 % | 5.3, 5.3 N·m | 0.97 |
+| IMUs only, 15 % | -24 %, -23 % | -12 %, -13 % | 6.4, 6.1 N·m | 0.89, 0.91 |
 | PJMC, 0.26 N·m/kg | -21 %, -24 % | -11 %, -15 % | 4.9, 4.9 N·m | 0.95, 0.97 |
 
 - How the walker got used to it changes as much as which controller it was. So this does not show which one is better.
 - Energy shaping was trained on the torques of this very walker, and pushes harder.
 - **When the insole was unplugged,** the right motor let go within 12 ms, and the left one 0.6 to 0.8 s later. In 6 tries with two
   walkers, 3 fell, 5 to 16 s later. Losing the help all at once is a danger of its own.
+- **The same without an insole:** when the IMU on one foot was unplugged, both motors let go within 20 ms, and 4 of 6 walks ended in a fall, 7 to 18 s later.
+  In an earlier version, only the broken side let go, and none of 6 fell.
 - **Without getting used to it,** the walker fell with 15 % after 3 to 6 s on level ground, fast, and downhill. It stayed up for 60 s when slow and uphill.
   It also falls without help when slow, fast, or downhill, only later.
 
