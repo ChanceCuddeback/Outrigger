@@ -130,7 +130,7 @@ shin muscle of the right leg gives 0.5 N·m at most, so the foot hangs and swing
 | Over logs | 1 of 3, 0 of 3 | 24, -9, 18° | 80, 60, 80 mm | 0.48, 0.50, 0.95 m/s |
 | Stop and go | 1 of 3, 0 of 3 | 4, -25, 14° | 45, 25, 54 mm | 0.58, 0.39, 0.83 m/s |
 
-- **Without the lift, 13 of 24 walks end in a fall, and with it none.** The toes stay as far from the ground as those of a healthy person, except on stairs up:
+- **Without the lift, 13 of 24 walks end in a fall, and with it none.** On two more sets of grounds, it was 26 of 48 and none. The toes stay as far from the ground as those of a healthy person, except on stairs up:
   there, the closest tenth of the steps comes within 3 mm, and 5 % touch.
 - **The foot lands harder** with the lift than that of a healthy person, above all going down stairs. The toes are 20° up when they should point down, because
   the calf of this person rests in the air. A real one can use it.
