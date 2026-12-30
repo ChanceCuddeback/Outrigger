@@ -140,3 +140,12 @@ fn carries_the_foot_along_with_an_ankle_that_speeds_up() {
     // Newton: 1.6 kg × 10 m/s² × 0.04 m.
     assert!((more - 0.64).abs() < 0.1, "{more}");
 }
+
+#[test]
+fn a_foot_that_points_down_weighs_less_on_the_ankle() {
+    // With the toes 51° down, the middle of the foot is right below the ankle, so gravity does not turn it.
+    let holds = |tilt: f32, push: [f32; 2]| LIFT.torque(tilt, -0.2, 0.0, push);
+    let weighs = |tilt: f32| holds(tilt, REST) - holds(tilt, [0.0, -9.81]);
+    assert!(weighs(0.0) > 0.6, "{}", weighs(0.0));
+    assert!(weighs(-0.896).abs() < 0.02, "{}", weighs(-0.896));
+}

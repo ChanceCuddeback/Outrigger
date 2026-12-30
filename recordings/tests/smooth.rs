@@ -661,3 +661,34 @@ fn a_distance_sensor_that_is_stuck_ends_the_lift_too() {
             .all(|[answer, _]| answer.torque == 0.0)
     );
 }
+
+#[test]
+fn lifts_again_after_a_bad_reading_of_the_accelerometer() {
+    let answers = walk_with(lifting(1.0), &LEG, 14.0, |pair, time| {
+        if (8.0..8.01).contains(&time) {
+            pair[0].imus[0].accel.x = f32::NAN;
+        }
+    });
+    let most = answers[6000..]
+        .iter()
+        .map(|[answer, _]| answer.torque)
+        .fold(0.0, f32::min);
+    assert!(most < -2.0, "{most}");
+}
+
+#[test]
+fn an_accelerometer_that_shakes_does_not_shake_the_motor() {
+    // Up and down by 20 m/s² from one reading to the next. That alone would change the torque by 3 N·m each time.
+    let answers = walk_with(lifting(1.0), &LEG, 12.0, |pair, time| {
+        let sign = if ((time / DT).round() as usize).is_multiple_of(2) {
+            20.0
+        } else {
+            -20.0
+        };
+        pair[0].imus[0].accel.z += sign;
+    });
+    for pair in answers[3000..].windows(2) {
+        let change = (pair[1][0].torque - pair[0][0].torque).abs();
+        assert!(change < 1.0, "{change}");
+    }
+}
