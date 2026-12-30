@@ -11,6 +11,7 @@ pub mod sensors;
 pub mod setup;
 mod side;
 pub mod stride;
+pub mod trial;
 pub mod tune;
 pub mod walker;
 pub mod world;

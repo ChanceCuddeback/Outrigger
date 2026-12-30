@@ -349,6 +349,17 @@ const fn motor_name(side: Side) -> &'static str {
     }
 }
 
+/// Somebody pushes the person at the pelvis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Push {
+    /// When it begins, in s since the start.
+    pub time: f64,
+    /// How hard, in N. Forward is positive.
+    pub force: f64,
+    /// For how long, in s.
+    pub seconds: f64,
+}
+
 /// How a person walks, apart from the reflexes.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -366,6 +377,10 @@ pub struct Settings {
     /// MyoAssist reads the turning about the wrong axis, which is always 0 in a plane. So its walkers never had this reflex, and 0 is right for
     /// them. A walker needs to be tuned with it, with `tune --balance yes`.
     pub balance: f64,
+    /// A push, if there is one.
+    pub push: Option<Push>,
+    /// How much faster the walk begins than the numbers of the walker say, in m/s.
+    pub faster: f64,
     /// Where the noise of the sensors begins. The same number gives the same walk.
     pub seed: u64,
 }
@@ -573,6 +588,7 @@ pub struct Walker {
     pelvis: Body,
     balance: f64,
     forward: Joint,
+    push: Option<Push>,
     reflexes: Reflexes,
     aim: PerSide<Aim>,
     looking: Option<Looking>,
@@ -600,6 +616,18 @@ impl Walker {
         {
             return Err(Error::Input(
                 "a number of the walker is not finite".to_owned(),
+            ));
+        }
+        let push = settings
+            .push
+            .map_or([0.0; 3], |push| [push.time, push.force, push.seconds]);
+        if !push
+            .iter()
+            .chain([&settings.faster])
+            .all(|number| number.is_finite())
+        {
+            return Err(Error::Input(
+                "a push or a change of the pace is not finite".to_owned(),
             ));
         }
         if !settings.slope.is_finite() || settings.slope.abs() >= FRAC_PI_2 {
@@ -641,6 +669,8 @@ impl Walker {
 
         world.pose("walk_left")?;
         numbers.pose(&mut world)?;
+        let pace = world.joint("pelvis_tx")?;
+        world.set_speed(pace, world.speed(pace) + settings.faster);
         let active = numbers.activations();
         if person.own.is_none() {
             for side in Side::BOTH {
@@ -705,6 +735,7 @@ impl Walker {
             pelvis: world.body("pelvis")?,
             balance: settings.balance,
             forward: world.joint("pelvis_tx")?,
+            push: settings.push,
             reflexes: Reflexes::new(
                 PerSide::new(|_| Gains::from_numbers(&numbers.reflexes())),
                 Side::Right,
@@ -1037,6 +1068,15 @@ impl Walker {
                 own: self.world.force(parts.motor) - self.world.actuated(parts.ankle),
             };
             self.push(side, helped);
+        }
+        if let Some(push) = self.push {
+            let now = self.world.time() - push.time + TURN / 2.0;
+            let force = if (0.0..push.seconds).contains(&now) {
+                push.force
+            } else {
+                0.0
+            };
+            self.world.push(self.forward, force);
         }
         self.contract();
         self.world.step()?;

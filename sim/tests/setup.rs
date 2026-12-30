@@ -103,3 +103,46 @@ fn only_somebody_who_walks_can_find_out_how_the_sensors_sit() {
             .contains("fell")
     );
 }
+
+/// Without a push, nothing changes, and a push moves the person by what physics says at first.
+#[test]
+fn a_push_moves_the_person() {
+    let person = Person::new(Place::Level.ground().unwrap(), Muscles::MuJoCo).unwrap();
+    let speed = |force: f64| {
+        let push = Some(outrigger_sim::walker::Push {
+            time: 0.1,
+            force,
+            seconds: 0.1,
+        });
+        let settings = Settings {
+            push,
+            ..Settings::default()
+        };
+        let mut walker = Walker::new(&person, &numbers("level.txt"), &settings).unwrap();
+        let rows = walker.walk(&mut Off, 0.3).unwrap().rows;
+        (rows[49].speed, rows[100].speed)
+    };
+    let ((before, after), (same, faster)) = (speed(0.0), speed(100.0));
+    assert!((before - same).abs() < 1e-15);
+    // 10 N·s against 81 kg are 0.12 m/s, if all of the body moved along.
+    assert!(
+        (0.08..0.35).contains(&(faster - after)),
+        "{}",
+        faster - after
+    );
+}
+
+/// The same number gives the same trials, and another one gives others.
+#[test]
+fn trials_can_be_repeated() {
+    use outrigger_sim::trial::{exam, lesson};
+    assert_eq!(exam(7, 2), exam(7, 2));
+    assert_ne!(exam(7, 2), exam(8, 2));
+    assert_eq!(exam(7, 2).len(), 40);
+    assert_eq!(lesson(3, 9, 0.5).len(), 9);
+    assert!(
+        lesson(3, 100, 0.5)
+            .iter()
+            .all(|trial| trial.size.abs() <= 15.0 && trial.time > 2.0)
+    );
+}
