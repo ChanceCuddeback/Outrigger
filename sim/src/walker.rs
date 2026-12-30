@@ -1,7 +1,7 @@
 //! A person of 22 muscles who walks in a plane and wears an exoskeleton on each leg.
 //!
 //! A step of the [`Walker`] takes 20 ms: the nerves feel, the reflexes excite the muscles, and then MuJoCo makes 10 steps of 2 ms. The motors
-//! get a new torque in each of those.
+//! get a new torque in each of those. With other [`Nerves`], the reflexes answer more often than once in a step.
 //!
 //! This follows the walker of [MyoAssist](https://github.com/neumovelab/myoassist) (Apache License 2.0) with 22 muscles, in 2D and without
 //! delays, and the one in `python/bench` that puts another device on it. It was changed: it is rewritten in Rust, and only has what is used
@@ -17,6 +17,7 @@ use crate::exo::{Exo, Readings};
 use crate::ground::Ground;
 use crate::look::{Look, Looking};
 use crate::muscle::{Fiber, Shape, Tendon, pullers, reach};
+use crate::nerves::{Lines, Nerves};
 use crate::reflex::{Aim, Drive, Gains, LegSenses, Muscle, Reflexes, Senses};
 use crate::sensors::Sensors;
 use crate::stride::Meter;
@@ -26,9 +27,9 @@ use crate::{GRAVITY, PerSide, Side};
 /// A cuff that is stiffer than this, in N·m/rad, makes the light foot shake in the air at steps of 2 ms.
 const STIFFEST_CUFF: f64 = 1000.0;
 /// How often the motors get a new torque in each step of the muscles.
-const TURNS: usize = 10;
+pub(crate) const TURNS: usize = 10;
 /// How long a step of the physics has to be, in s. The numbers of the walkers were found with it.
-const TURN: f64 = 0.002;
+pub(crate) const TURN: f64 = 0.002;
 /// How long a step of the muscles is, in s.
 pub const STEP: f64 = 0.02;
 /// Averages of a [`Walk`] begin after this time, in s, because the first steps are not like the others.
@@ -377,6 +378,8 @@ pub struct Settings {
     /// MyoAssist reads the turning about the wrong axis, which is always 0 in a plane. So its walkers never had this reflex, and 0 is right for
     /// them. A walker needs to be tuned with it, with `tune --balance yes`.
     pub balance: f64,
+    /// How often the reflexes answer, and how late. A walker needs to be tuned with it.
+    pub nerves: Nerves,
     /// A push, if there is one.
     pub push: Option<Push>,
     /// How much faster the walk begins than the numbers of the walker say, in m/s.
@@ -590,6 +593,9 @@ pub struct Walker {
     forward: Joint,
     push: Option<Push>,
     reflexes: Reflexes,
+    nerves: Nerves,
+    /// What the nerves have not brought yet, if they are not at once.
+    lines: Option<Lines>,
     aim: PerSide<Aim>,
     looking: Option<Looking>,
     sensors: Sensors,
@@ -630,6 +636,7 @@ impl Walker {
                 "a push or a change of the pace is not finite".to_owned(),
             ));
         }
+        settings.nerves.check()?;
         if !settings.slope.is_finite() || settings.slope.abs() >= FRAC_PI_2 {
             return Err(Error::Input(format!(
                 "nobody can walk on a slope of {} rad",
@@ -739,7 +746,10 @@ impl Walker {
             reflexes: Reflexes::new(
                 PerSide::new(|_| Gains::from_numbers(&numbers.reflexes())),
                 Side::Right,
-            ),
+            )
+            .with_lag(settings.nerves.lag()),
+            nerves: settings.nerves,
+            lines: Lines::new(settings.nerves),
             aim: PerSide::default(),
             looking: None,
             sensors: sensors.over(move |x| floor.height(x)),
@@ -966,12 +976,7 @@ impl Walker {
 
     /// Walks on for 20 ms.
     pub fn step(&mut self, exo: &mut (impl Exo + ?Sized)) -> Result<Moment, Error> {
-        let senses = self.senses();
-        let drive = match &mut self.looking {
-            Some(looking) => looking.step(&mut self.reflexes, &senses, &self.aim, &self.ground),
-            None => self.reflexes.step(&senses, &self.aim),
-        };
-        let moment = self.step_with(&drive, exo)?;
+        let moment = self.go(None, exo)?;
         if let Some(learner) = &mut self.learner {
             learner.note(&moment.strides, &mut self.reflexes);
         }
@@ -984,12 +989,52 @@ impl Walker {
         drive: &Drive,
         exo: &mut (impl Exo + ?Sized),
     ) -> Result<Moment, Error> {
-        self.excite(drive);
+        self.go(Some(drive), exo)
+    }
+
+    /// The reflexes answer to what there is to feel now.
+    fn answer(&mut self) -> Drive {
+        let mut senses = self.senses();
+        if let Some(lines) = &mut self.lines {
+            senses = lines.feel(senses);
+        }
+        match &mut self.looking {
+            Some(looking) => looking.step(&mut self.reflexes, &senses, &self.aim, &self.ground),
+            None => self.reflexes.step(&senses, &self.aim),
+        }
+    }
+
+    /// Goes on for 20 ms, with this drive or with that of the reflexes.
+    fn go(
+        &mut self,
+        given: Option<&Drive>,
+        exo: &mut (impl Exo + ?Sized),
+    ) -> Result<Moment, Error> {
         let mut rows = [Row::default(); TURNS];
-        for row in &mut rows {
+        let mut drive = given.copied().unwrap_or_default();
+        for (i, row) in rows.iter_mut().enumerate() {
+            let answers = given.is_none() && i % self.nerves.every == 0;
+            if answers {
+                // Forces and loads stay those of the last step, in each of these answers.
+                self.world.look();
+                drive = self.answer();
+            }
+            match &mut self.lines {
+                Some(lines) if given.is_none() => {
+                    let arrived = lines.tell(drive);
+                    self.excite(&arrived);
+                }
+                _ if answers || i == 0 => self.excite(&drive),
+                _ => {}
+            }
             *row = self.turn(exo)?;
         }
-        self.world.refresh();
+        if self.nerves.every == TURNS {
+            self.world.refresh();
+        } else {
+            // Half as much work, and then no answer feels newer forces than the others.
+            self.world.look();
+        }
         let (mut all, mut calf) = (Average::default(), Average::default());
         for side in Side::BOTH {
             for muscle in Muscle::ALL {

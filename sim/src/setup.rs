@@ -7,6 +7,7 @@ use crate::adapt::Rates;
 use crate::cuff::Cuff;
 use crate::exo::{Assisted, Exo, Fit, Off, Proportional, Reactive, Readings, Rolling, Wearer};
 use crate::ground::Ground;
+use crate::nerves::Nerves;
 use crate::walker::{Device, Muscles, Numbers, Person, Settings, Walk, Walker};
 use crate::world::Error;
 use crate::{PerSide, Side};
@@ -19,6 +20,8 @@ pub const OPTIONS: &str = "Options:
   --muscles M   stiff (those of MuJoCo) or elastic, or elastic:STRAIN of the Achilles tendon
   --cuff yes    puts slack and flesh between the motor and the leg
   --balance yes the nerves feel how fast the trunk leans over. Only for walkers that were tuned with it
+  --nerves T    the reflexes answer every 2, 4, 10 or 20 ms. 20 at first. T:LATE makes all senses so many ms late, 2:12 is close to 20. And
+                T:LATE:SHARE adds this share of the delays of people, such as 2:0:1
   --device D    ours or tutorial
   --exo E       off, timed:N·m, pjmc:N·m/kg, shaping:SHARE, reactive:SHARE, rolling:SHARE, seeing:SHARE
   --fit FILE    another walker of the same body, who finds out on level ground how the sensors sit. For walkers who only walk elsewhere
@@ -272,6 +275,24 @@ impl Setup {
                 }
                 "cuff" => setup.settings.cuff = yes(name, &value)?.then(Cuff::default),
                 "balance" => setup.settings.balance = f64::from(u8::from(yes(name, &value)?)),
+                "nerves" => {
+                    let (late, people) = size.split_once(':').unwrap_or((size, "0"));
+                    setup.settings.nerves = Nerves {
+                        every: match kind {
+                            "2" => 1,
+                            "4" => 2,
+                            "10" => 5,
+                            "20" => 10,
+                            _ => return Err(unknown()),
+                        },
+                        late: if late.is_empty() {
+                            0.0
+                        } else {
+                            amount(name, late, false)? / 1000.0
+                        },
+                        people: amount(name, people, false)?,
+                    }
+                }
                 "device" => {
                     setup.settings.device = match value.as_str() {
                         "ours" => Device::default(),

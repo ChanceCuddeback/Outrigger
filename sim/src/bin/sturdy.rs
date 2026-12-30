@@ -33,7 +33,7 @@ fn run() -> Result<(), Error> {
         match name {
             "each" => each = number()? as usize,
             "exam" => seed = number()?,
-            "models" => which = value.to_owned(),
+            "models" => value.clone_into(&mut which),
             _ => return Ok(false),
         }
         Ok(true)

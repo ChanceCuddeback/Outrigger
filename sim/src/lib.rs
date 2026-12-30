@@ -6,6 +6,7 @@ pub mod exo;
 pub mod ground;
 pub mod look;
 pub mod muscle;
+pub mod nerves;
 pub mod reflex;
 pub mod sensors;
 pub mod setup;
