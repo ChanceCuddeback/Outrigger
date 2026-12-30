@@ -84,8 +84,8 @@ fn run() -> Result<(), Error> {
                     .collect::<Option<Vec<_>>>()
                     .ok_or_else(|| Error::Input(format!("--only does not know {value:?}")))?;
             }
-            "wide" => wide = value.to_owned(),
-            "models" => models = value.to_owned(),
+            "wide" => value.clone_into(&mut wide),
+            "models" => value.clone_into(&mut models),
             _ => return Ok(false),
         }
         Ok(true)
