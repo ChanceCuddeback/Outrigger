@@ -26,6 +26,7 @@ const SETTINGS: Settings = Settings {
         tip: 0.135,
         height: 0.083,
         imu: [0.09, -0.033],
+        eye: 0.135,
     },
     share: 0.15,
     snug: 0.0,
@@ -72,6 +73,7 @@ fn senses(leg: &Roller, i: usize, dice: &mut Dice) -> Pair {
             // The shank leans against the foot. Nobody knows where the encoder has its 0.
             encoder: (if still { 0.0 } else { tilt + lean }) as f32 + 1.3,
             other: None,
+            distance: None,
         }
     })
 }
@@ -141,7 +143,8 @@ fn gives_its_share_of_what_statics_says() {
             }
         }
         let error = (error / size).sqrt();
-        assert!(error < 0.2, "{error} at {slope}");
+        // The truth jumps when the heel comes up, and the motor must not.
+        assert!(error < 0.25, "{error} at {slope}");
     }
 }
 
@@ -386,5 +389,140 @@ fn both_let_go_if_one_does_not_know() {
             .iter()
             .flatten()
             .all(|answer| answer.torque == 0.0)
+    );
+}
+
+#[test]
+fn has_no_jump_when_the_heel_comes_up() {
+    let answers = walk(SETTINGS, &LEG, 30.0, |_, _| {});
+    // Later it knows where the pressure is. Statics changes slowly there, so the motor should, too.
+    for i in 10_000..answers.len() {
+        let time = i as f64 * DT;
+        if (
+            LEG.foot(0.25 + time - STAND).2,
+            LEG.foot(0.25 + time - STAND - 0.04).2,
+        ) == (Touch::Ball, Touch::Ball)
+        {
+            let change = answers[i][0].torque - answers[i - 5][0].torque;
+            assert!(change < 1.5, "{change} N·m in 10 ms at {time}");
+        }
+    }
+}
+
+/// What a distance sensor beside the ball reads, that hangs 0.05 m above the sole, in m.
+fn distance(leg: &Roller, at: f64) -> f32 {
+    (0.05 + leg.gap(at, leg.ball)) as f32
+}
+
+/// Like `walk`, with distance sensors. `held` keeps the foot of the first leg still in the air from that time on, 5 cm above the floor.
+fn walk_with_eyes(seconds: f64, held: f64) -> Vec<[Answer; 2]> {
+    walk(SETTINGS, &LEG, seconds, |pair, time| {
+        for (senses, later) in pair.iter_mut().zip([0.0, ROLLS[3] / 2.0]) {
+            let at = if time < STAND {
+                0.25
+            } else {
+                0.25 + time - STAND + later
+            };
+            senses.distance = Some(distance(&LEG, at));
+        }
+        if time > held {
+            pair[0].imus = [Imu {
+                gyro: Vector3::zeros(),
+                accel: Vector3::new(0.0, 0.0, 9.81),
+            }; 2];
+            pair[0].distance = Some(0.10);
+        }
+    })
+}
+
+#[test]
+fn sees_that_a_still_foot_is_in_the_air() {
+    let held = 8.3;
+    let answers = walk_with_eyes(10.0, held);
+    let begin = (held / DT) as usize;
+    assert!(
+        answers[begin + 100..]
+            .iter()
+            .all(|[answer, _]| answer.contact == Some(Contact::Air))
+    );
+    // Without the sensor, it takes the foot for one that stands.
+    let blind = walk(SETTINGS, &LEG, 10.0, |pair, time| {
+        if time > held {
+            pair[0].imus = [Imu {
+                gyro: Vector3::zeros(),
+                accel: Vector3::new(0.0, 0.0, 9.81),
+            }; 2];
+        }
+    });
+    assert!(
+        blind[begin + 100..]
+            .iter()
+            .all(|[answer, _]| answer.contact != Some(Contact::Air))
+    );
+}
+
+#[test]
+fn sees_a_foot_that_is_lifted_slowly() {
+    // Straight up by 5 cm in a second. That is far too slow for an IMU.
+    let lifts = |sees: bool| {
+        walk(SETTINGS, &LEG, 6.0, |pair, time| {
+            for senses in pair.iter_mut() {
+                senses.imus = [Imu {
+                    gyro: Vector3::zeros(),
+                    accel: Vector3::new(0.0, 0.0, 9.81),
+                }; 2];
+                senses.encoder = 1.3;
+                senses.distance = sees.then_some(0.05);
+            }
+            if sees {
+                pair[0].distance = Some(0.05 + 0.05 * (time - 5.0).clamp(0.0, 1.0) as f32);
+            }
+        })
+    };
+    let last = |answers: &[[Answer; 2]]| answers.last().unwrap()[0].contact;
+    assert_eq!(
+        (last(&lifts(false)), last(&lifts(true))),
+        (Some(Contact::Flat), Some(Contact::Air))
+    );
+}
+
+#[test]
+fn does_as_well_as_before_if_the_sensor_fails() {
+    let blind = walk(SETTINGS, &LEG, 8.0, |_, _| {});
+    // It sees nothing after 5 s, or nonsense.
+    for nonsense in [None, Some(f32::NAN), Some(-1.0)] {
+        let broken = walk(SETTINGS, &LEG, 8.0, |pair, time| {
+            let at = if time < STAND {
+                0.25
+            } else {
+                0.25 + time - STAND
+            };
+            pair[0].distance = if time < 5.0 {
+                Some(distance(&LEG, at))
+            } else {
+                nonsense
+            };
+        });
+        for ([broken, _], [blind, _]) in broken.iter().zip(&blind).skip(3700) {
+            assert!(
+                (broken.torque - blind.torque).abs() < 1.0,
+                "{} instead of {}",
+                broken.torque,
+                blind.torque
+            );
+        }
+    }
+}
+
+#[test]
+fn does_not_push_if_the_sensor_always_sees_a_large_distance() {
+    // It has come loose and looks to the side.
+    let answers = walk(SETTINGS, &LEG, 8.0, |pair, time| {
+        pair[0].distance = Some(if time < 4.0 { 0.05 } else { 0.6 });
+    });
+    assert!(
+        answers[2100..]
+            .iter()
+            .all(|[answer, _]| answer.torque == 0.0)
     );
 }

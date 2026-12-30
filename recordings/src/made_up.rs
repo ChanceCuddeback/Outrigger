@@ -234,7 +234,8 @@ impl Roller {
                 around(self.ball, leaves, count),
                 around(self.heel, lands, count + 1.0),
             );
-            let lift = 0.05 * (PI * s).sin().powi(2);
+            // It rises at once, before it has moved far.
+            let lift = 0.08 * (PI * (t - flies) / (stride - flies)).sin().powi(2);
             (
                 [
                     from[0] + (to[0] - from[0]) * s,
@@ -245,6 +246,17 @@ impl Roller {
             )
         };
         (ankle, self.slope + tilt, touch)
+    }
+
+    /// How far a point of the sole is above the floor, straight down as the foot sees it, in m.
+    #[must_use]
+    pub fn gap(&self, time: f64, point: f64) -> f64 {
+        let (ankle, tilt, _) = self.foot(time);
+        let arm = Self::turned([point, -self.height], tilt);
+        let place = [ankle[0] + arm[0], ankle[1] + arm[1]];
+        // The floor is a line through 0. This is how high the point is above it, and the way down along the foot.
+        let height = place[1] * self.slope.cos() - place[0] * self.slope.sin();
+        height / (tilt - self.slope).cos()
     }
 
     /// How far the shank leans over the foot, in rad. It rolls forward while the foot is on the floor, and back in the air.

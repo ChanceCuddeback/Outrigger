@@ -27,16 +27,16 @@ python -m unittest test_module test_course
 On December 29, 2026, with motors on both legs. *Shape* says how much the torque of the motor looks like what the ankle has to hold: 1 is the
 same shape. *Effort* is the average of the squared torque of the calf, compared to walking without help. Nobody fell.
 
-| Ground | PJMC | Timed push | Reactive, physics alone | Reactive | IMUs only | All-knowing |
-| --- | --- | --- | --- | --- | --- | --- |
-| Level | 0.97, -29 % | 0.72, -18 % | 0.92, -22 % | 0.92, -21 % | 0.85, -16 % | 1.00, -27 % |
-| Level, fast | 0.95, -29 % | 0.62, -12 % | 0.93, -24 % | 0.94, -23 % | 0.88, -16 % | 0.99, -25 % |
-| 6° up | 0.97, -28 % | 0.70, -17 % | 0.98, -26 % | 0.99, -24 % | 0.90, -19 % | 1.00, -26 % |
-| 6° down | 0.97, -30 % | 0.69, -16 % | 0.98, -25 % | 0.98, -24 % | 0.90, -17 % | 1.00, -26 % |
-| Stairs up | 0.98, -30 % | 0.64, -13 % | 0.99, -25 % | 0.99, -24 % | 0.97, -19 % | 1.00, -26 % |
-| Stairs down | 0.98, -31 % | 0.63, -13 % | 0.99, -26 % | 0.99, -25 % | 0.94, -17 % | 1.00, -27 % |
-| Over logs | 0.98, -30 % | 0.52, -13 % | 0.99, -26 % | 0.99, -25 % | 0.93, -21 % | 1.00, -27 % |
-| Stop and go | 0.97, -30 % | 0.39, -7 % | 0.98, -26 % | 0.98, -25 % | 0.84, -15 % | 1.00, -27 % |
+| Ground | PJMC | Timed push | Reactive, physics alone | Reactive | IMUs only | IMUs and distance | All-knowing |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Level | 0.97, -29 % | 0.72, -18 % | 0.92, -22 % | 0.92, -21 % | 0.83, -15 % | 0.88, -15 % | 1.00, -27 % |
+| Level, fast | 0.95, -29 % | 0.62, -12 % | 0.93, -24 % | 0.94, -23 % | 0.88, -15 % | 0.88, -15 % | 0.99, -25 % |
+| 6° up | 0.97, -28 % | 0.70, -17 % | 0.98, -26 % | 0.99, -24 % | 0.91, -17 % | 0.91, -16 % | 1.00, -26 % |
+| 6° down | 0.97, -30 % | 0.69, -16 % | 0.98, -25 % | 0.98, -24 % | 0.91, -15 % | 0.92, -15 % | 1.00, -26 % |
+| Stairs up | 0.98, -30 % | 0.64, -13 % | 0.99, -25 % | 0.99, -24 % | 0.97, -19 % | 0.97, -18 % | 1.00, -26 % |
+| Stairs down | 0.98, -31 % | 0.63, -13 % | 0.99, -26 % | 0.99, -25 % | 0.94, -16 % | 0.94, -16 % | 1.00, -27 % |
+| Over logs | 0.98, -30 % | 0.52, -13 % | 0.99, -26 % | 0.99, -25 % | 0.94, -19 % | 0.94, -19 % | 1.00, -27 % |
+| Stop and go | 0.97, -30 % | 0.39, -7 % | 0.98, -26 % | 0.98, -25 % | 0.83, -14 % | 0.88, -16 % | 1.00, -27 % |
 
 - **PJMC** (proportional joint moment control, as in OpenExo) multiplies the push of the toes with a number. That is hard to beat here. The reactive
   controller has the better shape on slopes, stairs and logs, and the worse one on level ground, where false alarms cost it. PJMC takes more off
@@ -78,8 +78,16 @@ Nothing was trained. It knows the weight, the length of the leg and the shape of
 - how long the person takes to shift the weight from one foot to the other.
 
 In 24 walks, it was never unsure without a reason. A stuck encoder, a stuck foot IMU, and an encoder or a shank IMU that slipped were always
-noticed. A foot IMU that slipped by 25° was noticed in 75 % of the walks, after 5 s. In the air, it still pushes with 0.8 N·m on average (RMS), because it
-notices 50 ms late that a foot has left the floor.
+noticed. A foot IMU that slipped by 25° was noticed in 75 % of the walks, after 5 s. In the air, it still pushes with 0.3 to 2.4 N·m on average (RMS), because it
+notices 50 ms late that a foot has left the floor, or misses that at times.
+
+When the heel comes up, the motor once jumped by 4 N·m, because the push went from the arc to the ball all at once. The torque of the ankle does
+not jump there. Now the push moves on while the heel rises.
+
+**A distance sensor** beside the ball of each foot, looking down along the foot, tells whether the foot is in the air. The simulated one is about like an ST
+VL53L4CD: 100 readings per second, 10 ms late, with 2 mm of noise, a scale that is off by up to 3 %, and 2 % of readings missing. All but the rate are
+guesses. It helps most on level ground, where wrong pushes in the air fell from 2.4 to 1.1 N·m, and when somebody stops. On stairs and logs, it changes
+little. It has a cone of 18°, sunlight, wet floors and grass to deal with, and none of that is simulated. It cannot see the load either.
 
 **It cannot feel whether the feet carry the person.** Somebody who sits and moves the knees by 10° gets up to 4 N·m, and by 20° up to 6 N·m.
 
@@ -154,10 +162,13 @@ fell. The first number is for the first walker, and all are compared to the aver
 | --- | --- | --- | --- | --- |
 | Energy shaping, 15 % | -30 %, -31 % | -16 %, -18 % | 6.1, 7.4 N·m | 0.98 |
 | Reactive, 15 % | -22 %, -28 % | -11 %, -17 % | 5.3, 5.3 N·m | 0.97 |
-| IMUs only, 15 % | -24 %, -23 % | -12 %, -13 % | 6.4, 6.1 N·m | 0.89, 0.91 |
+| IMUs only, 15 % | -23 %, -25 % | -11 %, -12 % | 5.2, 5.1 N·m | 0.92, 0.93 |
+| IMUs and distance, 15 % | -20 %, -20 % | -10 %, -11 % | 4.9, 5.2 N·m | 0.92, 0.94 |
 | PJMC, 0.26 N·m/kg | -21 %, -24 % | -11 %, -15 % | 4.9, 4.9 N·m | 0.95, 0.97 |
 
 - How the walker got used to it changes as much as which controller it was. So this does not show which one is better.
+- **The distance sensor gains nothing here,** on level ground at a steady speed. With the walkers that were used to the version without it, 1 of 6 walks
+  fell, after 19 s. The walkers for "IMUs only" got used to a version that still jumped when the heel came up.
 - Energy shaping was trained on the torques of this very walker, and pushes harder.
 - **When the insole was unplugged,** the right motor let go within 12 ms, and the left one 0.6 to 0.8 s later. In 6 tries with two
   walkers, 3 fell, 5 to 16 s later. Losing the help all at once is a danger of its own.

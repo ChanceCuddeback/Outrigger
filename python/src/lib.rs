@@ -392,19 +392,21 @@ fn name(contact: Contact) -> &'static str {
 #[pymethods]
 impl Rolling {
     /// `settings` are the weight in kg, the length of the leg in m, the share, and the least torque in N·m. `sole` has in m: heel, ball and tip
-    /// in front of the ankle, the height of the ankle, and where the IMU is in front of the ankle and above it. `limits` are as in `Exo`.
+    /// in front of the ankle, the height of the ankle, where the IMU is in front of the ankle and above it, and how far the distance sensor is in front.
+    /// `limits` are as in `Exo`.
     #[new]
-    fn new(hinge: [[f32; 3]; 4], settings: [f32; 4], sole: [f32; 6], limits: [f32; 4]) -> Self {
+    fn new(hinge: [[f32; 3]; 4], settings: [f32; 4], sole: [f32; 7], limits: [f32; 4]) -> Self {
         let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
         let [strongest, average, seconds, rate] = limits;
         let [kg, leg, share, snug] = settings;
-        let [heel, ball, tip, height, ahead, above] = sole;
+        let [heel, ball, tip, height, ahead, above, eye] = sole;
         let sole = Sole {
             heel,
             ball,
             tip,
             height,
             imu: [ahead, above],
+            eye,
         };
         Self {
             device: rolling::Rolling::new(
@@ -437,8 +439,8 @@ impl Rolling {
         self.device.stand()
     }
 
-    /// Uses one reading. `other` is `contact` of the other foot. Gives the torque that pushes the toes down, in N·m.
-    #[pyo3(signature = (foot, shank, encoder, seconds, other=None))]
+    /// Uses one reading. `other` is `contact` of the other foot, and `distance` what the distance sensor reads, in m. Gives the torque that pushes the toes down, in N·m.
+    #[pyo3(signature = (foot, shank, encoder, seconds, other=None, distance=None))]
     fn step(
         &mut self,
         foot: [f32; 6],
@@ -446,6 +448,7 @@ impl Rolling {
         encoder: f32,
         seconds: f32,
         other: Option<&str>,
+        distance: Option<f32>,
     ) -> PyResult<f32> {
         let other = match other {
             None => None,
@@ -459,6 +462,7 @@ impl Rolling {
             imus: [imu(foot), imu(shank)],
             encoder,
             other,
+            distance,
         };
         self.last = self.device.step(&senses, Elapsed::seconds(seconds));
         self.last

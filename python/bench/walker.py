@@ -165,6 +165,9 @@ class Walker(myoLeg_reflex):
         # The angle of each ankle in rad as the encoder of the motor reads it, for controllers that need it. The motor sits right on the
         # joint here, so there is no slack.
         self.encoders = {side: 0.0 for side in SIDES}
+        # What a distance sensor beside the ball of each foot reads, in m, or `None`. The floor is flat here.
+        self.distances = {side: None for side in SIDES}
+        self.eyes = np.random.default_rng(seed + 2000)
         self.log = []
         # How active the calf muscles of both legs are, 100 times per second, from 0 to 1.
         self.effort = []
@@ -194,6 +197,16 @@ class Walker(myoLeg_reflex):
         """The model and the state of MuJoCo itself."""
         model, data = self.env.sim.model.ptr, self.env.sim.data.ptr
         return getattr(model, "_model", model), getattr(data, "_data", data)
+
+    def look(self, side):
+        """100 times per second, 10 ms late, with 2 mm of noise and 2 % of missing readings, as in `course`."""
+        _, data = self.physics()
+        axes = data.body(f"calcn_{side}").xmat.reshape(3, 3)
+        heel, ball, tip, height = SOLE
+        # 5 cm above the sole. The second axis of the bone points up.
+        place = data.joint(f"ankle_angle_{side}").xanchor + axes @ [ball, 0.05 - height, 0]
+        far = place[2] / axes[2, 1] if axes[2, 1] > 0.1 else np.inf
+        return max(far + self.eyes.normal(0, 0.002), 0.001) if far < 1.3 and self.eyes.random() > 0.02 else None
 
     def standing(self, side):
         """What foot, shank, insole and encoder read while the person stands upright on both feet, without noise."""
@@ -247,6 +260,8 @@ class Walker(myoLeg_reflex):
                     shank = self.imus[side][1].read(model, data, model.body(f"tibia_{side}").id, self.random)
                     insole = self.insoles[side].read(model, data, side, self.random)
                 self.encoders[side] = data.joint(f"ankle_angle_{side}").qpos[0] + self.encoder_random.normal(0, ENCODER_NOISE)
+                if self.sensors and len(self.log) % 5 == 0:
+                    self.distances[side], self.seen[side] = self.seen[side], self.look(side)
                 controller = self.controllers.get(side)
                 wanted = controller(foot, shank, insole, seconds) if controller else 0.0
                 waiting = self.waiting[side]
@@ -272,6 +287,7 @@ class Walker(myoLeg_reflex):
         self.reset(self.numbers)
         self.log.clear()
         self.waiting = {side: [] for side in SIDES}
+        self.seen = {side: None for side in SIDES}
         self.effort.clear()
         self.muscles.clear()
         for _ in range(self.timestep_limit):

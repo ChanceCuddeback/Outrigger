@@ -45,7 +45,7 @@ def font(size, bold=False):
 class Take:
     """One walk, and all that is needed to draw it."""
 
-    def __init__(self, title, course, breaks, imus_only):
+    def __init__(self, title, course, breaks, imus_only, sees):
         self.title, self.breaks = title if not (breaks and imus_only) else "IMU unplugged", breaks
         walk = run(course, 0)
 
@@ -55,7 +55,7 @@ class Take:
 
         harm = harm if breaks else None
         if imus_only:
-            walk.controllers, _ = rolling_for(walk, fit(0), harm=harm)
+            walk.controllers, _ = rolling_for(walk, fit(0), harm=harm, sees=sees)
         else:
             walk.controllers, _ = reactive(walk, fit(0), correction=np.loadtxt(FILE), harm=harm)
         log, fell = walk.go()
@@ -118,8 +118,8 @@ def frame(take, at):
 
 
 def film(job):
-    number, (title, course, start, stop, breaks), output, still, imus_only = job
-    take, name = Take(title, course, breaks, imus_only), f"{output}.{number}"
+    number, (title, course, start, stop, breaks), output, still, imus_only, sees = job
+    take, name = Take(title, course, breaks, imus_only or sees, sees), f"{output}.{number}"
     if still:
         frame(take, stop - 0.6).save(f"{name}.png")
         return f"{name}.png"
@@ -139,9 +139,10 @@ def main():
     parser.add_argument("output")
     parser.add_argument("--still", action="store_true")
     parser.add_argument("--imus-only", action="store_true", help="with the controller that needs no insole")
+    parser.add_argument("--distance", action="store_true", help="the same with distance sensors")
     args = parser.parse_args()
     with Pool(os.cpu_count()) as pool:
-        parts = pool.map(film, [(i, scene, args.output, args.still, args.imus_only) for i, scene in enumerate(SCENES)], chunksize=1)
+        parts = pool.map(film, [(i, scene, args.output, args.still, args.imus_only, args.distance) for i, scene in enumerate(SCENES)], chunksize=1)
     if args.still:
         return
     with open(f"{args.output}.txt", "w") as list_:

@@ -8,9 +8,18 @@
 //!
 //! While the heel comes up, the foot turns around the ball. That shows where the ball is, so [`Footing`] learns that by least squares.
 //!
+//! # With a distance sensor
+//!
+//! A small laser that looks at the floor makes this better. It sits beside the ball of the foot, and looks straight down along the foot. While
+//! the ball is on the floor, it always reads the same, even if the heel is up. So if it reads more, the foot is in the air. That shows sooner
+//! that a foot has left the floor, and it tells a foot that is held still in the air from one that stands.
+//!
+//! It can only say that a foot is **not** on the floor. If it sees nothing, or always the same, everything works as without it. If it wrongly sees
+//! a large distance, as over the edge of a stair, the foot counts as in the air, and the motor does not push.
+//!
 //! # What does not work
 //!
-//! - **It does not know how much the foot carries.** The foot of somebody who sits looks like that of somebody who stands.
+//! - **It does not know how much the foot carries,** with or without a distance sensor. The foot of somebody who sits looks like that of somebody who stands.
 //! - It takes about 25 ms to notice that the foot has landed, and 50 ms that it has left the floor.
 //! - It does not trust a foot that lands without any jolt, because a foot that dangles looks the same. So somebody who tiptoes gets no help.
 //! - A foot that slides is taken for one in the air.
@@ -47,6 +56,8 @@ pub struct Sole {
     pub height: f32,
     /// How far the IMU is in front of the ankle, and how far above it. Below is negative.
     pub imu: [f32; 2],
+    /// How far the distance sensor is in front of the ankle, if there is one. The best place is beside the ball.
+    pub eye: f32,
 }
 
 /// How the foot moves.
@@ -58,6 +69,8 @@ pub struct Motion {
     pub rate: f32,
     /// What pushes the IMU forward and up in the room, without gravity, in m/s².
     pub push: [f32; 2],
+    /// How much further the floor is from the distance sensor than while standing, in m. `None` without a sensor, or if it sees nothing.
+    pub gap: Option<f32>,
 }
 
 /// Where the floor pushes under a flat foot, in m in front of the ankle.
@@ -96,6 +109,11 @@ pub struct FootingState {
     ground: f32,
     /// Whether it was flat since it landed.
     was_flat: bool,
+    /// For how long the distance sensor has seen the foot in the air, and for how long it has seen nothing, in s.
+    seen: f32,
+    blind: f32,
+    /// For how long it has seen the floor right under the ball, in s.
+    near: f32,
     /// How long ago the foot has landed, in s.
     landed: f32,
     /// How long ago the last jolt was, in s, and whether the foot had one when it landed.
@@ -148,6 +166,19 @@ const UP: f32 = 0.05;
 const TOES_UP: f32 = 0.15;
 /// A foot that lands feels a push of more than this, in m/s², not longer ago than this, in s. If not, it may dangle in the air.
 const JOLT: (f32, f32) = (15.0, 0.3);
+/// If the ball is further from the floor than this, in m, the foot has left it.
+const BALL_GAP: f32 = 0.012;
+/// If the heel is further than the first, in m, it has not landed yet. A heel is round, and the ground may have a new tilt. So the more the foot
+/// is tilted, the more it may be: by the second for each m along the floor.
+const HEEL_GAP: (f32, f32) = (0.02, 0.2);
+/// The distance sensor has to say so for this long, in s, so that a single wrong reading does not matter.
+const SEES: f32 = 0.006;
+/// If it sees the floor right under the ball for so long, in s, and the foot is slow, the foot has landed.
+const NEAR: f32 = 0.03;
+/// After a hard landing, it does not count for so long, in s, because it is late.
+const SETTLES: f32 = 0.05;
+/// If it sees nothing, the last thing it saw counts for so long, in s.
+const BLIND: f32 = 0.05;
 /// How fast it learns the tilt of the ground, in s.
 const GROUND: f32 = 0.03;
 /// To learn where the ball is, it watches the heel for so long at least and at most, in s.
@@ -184,6 +215,9 @@ impl Footing {
             slow: 0.0,
             ground: 0.0,
             was_flat: true,
+            seen: 0.0,
+            blind: f32::INFINITY,
+            near: 0.0,
             landed: f32::INFINITY,
             jolt: f32::INFINITY,
             firm: true,
@@ -319,6 +353,31 @@ impl Controller for Footing {
         let (heel, ball) = (speed(sole.heel, state.speed), speed(sole.ball, state.speed));
         let before = state.contact;
         let turned = motion.tilt - state.ground;
+        // How far heel and ball are from the floor, if it goes on as under the sensor.
+        let away = motion.gap.filter(ComplexField::is_finite).map(|gap| {
+            let slant = ComplexField::tan(turned.clamp(-1.0, 1.0));
+            gap.min(gap - (sole.eye - sole.ball) * slant) > BALL_GAP
+                && gap - (sole.eye - sole.heel) * slant > HEEL_GAP.0 + HEEL_GAP.1 * slant.abs()
+        });
+        match away {
+            Some(away) => {
+                state.blind = 0.0;
+                state.seen = if away { state.seen + seconds } else { 0.0 };
+            }
+            None => state.blind += seconds,
+        }
+        let sees = state.blind < BLIND;
+        let close = motion.gap.is_some_and(|gap| gap.abs() < BALL_GAP);
+        state.near = if close {
+            state.near + seconds
+        } else if motion.gap.is_some() || !sees {
+            0.0
+        } else {
+            state.near
+        };
+        // In a hard landing, the foot falls faster than the sensor can follow. Then the IMU knows better.
+        let lands = (strength > HIT.0 && motion.rate < 0.0) || state.landed < SETTLES;
+        let flies = sees && state.seen > SEES && !lands;
         // Somebody may pause with the heel up. That is no new ground.
         let clear = state.was_flat || motion.tilt < -STEEP;
         let heel_up = state.contact == Contact::Ball && clear && turned < -UP;
@@ -328,7 +387,14 @@ impl Controller for Footing {
         } else {
             CALM.2
         };
-        if state.calm > long && !heel_up {
+        if flies {
+            if before != Contact::Air {
+                state.speed += state.taken;
+                state.taken = Vector2::zeros();
+            }
+            (state.contact, state.was_flat, state.slow, state.calm) =
+                (Contact::Air, false, 0.0, 0.0);
+        } else if state.calm > long && !heel_up {
             state.contact = Contact::Flat;
             state.was_flat = true;
             state.speed *= 1.0 - (seconds / 0.01).min(1.0);
@@ -353,7 +419,9 @@ impl Controller for Footing {
                 0.0
             };
             let hit = strength > HIT.0 && pivot.norm() < HIT.1 && motion.rate < 0.0;
-            if state.slow > LANDS.1 || hit {
+            // A foot that swings by may come this close, but is much faster.
+            let found = state.near > NEAR && pivot.norm() < HIT.1;
+            if state.slow > LANDS.1 || hit || found {
                 (state.contact, state.was_flat, state.slow) = (Contact::Heel, false, 0.0);
                 (state.speed, state.taken) = (state.speed - pivot, Vector2::zeros());
                 state.landed = 0.0;
@@ -389,7 +457,8 @@ impl Controller for Footing {
         }
         if state.contact == Contact::Air {
             state.firm = false;
-        } else if state.jolt < JOLT.1 {
+        } else if state.jolt < JOLT.1 || (sees && state.seen == 0.0) {
+            // The sensor sees the floor, so there is no doubt.
             state.firm = true;
         }
         self.learn(before, motion, seconds);

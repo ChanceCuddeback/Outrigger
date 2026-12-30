@@ -52,6 +52,20 @@ class Walks(unittest.TestCase):
             # It began with a ball that was 20 % too far back.
             self.assertAlmostEqual(devices[side].ball, walk.body.ball, delta=0.015)
 
+    def test_a_distance_sensor_keeps_the_motor_off_in_the_air(self):
+        # Here the person stops and holds one foot in the air. An IMU alone takes it for one that stands.
+        invented = {}
+        for sees in (False, True):
+            walk = run("stop and go", 0)
+            walk.controllers, devices = rolling_for(walk, self.known, sees=sees)
+            contacts, step = [], walk.controllers["r"]
+            walk.controllers["r"] = lambda *senses: (step(*senses), contacts.append(devices["r"].contact != "air"))[0]
+            log, fell = walk.go()
+            self.assertIsNone(fell)
+            air = (column(log, "r_load") <= 0) & (column(log, "time") > STAND + 1)
+            invented[sees] = np.mean(np.array(contacts)[air])
+        self.assertLess(invented[True], 0.6 * invented[False])
+
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)
 

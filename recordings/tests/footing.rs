@@ -24,6 +24,7 @@ fn sole(leg: &Roller) -> Sole {
         tip: leg.ball as f32,
         height: leg.height as f32,
         imu: leg.imu.map(|x| x as f32),
+        eye: leg.ball as f32,
     }
 }
 
@@ -43,6 +44,7 @@ fn motion(leg: &Roller, time: f64, dice: &mut Dice) -> Motion {
             (x * cos - z * sin) as f32,
             (x * sin + z * cos - 9.81) as f32,
         ],
+        gap: None,
     }
 }
 
@@ -133,7 +135,17 @@ fn a_foot_that_dangles_is_mostly_in_the_air() {
             0.4 * (change * c - rate * rate * s),
             0.4 * (change * s + rate * rate * c),
         ];
-        let contact = footing.step(&Motion { tilt, rate, push }, TICK).unwrap();
+        let contact = footing
+            .step(
+                &Motion {
+                    tilt,
+                    rate,
+                    push,
+                    gap: None,
+                },
+                TICK,
+            )
+            .unwrap();
         on += usize::from(i > 1000 && matches!(contact, Contact::Flat | Contact::Ball));
     }
     // For a moment at each end it does stand still. It must not take the foot for one that carries most of the time.
@@ -150,16 +162,19 @@ fn does_not_remember_bad_readings() {
             tilt: f32::NAN,
             rate: 0.0,
             push: [0.0; 2],
+            gap: None,
         },
         Motion {
             tilt: 0.0,
             rate: f32::INFINITY,
             push: [0.0; 2],
+            gap: None,
         },
         Motion {
             tilt: 0.0,
             rate: 0.0,
             push: [0.0, f32::NAN],
+            gap: None,
         },
     ] {
         assert_eq!(footing.step(&motion, TICK), None);
@@ -169,7 +184,8 @@ fn does_not_remember_bad_readings() {
             &Motion {
                 tilt: 0.0,
                 rate: 0.0,
-                push: [0.0; 2]
+                push: [0.0; 2],
+                gap: None,
             },
             Elapsed::seconds(f32::NAN)
         ),
@@ -212,6 +228,7 @@ fn a_pause_with_the_heel_up_is_no_new_ground() {
                         tilt,
                         rate,
                         push: [0.0; 2],
+                        gap: None,
                     },
                     TICK,
                 )
@@ -303,9 +320,150 @@ fn starts_anew_after_a_gap() {
         tilt: 0.0,
         rate: 0.0,
         push: [0.0; 2],
+        gap: None,
     };
     assert_eq!(
         footing.step(&still, Elapsed::seconds(0.3)),
         Some(Contact::Air)
+    );
+}
+
+#[test]
+fn a_heel_may_land_before_the_ball_does() {
+    // With the sensor, landing is noticed as soon as without it.
+    let landed = |sees: bool| {
+        let (mut footing, mut dice) = (Footing::new(sole(&LEG)), Dice(4));
+        let mut on = 0;
+        for i in 0..(6.0 * ROLLS[3] / 0.002) as usize {
+            let time = 0.25 + i as f64 * 0.002;
+            let mut motion = motion(&LEG, time, &mut dice);
+            // A real heel is round, so the ball is further up than with a sharp one, if the toes are up.
+            let round = 0.1 * LEG.foot(time).1.max(0.0);
+            motion.gap = sees.then_some((LEG.gap(time, LEG.ball) + round) as f32);
+            let contact = footing.step(&motion, TICK).unwrap();
+            on +=
+                usize::from(i > 1000 && LEG.foot(time).2 == Touch::Heel && contact != Contact::Air);
+        }
+        on
+    };
+    assert!(
+        landed(false) > 150 && landed(true) >= landed(false),
+        "{} and {}",
+        landed(false),
+        landed(true)
+    );
+}
+
+#[test]
+fn a_foot_that_is_put_down_gently_counts_if_the_sensor_sees_the_floor() {
+    let put_down = |sees: bool| {
+        let mut footing = Footing::new(sole(&LEG));
+        let mut contact = Contact::Air;
+        for i in 0..2000 {
+            // After a gap, it does not know where it is. Then it is lowered to the floor within a second, without a jolt.
+            let gap = (0.05 * (1.0 - i as f32 / 500.0)).max(0.0);
+            let time = if i == 0 { Elapsed::seconds(1.0) } else { TICK };
+            let still = Motion {
+                tilt: 0.0,
+                rate: 0.0,
+                push: [0.0; 2],
+                gap: sees.then_some(gap),
+            };
+            contact = footing.step(&still, time).unwrap();
+        }
+        contact
+    };
+    assert_eq!(
+        (put_down(false), put_down(true)),
+        (Contact::Air, Contact::Flat)
+    );
+}
+
+#[test]
+fn a_blind_sensor_is_forgotten() {
+    // It has seen a foot in the air, and then sees nothing anymore. A single miss does not matter.
+    let mut footing = Footing::new(sole(&LEG));
+    let mut run = |gap: Option<f32>, count: usize| {
+        let still = Motion {
+            tilt: 0.0,
+            rate: 0.0,
+            push: [0.0; 2],
+            gap,
+        };
+        (0..count)
+            .map(|_| footing.step(&still, TICK).unwrap())
+            .last()
+            .unwrap()
+    };
+    assert_eq!(run(Some(0.1), 100), Contact::Air);
+    assert_eq!(run(None, 5), Contact::Air);
+    assert_eq!(run(Some(0.1), 5), Contact::Air);
+    run(None, 200);
+    let push = Motion {
+        tilt: 0.0,
+        rate: 0.0,
+        push: [0.0, 20.0],
+        gap: None,
+    };
+    footing.step(&push, TICK).unwrap();
+    let still = Motion {
+        tilt: 0.0,
+        rate: 0.0,
+        push: [0.0; 2],
+        gap: None,
+    };
+    let last = (0..100).map(|_| footing.step(&still, TICK).unwrap()).last();
+    assert_eq!(last, Some(Contact::Flat));
+}
+
+#[test]
+fn a_late_sensor_does_not_hide_a_hard_landing() {
+    let (mut footing, mut dice) = (Footing::new(sole(&LEG)), Dice(4));
+    for i in 0..(8.0 * ROLLS[3] / 0.002) as usize {
+        let time = 0.25 + i as f64 * 0.002;
+        let mut motion = motion(&LEG, time, &mut dice);
+        let since = time.rem_euclid(ROLLS[3]);
+        if (0.01..0.016).contains(&since) {
+            motion.push[1] += 100.0;
+        }
+        // The foot has come down fast. For 30 ms, the sensor still says that it is 10 cm higher.
+        let late = if (0.03..1.0).contains(&since) {
+            0.0
+        } else {
+            0.1
+        };
+        motion.gap = Some((LEG.gap(time, LEG.ball) + late) as f32);
+        let contact = footing.step(&motion, TICK).unwrap();
+        if i > 1000 && (0.018..0.1).contains(&since) {
+            assert_ne!(contact, Contact::Air, "{since} s after it has landed");
+        }
+    }
+}
+
+#[test]
+fn finds_a_foot_that_shakes_on_the_floor() {
+    // The speed has drifted by 0.9 m/s in the air, and the floor shakes, so that the foot is never calm.
+    let found = |sees: bool| {
+        let (mut footing, mut dice) = (Footing::new(sole(&LEG)), Dice(4));
+        let mut on = 0;
+        for i in 0..(8.0 * ROLLS[3] / 0.002) as usize {
+            let time = 0.25 + i as f64 * 0.002;
+            let mut motion = motion(&LEG, time, &mut dice);
+            match LEG.foot(time).2 {
+                Touch::Air => motion.push[0] += 2.0,
+                _ => motion.push[0] += if i % 2 == 0 { 8.0 } else { -8.0 },
+            }
+            motion.gap = sees.then_some(LEG.gap(time, LEG.ball) as f32);
+            let contact = footing.step(&motion, TICK).unwrap();
+            on +=
+                usize::from(i > 1000 && LEG.foot(time).2 == Touch::Flat && contact != Contact::Air);
+        }
+        on
+    };
+    assert!(
+        found(true) > 2 * found(false) + 300,
+        "{} and {}",
+        found(false),
+        found(true)
     );
 }

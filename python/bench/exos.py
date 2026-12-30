@@ -41,6 +41,7 @@ def controller(kind, amount):
 def start_standing(walker, both):
     """The person stands still for 2 s first, so that the devices know where 0 is. Then the simulation begins in the middle of a step."""
     still = {side: walker.standing(side) for side in SIDES}
+    walker.distances.update(dict.fromkeys(SIDES, 0.05))
     for _ in range(1000):
         for side in SIDES:
             both[side](*still[side], 0.002)
@@ -65,12 +66,12 @@ def put_on(walker, fits, kind, amount):
         both, walker.devices = course.reactive(person, fits, amount, correction)
         start_standing(walker, both)
         return
-    if kind == "rolling" and amount:
+    if kind in ("rolling", "seeing") and amount:
         place = walker.imus["r"][0].place
         # The ball gets learned, from a wrong start.
         heel, ball, tip, height = SOLE
-        sole = [heel, 0.8 * ball, tip - 0.2 * ball, height, place[0] - ANKLE, place[1] - LIFT]
-        both, walker.devices = course.rolling([walker.weight(), 0.53 * HEIGHT, amount, course.SNUG], sole, {side: fits[side][0] for side in SIDES})
+        sole = [heel, 0.8 * ball, tip - 0.2 * ball, height, place[0] - ANKLE, place[1] - LIFT, ball]
+        both, walker.devices = course.rolling([walker.weight(), 0.53 * HEIGHT, amount, course.SNUG], sole, {side: fits[side][0] for side in SIDES}, distances=walker.distances if kind == "seeing" else None)
         start_standing(walker, both)
         return
     def controller_for(side):

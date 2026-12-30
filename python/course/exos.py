@@ -66,8 +66,11 @@ def reactive(run, fit, share=SHARE, correction=(0.0,) * 8, wiggle=0.0, snug=SNUG
     return {side: controller(side) for side in SIDES}, devices
 
 
-def rolling(settings, sole, hinges, harm=None):
-    """One device for each leg that only has IMUs and the encoder. They tell each other what touches the floor. See `Rolling`."""
+def rolling(settings, sole, hinges, harm=None, distances=None):
+    """One device for each leg that only has IMUs and the encoder. They tell each other what touches the floor. See `Rolling`.
+
+    `distances` has the last reading of the distance sensor of each side, if there are any.
+    """
     devices = {side: Rolling(hinges[side], settings, sole, LIMITS) for side in SIDES}
 
     def controller(side):
@@ -77,7 +80,7 @@ def rolling(settings, sole, hinges, harm=None):
             count[0] += 1
             if harm:
                 foot, shank, cells, encoder = harm(side, count[0] * seconds, foot, shank, cells, encoder)
-            torque = device.step(foot, shank, encoder, seconds, other.contact if count[0] > 1 else "flat")
+            torque = device.step(foot, shank, encoder, seconds, other.contact if count[0] > 1 else "flat", distances[side] if distances else None)
             if count[0] == round(1.6 / seconds):
                 device.stand()
             return torque
@@ -87,12 +90,12 @@ def rolling(settings, sole, hinges, harm=None):
     return {side: controller(side) for side in SIDES}, devices
 
 
-def rolling_for(run, fit, share=SHARE, harm=None):
+def rolling_for(run, fit, share=SHARE, harm=None, sees=False):
     """The same for a person of `course`. The shape of the foot is known here, but where the ball is gets learned from a wrong start."""
     body = run.body
-    sole = [body.heel, 0.8 * body.ball, 0.8 * body.ball, body.ankle, IMU[0], IMU[1] - body.ankle]
+    sole = [body.heel, 0.8 * body.ball, 0.8 * body.ball, body.ankle, IMU[0], IMU[1] - body.ankle, body.ball]
     settings = [run.weight, 0.53 * body.height, share, SNUG]
-    return rolling(settings, sole, {side: fit[side][0] for side in SIDES}, harm)
+    return rolling(settings, sole, {side: fit[side][0] for side in SIDES}, harm, run.distances if sees else None)
 
 
 def pjmc(run, fit, setpoint, threshold=0.15):

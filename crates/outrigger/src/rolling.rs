@@ -1,10 +1,10 @@
 //! A controller that only reacts to what happens now, and needs no force sensor: only IMUs on foot and shank, and the encoder of the motor.
 //!
-//! It is the smaller sister of [`reactive`](crate::reactive). It knows no steps, and nothing was trained. In each moment:
+//! A distance sensor on each foot can help, but it works without, too. It is the smaller sister of [`reactive`](crate::reactive). It knows no steps, and nothing was trained. In each moment:
 //!
 //! 1. [`Footing`] finds out which part of the foot stands on the floor.
-//! 2. That says **where** the floor pushes. With the heel up, it is at the ball. With a flat foot, it follows the [`arc`] of a wheel under
-//!    the shank, as people do.
+//! 2. That says **where** the floor pushes. With a flat foot, it follows the [`arc`] of a wheel under the shank, as people do. While the heel
+//!    comes up, it moves on to the ball.
 //! 3. Both devices tell each other which foot is on the floor. That says **how much** of the weight each foot carries.
 //! 4. Force times distance is the torque of the ankle, and the motor takes a fixed share of it.
 //!
@@ -59,6 +59,9 @@ pub struct Senses {
     pub imus: [Imu<f32>; 2],
     /// The angle of the ankle by the motor, in rad. Toes up is positive. It does not matter where 0 is.
     pub encoder: f32,
+    /// What a distance sensor beside the ball of the foot reads, in m, looking straight down along the foot. `None` without one, or if it sees
+    /// nothing. It may come at a slower rate. Then give the last reading again.
+    pub distance: Option<f32>,
     /// What the other foot does, from the last [`Answer`] of its own device. `None` if that is silent or does not know.
     pub other: Option<Contact>,
 }
@@ -87,8 +90,13 @@ pub struct Rolling {
     /// The last reading of the encoder, and that while standing, in rad.
     encoder: Option<f32>,
     zero: Option<f32>,
+    /// The same for the distance sensor, in m.
+    distance: Option<f32>,
+    floor: Option<f32>,
     /// Which share of the weight this foot carries, from 0 to 1.
     carries: f32,
+    /// Where the floor pushed when the heel came up, in m in front of the ankle, and how far up it was then, in rad.
+    lifted: Option<(f32, f32)>,
     /// How long this person takes to shift the weight, in s, and how long ago the other foot has landed while this one was on the floor.
     shifts: f32,
     shifting: Option<f32>,
@@ -105,7 +113,12 @@ const LARGEST_SHARE: f32 = 0.5;
 /// The radius of the wheel under the shank, for each m of the leg.
 const RADIUS: f32 = 0.3;
 /// Where it touches the floor while the shank is upright, in m in front of the ankle. It differs by some cm between people. This is a guess.
+/// Learning it from where the push is when the heel comes up made the torque worse on one of two simulated persons.
 const OFFSET: f32 = 0.04;
+/// Once the heel is up by this angle, in rad, the push has gone all the way to the tip.
+const HEEL_UP: f32 = 0.25;
+/// But it takes at least this much more, in rad.
+const UPS: f32 = 0.1;
 /// How long it takes to shift the weight from one foot to the other, in s, before it has learned that. And the least and the most.
 const SHIFT: f32 = 0.12;
 const SHIFTS: (f32, f32) = (0.06, 0.25);
@@ -135,9 +148,16 @@ impl Rolling {
             .iter()
             .all(|number| number.is_finite() && *number >= 0.0);
         let sane = positive
-            && [sole.heel, sole.ball, sole.tip, sole.imu[0], sole.imu[1]]
-                .iter()
-                .all(ComplexField::is_finite);
+            && [
+                sole.heel,
+                sole.ball,
+                sole.tip,
+                sole.imu[0],
+                sole.imu[1],
+                sole.eye,
+            ]
+            .iter()
+            .all(ComplexField::is_finite);
         let limits = if sane {
             limits
         } else {
@@ -157,7 +177,10 @@ impl Rolling {
             guard: Guard::new(limits),
             encoder: None,
             zero: None,
+            distance: None,
+            floor: None,
             carries: 0.5,
+            lifted: None,
             shifts: SHIFT,
             shifting: None,
             before: [Contact::Flat; 2],
@@ -179,6 +202,7 @@ impl Rolling {
             return false;
         }
         self.zero = Some(encoder);
+        self.floor = self.distance;
         // All angles have jumped, so these have to begin anew.
         (self.footing, self.caution) = (Footing::new(self.footing.sole()), Caution::new());
         true
@@ -240,12 +264,20 @@ impl Rolling {
         let ankle = self.ankle.step(&senses.imus, time);
         let encoder = Some(senses.encoder).filter(ComplexField::is_finite);
         self.encoder = encoder.or(self.encoder);
+        let distance = senses
+            .distance
+            .filter(|distance| distance.is_finite() && *distance > 0.0);
+        self.distance = distance.or(self.distance);
+        let gap = distance
+            .zip(self.floor)
+            .map(|(distance, floor)| distance - floor);
         let motion = ankle.and_then(|ankle| {
             let push = self.ankle.foot_push(&senses.imus[0])?;
             Some(Motion {
                 tilt: ankle.angle + ankle.shank_tilt,
                 rate: ankle.turning[0],
                 push,
+                gap,
             })
         });
         let contact = motion.and_then(|motion| self.footing.step(&motion, time));
@@ -293,20 +325,36 @@ impl Rolling {
         })
     }
 
-    /// What the ankle has to hold if this foot carries the whole person, in N·m.
-    fn moment(&self, contact: Contact, lean: f32, tilt: f32) -> f32 {
-        let Settings { kg, leg, .. } = self.settings;
+    /// Where the floor pushes on this foot, in m in front of the ankle.
+    fn place(&mut self, contact: Contact, lean: f32, tilt: f32) -> f32 {
         let sole = self.footing.sole();
-        let place = match contact {
-            Contact::Air => return 0.0,
-            Contact::Heel => sole.heel,
-            Contact::Ball => sole.tip,
-            Contact::Flat => arc(lean, RADIUS * leg, OFFSET, sole.height)
-                .max(sole.heel)
-                .min(sole.tip),
-        };
+        let radius = RADIUS * self.settings.leg;
+        let flat = arc(lean, radius, OFFSET, sole.height)
+            .max(sole.heel)
+            .min(sole.tip);
+        if contact != Contact::Ball {
+            self.lifted = None;
+            return if contact == Contact::Heel {
+                sole.heel
+            } else {
+                flat
+            };
+        }
+        // It goes on from where it was, so that the motor does not jump.
+        let up = self.footing.ground() - tilt;
+        let (from, before) = *self.lifted.get_or_insert((flat, up));
+        from + (sole.tip - from) * ((up - before) / (HEEL_UP - before).max(UPS)).clamp(0.0, 1.0)
+    }
+
+    /// What the ankle has to hold if this foot carries the whole person, in N·m.
+    fn moment(&mut self, contact: Contact, lean: f32, tilt: f32) -> f32 {
+        let (kg, height) = (self.settings.kg, self.settings.sole.height);
+        let place = self.place(contact, lean, tilt);
+        if contact == Contact::Air {
+            return 0.0;
+        }
         let (sin, cos) = ComplexField::sin_cos(tilt);
-        kg * GRAVITY as f32 * (place * cos + sole.height * sin)
+        kg * GRAVITY as f32 * (place * cos + height * sin)
     }
 
     fn evidence(

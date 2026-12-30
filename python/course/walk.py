@@ -199,6 +199,13 @@ class Sensors:
     cell_error: float = 0.15  # share by which each force sensor is off
     cell_noise: float = 3.0  # N
     encoder_noise: float = 0.0005  # rad
+    # The distance sensor beside the ball, about as good as an ST VL53L4CD. The noise, the delay and the dropouts are guesses.
+    distance_every: float = 0.010  # s
+    distance_delay: float = 0.010  # s
+    distance_noise: float = 0.002  # m
+    distance_error: float = 0.03  # share by which it is off at most
+    distance_misses: float = 0.02  # share of readings with nothing
+    distance_most: float = 1.3  # m
 
 
 class Run:
@@ -214,6 +221,10 @@ class Run:
         # In m in front of the ankle.
         self.places = np.linspace(self.body.heel + 0.005, self.body.ball + 0.005, CELLS)
         self.controllers, self.true = {}, {}
+        # What the distance sensors read last, in m, or `None`. Only some controllers use them.
+        self.distances = {side: None for side in SIDES}
+        self.eyes = np.random.default_rng(seed + 500)
+        self.eye_gains = 1 + self.eyes.uniform(-1, 1, 2) * self.sensors.distance_error
         self.before = {}  # what the floor and the aid did in the last moment
         self.poses = []
         names = ["x", "z", "lean", *(f"{joint}_{s}" for s in SIDES for joint in ("hip", "knee", "ankle"))]
@@ -240,6 +251,23 @@ class Run:
         cells = self.gains[s] * cells / (1 + cells / 3000) + self.random.normal(0, know.cell_noise, CELLS)
         encoder = -data.qpos[self.where[f"motor_{side}"]] + self.random.normal(0, know.encoder_noise)
         return imus[0], imus[1], np.maximum(cells, 0).tolist(), encoder
+
+    def look(self, n):
+        """What the distance sensors read. They hang 5 cm above the sole, beside the ball, and look down along the foot."""
+        know, data = self.sensors, self.data
+        if n == 0:
+            self.waiting = {side: [None] * round(know.distance_delay / know.distance_every) for side in SIDES}
+        if n % round(know.distance_every / DT):
+            return
+        hit = np.zeros(1, np.int32)
+        for s, side in enumerate(SIDES):
+            foot = data.body(f"foot_{side}")
+            axes = foot.xmat.reshape(3, 3)
+            place = foot.xpos + axes @ np.array([self.body.ball, 0.05, 0.05 - self.body.ankle])
+            far = mujoco.mj_ray(self.model, data, place, -axes[:, 2], None, 1, foot.id, hit)
+            sees = 0 <= far < know.distance_most and self.eyes.random() > know.distance_misses
+            self.waiting[side].append(max(self.eye_gains[s] * far + self.eyes.normal(0, know.distance_noise), 0.001) if sees else None)
+            self.distances[side] = self.waiting[side].pop(0)
 
     def feel(self):
         """The forces under each foot, straight up from the sole, and where they are."""
@@ -377,6 +405,7 @@ class Run:
         for n in range(len(self.plan.time) if seconds is None else round(seconds / DT)):
             mujoco.mj_forward(m, d)
             self.feel()
+            self.look(n)
             torque, help_ = self.think(n)
             d.qfrc_applied[:] = 0
             row = [d.time, d.subtree_com[1][0], d.qpos[self.where["lean"]], self.hits, *self.aid]
