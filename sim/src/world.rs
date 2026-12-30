@@ -84,6 +84,21 @@ impl Blueprint {
     pub fn model_mut(&mut self) -> &mut MjModel {
         &mut self.0
     }
+
+    /// The body with this name.
+    pub fn body(&self, name: &str) -> Result<Body, Error> {
+        find(&self.0, MjtObjBase::mjOBJ_BODY, "body", name).map(Body)
+    }
+
+    /// The hinge or slide with this name.
+    pub fn joint(&self, name: &str) -> Result<Joint, Error> {
+        find_joint(&self.0, name)
+    }
+
+    /// The muscle or motor with this name.
+    pub fn actuator(&self, name: &str) -> Result<Actuator, Error> {
+        find(&self.0, MjtObjBase::mjOBJ_ACTUATOR, "muscle or motor", name).map(Actuator)
+    }
 }
 
 /// A body.
@@ -106,6 +121,10 @@ pub struct Actuator(pub(crate) usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sensor(pub(crate) usize);
 
+/// A place that is marked on a body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Site(pub(crate) usize);
+
 /// Where two things touch.
 #[derive(Clone, Copy, Debug)]
 pub struct Contact {
@@ -123,6 +142,8 @@ pub struct Contact {
 /// sensors, contacts) is still from the start of the step. [`refresh`](Self::refresh) makes all of it new.
 pub struct World {
     data: MjData<Box<MjModel>>,
+    /// Whether everything that follows from angles and speeds is already worked out for the state as it is now.
+    fresh: bool,
 }
 
 impl std::fmt::Debug for World {
@@ -133,15 +154,59 @@ impl std::fmt::Debug for World {
     }
 }
 
+impl From<Blueprint> for World {
+    /// Like [`World::new`], without a copy.
+    fn from(blueprint: Blueprint) -> Self {
+        let mut data = MjData::new(Box::new(blueprint.0));
+        data.set_const();
+        data.reset();
+        Self { data, fresh: false }
+    }
+}
+
+fn find(
+    model: &MjModel,
+    object: MjtObjBase,
+    kind: &'static str,
+    name: &str,
+) -> Result<usize, Error> {
+    model
+        .name_to_id(object, name)
+        .ok_or_else(|| Error::Unknown {
+            kind,
+            name: name.into(),
+        })
+}
+
+fn find_joint(model: &MjModel, name: &str) -> Result<Joint, Error> {
+    let id = find(model, MjtObjBase::mjOBJ_JOINT, "joint", name)?;
+    if !matches!(
+        model.jnt_type()[id],
+        MjtJoint::mjJNT_HINGE | MjtJoint::mjJNT_SLIDE
+    ) {
+        return Err(Error::Unknown {
+            kind: "hinge or slide",
+            name: name.into(),
+        });
+    }
+    Ok(Joint {
+        id,
+        position: model.jnt_qposadr()[id] as usize,
+        speed: model.jnt_dofadr()[id] as usize,
+    })
+}
+
 impl World {
     /// A world as described.
     ///
     /// If masses were changed in the [`Blueprint`], this works out anew what MuJoCo derives from them.
     pub fn new(blueprint: &Blueprint) -> Self {
-        let mut data = MjData::new(Box::new(blueprint.0.clone()));
-        data.set_const();
-        data.reset();
-        Self { data }
+        Self::from(blueprint.clone())
+    }
+
+    /// The description of this world as it is now, with all numbers that were changed in it.
+    pub fn blueprint(&self) -> Blueprint {
+        Blueprint(self.data.model().clone())
     }
 
     /// What MuJoCo itself knows, for everything that is not in here.
@@ -151,6 +216,7 @@ impl World {
 
     /// The same, to change it.
     pub fn mujoco_mut(&mut self) -> &mut MjData<Box<MjModel>> {
+        self.fresh = false;
         &mut self.data
     }
 
@@ -170,9 +236,16 @@ impl World {
     }
 
     /// Lets one step of time pass.
+    ///
+    /// It is faster right after [`refresh`](Self::refresh) or [`peek`](Self::peek), and does the same.
     pub fn step(&mut self) -> Result<(), Error> {
         let time = self.time();
-        self.data.step();
+        if std::mem::take(&mut self.fresh) {
+            // Places, contacts and speeds of bodies are known. What is missing are forces, and the step itself.
+            self.data.step2();
+        } else {
+            self.data.step();
+        }
         // MuJoCo itself would only write a warning to a file, and start over.
         let mut broken = false;
         for kind in [
@@ -198,6 +271,7 @@ impl World {
     /// [`peek`](Self::peek).
     pub fn refresh(&mut self) {
         self.data.forward();
+        self.fresh = true;
     }
 
     /// Like [`refresh`](Self::refresh), and also the accelerations of bodies. It does not change what the next step does.
@@ -206,16 +280,11 @@ impl World {
         self.data.forward();
         self.data.qacc_warmstart_mut().copy_from_slice(&start);
         self.data.rne_post_constraint();
+        self.fresh = true;
     }
 
     fn find(&self, object: MjtObjBase, kind: &'static str, name: &str) -> Result<usize, Error> {
-        self.data
-            .model()
-            .name_to_id(object, name)
-            .ok_or_else(|| Error::Unknown {
-                kind,
-                name: name.into(),
-            })
+        find(self.data.model(), object, kind, name)
     }
 
     /// The body with this name.
@@ -225,22 +294,7 @@ impl World {
 
     /// The hinge or slide with this name.
     pub fn joint(&self, name: &str) -> Result<Joint, Error> {
-        let id = self.find(MjtObjBase::mjOBJ_JOINT, "joint", name)?;
-        let model = self.data.model();
-        if !matches!(
-            model.jnt_type()[id],
-            MjtJoint::mjJNT_HINGE | MjtJoint::mjJNT_SLIDE
-        ) {
-            return Err(Error::Unknown {
-                kind: "hinge or slide",
-                name: name.into(),
-            });
-        }
-        Ok(Joint {
-            id,
-            position: model.jnt_qposadr()[id] as usize,
-            speed: model.jnt_dofadr()[id] as usize,
-        })
+        find_joint(self.data.model(), name)
     }
 
     /// The muscle or motor with this name.
@@ -253,6 +307,54 @@ impl World {
     pub fn sensor(&self, name: &str) -> Result<Sensor, Error> {
         let id = self.find(MjtObjBase::mjOBJ_SENSOR, "sensor", name)?;
         Ok(Sensor(self.data.model().sensor_adr()[id] as usize))
+    }
+
+    /// The marked place with this name.
+    pub fn site(&self, name: &str) -> Result<Site, Error> {
+        self.find(MjtObjBase::mjOBJ_SITE, "site", name).map(Site)
+    }
+
+    /// Puts all joints into a pose that the description has under this name, and gives them the speeds that belong to it.
+    pub fn pose(&mut self, name: &str) -> Result<(), Error> {
+        let key = self.find(MjtObjBase::mjOBJ_KEY, "pose", name)?;
+        let model = self.data.model();
+        let (angles, speeds) = (self.data.qpos().len(), self.data.qvel().len());
+        let position = model.key_qpos()[key * angles..][..angles].to_vec();
+        let speed = model.key_qvel()[key * speeds..][..speeds].to_vec();
+        self.data.qpos_mut().copy_from_slice(&position);
+        self.data.qvel_mut().copy_from_slice(&speed);
+        self.fresh = false;
+        Ok(())
+    }
+
+    /// How high the lowest corner of a mesh is, in m, for the thing with this name.
+    pub fn lowest(&self, name: &str) -> Result<f64, Error> {
+        let geom = self.find(MjtObjBase::mjOBJ_GEOM, "mesh", name)?;
+        let model = self.data.model();
+        let mesh = usize::try_from(model.geom_dataid()[geom]).map_err(|_| Error::Unknown {
+            kind: "mesh",
+            name: name.into(),
+        })?;
+        let (first, count) = (model.mesh_vertadr()[mesh], model.mesh_vertnum()[mesh]);
+        let turn = self.data.geom_xmat()[geom];
+        let lowest = model.mesh_vert()[first as usize..][..count as usize]
+            .iter()
+            .map(|corner| (0..3).map(|i| turn[6 + i] * f64::from(corner[i])).sum())
+            .fold(f64::INFINITY, f64::min);
+        Ok(self.data.geom_xpos()[geom][2] + lowest)
+    }
+
+    /// Where a marked place is, in m.
+    pub fn spot(&self, site: Site) -> [f64; 3] {
+        self.data.site_xpos()[site.0]
+    }
+
+    /// How fast the center of mass of a body moves, in m/s.
+    pub fn velocity(&self, body: Body) -> [f64; 3] {
+        let [_, _, _, x, y, z] = self
+            .data
+            .object_velocity(MjtObjBase::mjOBJ_BODY, body.0, false);
+        [x, y, z]
     }
 
     /// Where the origin of a body is, in m.
@@ -283,11 +385,13 @@ impl World {
     /// Puts a joint into a position by hand.
     pub fn set_position(&mut self, joint: Joint, position: f64) {
         self.data.qpos_mut()[joint.position] = position;
+        self.fresh = false;
     }
 
     /// Gives a joint a speed by hand.
     pub fn set_speed(&mut self, joint: Joint, speed: f64) {
         self.data.qvel_mut()[joint.speed] = speed;
+        self.fresh = false;
     }
 
     /// Where a hinge is, in m.
@@ -313,6 +417,26 @@ impl World {
     /// The force of a muscle or a motor, in N or N·m. Muscles pull, and that is negative.
     pub fn force(&self, actuator: Actuator) -> f64 {
         self.data.actuator_force()[actuator.0]
+    }
+
+    /// How active a muscle is, from 0 to 1. A motor is always at 0.
+    pub fn activation(&self, muscle: Actuator) -> f64 {
+        usize::try_from(self.data.model().actuator_actadr()[muscle.0])
+            .map_or(0.0, |address| self.data.act()[address])
+    }
+
+    /// Makes a muscle this active by hand. This does nothing to a motor.
+    pub fn set_activation(&mut self, muscle: Actuator, activation: f64) {
+        if let Ok(address) = usize::try_from(self.data.model().actuator_actadr()[muscle.0]) {
+            self.data.act_mut()[address] = activation;
+            self.fresh = false;
+        }
+    }
+
+    /// The numbers that say how strong an actuator is. For a motor, the first one is N·m for a command of 1. For a muscle, the third one is
+    /// how hard it can pull at most, in N.
+    pub(crate) fn gains(&self, actuator: Actuator) -> &[f64] {
+        &self.data.model().actuator_gainprm()[actuator.0]
     }
 
     /// What a sensor reads.
