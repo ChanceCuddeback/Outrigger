@@ -1,0 +1,52 @@
+# On its own, because it needs MuJoCo, which nothing that runs on a chip may link to.
+[workspace]
+
+[package]
+name = "outrigger-sim"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ChanceCuddeback/outrigger"
+description = "A simulated person with muscles and reflexes who wears an exoskeleton, with the physics engine MuJoCo. For computers."
+readme = "README.md"
+publish = false
+
+[features]
+# Downloads MuJoCo while building and links it in. It is a build of the people who make `mujoco-rs`, and not of MuJoCo's own.
+download = ["mujoco-rs/download-static-mujoco"]
+
+[dependencies]
+mujoco-rs = "=7.2.1"
+outrigger = { path = "../crates/outrigger" }
+thiserror = "2"
+trimline = { git = "https://github.com/ChanceCuddeback/Trimline", rev = "64d5e292ac6b3bb1325d2490795fc8156993ad14" }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unused_qualifications = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_precision_loss = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+many_single_char_names = "allow"
+similar_names = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+too_many_lines = "allow"
+use_self = "warn"
+redundant_clone = "warn"
+or_fun_call = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
