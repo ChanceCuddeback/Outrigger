@@ -6,7 +6,7 @@ use std::path::Path;
 use outrigger_sim::exo::{Exo, Off, Readings};
 use outrigger_sim::reflex::{Drive, LegSenses, Muscle, Senses};
 use outrigger_sim::sensors::Sensors;
-use outrigger_sim::walker::{Device, Numbers, Row, Settings, Walker, model};
+use outrigger_sim::walker::{Device, Numbers, Person, Row, Settings, Walker, model};
 use outrigger_sim::world::{Blueprint, Error};
 use outrigger_sim::{PerSide, Side};
 
@@ -51,8 +51,8 @@ fn walker(name: &str) -> Walker {
             },
         ),
     };
-    let blueprint = Blueprint::from_file(model()).unwrap();
-    Walker::new(&blueprint.into(), &Numbers::read(file).unwrap(), &settings).unwrap()
+    let person = Person::from(Blueprint::from_file(model()).unwrap());
+    Walker::new(&person, &Numbers::read(file).unwrap(), &settings).unwrap()
 }
 
 /// A recording: the names of its columns, and its rows.
@@ -409,16 +409,14 @@ fn the_nerves_can_be_told_to_do_something_else() {
 
 #[test]
 fn a_device_weighs_what_it_should() {
-    let blueprint = Blueprint::from_file(model()).unwrap();
+    let person = Person::from(Blueprint::from_file(model()).unwrap());
     let numbers = Numbers::read(home().join("walkers/tutorial.txt")).unwrap();
     let weight = |device| {
         let settings = Settings {
             device,
             ..Settings::default()
         };
-        Walker::new(&blueprint.into(), &numbers, &settings)
-            .unwrap()
-            .weight()
+        Walker::new(&person, &numbers, &settings).unwrap().weight()
     };
     let (light, heavy) = (Device::TUTORIAL, Device::default());
     // 0.75 + 0.25 + 0.5 kg on each leg, instead of 0.325 + 0.09 + 0.75 kg.
@@ -433,14 +431,14 @@ fn a_device_weighs_what_it_should() {
 #[test]
 fn a_seed_makes_a_walk_that_can_be_repeated() {
     let readings = |seed| {
-        let blueprint = Blueprint::from_file(model()).unwrap();
+        let person = Person::from(Blueprint::from_file(model()).unwrap());
         let numbers = Numbers::read(home().join("walkers/tutorial.txt")).unwrap();
         let settings = Settings {
             seed,
             ..Settings::default()
         };
         let mut exo = Sine::default();
-        let mut one = Walker::new(&blueprint.into(), &numbers, &settings).unwrap();
+        let mut one = Walker::new(&person, &numbers, &settings).unwrap();
         one.step(&mut exo).unwrap();
         exo.0
     };
@@ -489,7 +487,7 @@ fn numbers_survive_a_file_and_bad_files_do_not() {
 
 #[test]
 fn nonsense_is_an_error() {
-    let blueprint = Blueprint::from_file(model()).unwrap();
+    let person = Person::from(Blueprint::from_file(model()).unwrap());
     let numbers = Numbers::read(home().join("walkers/tutorial.txt")).unwrap();
     let mut broken = numbers;
     broken.0[60] = f64::NAN;
@@ -505,7 +503,7 @@ fn nonsense_is_an_error() {
         (&numbers, with(|s| s.device.motor = -1.0)),
         (&numbers, with(|s| s.device.delay = f64::INFINITY)),
     ] {
-        let made = Walker::new(&blueprint.into(), numbers, &settings);
+        let made = Walker::new(&person, numbers, &settings);
         assert!(matches!(made, Err(Error::Input(_))), "{settings:?}");
     }
     let mut one = walker("level");
@@ -521,8 +519,9 @@ fn breaking_down_is_a_fall() {
     let mut blueprint = Blueprint::from_file(model()).unwrap();
     // Joints that push themselves on, faster and faster.
     blueprint.model_mut().dof_damping_mut().fill(-1e6);
+    let person = Person::from(blueprint);
     let numbers = Numbers::read(home().join("walkers/tutorial.txt")).unwrap();
-    let make = || Walker::new(&blueprint.into(), &numbers, &Settings::default()).unwrap();
+    let make = || Walker::new(&person, &numbers, &Settings::default()).unwrap();
     let walk = make().walk(&mut Off, 1.0).unwrap();
     assert!(walk.fell.is_some());
     assert!(walk.speed.is_finite() && walk.effort.is_finite() && walk.calf.is_finite());
