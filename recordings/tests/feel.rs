@@ -117,6 +117,14 @@ fn only_tests_a_foot_in_the_air_softly_and_not_for_ever() {
         assert!(pair[1].0.abs() <= SETTINGS.size);
         // The motor may change by 1500 N·m/s.
         assert!((pair[1].0 - pair[0].0).abs() <= 1500.0 * DT as f32, "{i}");
+        // It begins within 40 ms, and not at once.
+        let flies = ((i + 1) % STEP) as f32 * DT as f32;
+        if flies < 0.03 {
+            assert!(
+                pair[1].0.abs() <= SETTINGS.size * (flies + 2.0 * DT as f32) / 0.04,
+                "{i}"
+            );
+        }
         // It fades within 30 ms after the landing.
         if (i + 1) % STEP > STEP / 2 + 15 {
             assert_eq!(pair[1].0, 0.0, "{i}");
@@ -280,4 +288,69 @@ fn is_seldom_wrong_about_itself() {
         far <= 5 && unsure <= 3 && fooled <= 5,
         "{far} {unsure} {fooled}"
     );
+}
+
+#[test]
+fn does_not_learn_from_the_landing() {
+    // The controller knows about a landing 20 ms late. Until then, the floor shakes the foot, together with the test.
+    let last = core::cell::Cell::new(0.0);
+    let floor = |reading: &mut Reading, i: usize| {
+        if (STEP / 2 - 10..STEP / 2).contains(&(i % STEP)) {
+            last.set(last.get() * -0.7 + 1.0);
+            reading.rate += last.get() * 4.0;
+            reading.motor = Some(last.get() * 20.0);
+        } else {
+            last.set(0.0);
+        }
+    };
+    let (clean, _) = walk(SETTINGS, 12, |_| FOOT, |_, _| {});
+    let (shaken, _) = walk(SETTINGS, 12, |_| FOOT, floor);
+    // The motor and the gyroscope only tell something else in the last moments, so nothing may be different.
+    assert_eq!(clean.found(), shaken.found());
+}
+
+#[test]
+fn only_believes_what_is_sure() {
+    for seed in 0..20 {
+        let settings = Settings {
+            table: 0.008,
+            least: 0.004,
+            seed,
+            ..SETTINGS
+        };
+        // A strong muscle, so that it takes longer to be sure.
+        let strong = Foot {
+            muscle: 4.0,
+            ..FOOT
+        };
+        let (_, moments) = walk(settings, 60, |_| strong, |_, _| {});
+        assert!(
+            moments
+                .iter()
+                .all(|(.., found)| !found.believed || found.unsure <= 0.12 * found.turns)
+        );
+    }
+}
+
+#[test]
+fn does_not_believe_a_mixture_of_two_shoes() {
+    // Somebody puts on boots after 8 steps. All swings together say about 0.033, which is wrong for both.
+    for seed in 0..30 {
+        let settings = Settings {
+            table: 0.008,
+            least: 0.004,
+            seed,
+            ..SETTINGS
+        };
+        let boots = |step| Foot {
+            turns: if step < 8 { 0.02 } else { 0.05 },
+            ..FOOT
+        };
+        let (feel, _) = walk(settings, 60, boots, |_, _| {});
+        let found = feel.found();
+        assert!(
+            !found.believed || (found.turns / 0.05 - 1.0).abs() < 0.2,
+            "{found:?}"
+        );
+    }
 }
