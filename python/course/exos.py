@@ -101,6 +101,10 @@ def rolling_for(run, fit, share=SHARE, harm=None, sees=False):
 # The least gap between ball and floor in m, the highest angle of the ankle in rad, and how long it keeps that in s. Chosen on the people that are not
 # in the tests, on stairs. With 25 mm, they fell as rarely, and with 40 mm, the foot landed harder.
 CLEARANCE = [0.03, 0.5, 5.0]
+# With a lidar on the shank: how much higher the toes go before a step up in rad, from which height on it counts and from which in full in m, how long it
+# keeps that in s, and where it begins to look in m in front of the ankle. The 20° were chosen on the people that are not in the tests. With 12°, a
+# weak lift did not get the toes over the first stair.
+LOOK = [0.35, 0.02, 0.05, 1.5, 0.12]
 
 
 def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=None, look=None):

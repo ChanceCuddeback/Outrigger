@@ -462,3 +462,63 @@ People 0 to 2 with drop foot, on stairs up that were not used to choose anything
 - A distance sensor that is stuck, blind or off by 1 cm made as many people fall as without this.
 - **MyoAssist:** it never lifted the toes higher before a fall. But the lift itself, without this, made healthy walkers fall in 4 of 18 walks of 40 s, and a push alone in none. They
   had learned to walk with a push only. An earlier check with 3 walks had missed that.
+
+### A small lidar that sees what is ahead
+
+`clearance` cannot help on the first stair. A lidar on the shank can: `look` in `Smooth` lifts the toes before a step up that it sees. December 30, 2026.
+
+**Sensors.** Numbers of the makers, unless it says *estimate*. The first three are of laser class 1, and it was not checked for the other two.
+
+| | ST VL53L9CX | ams-OSRAM TMF8829 | ST VL53L8CX | Benewake TF-Luna | SLAMTEC C1 (it turns) |
+| --- | --- | --- | --- | --- | --- |
+| Zones, view | 54 x 42 or 24 x 20, 55° x 42° | up to 48 x 32, 80° across | 8 x 8 or 4 x 4, 45° x 45° | 1, 2° | one line, all around |
+| Pictures per second | up to 100 | not found | 15 (8 x 8), 60 (4 x 4) | up to 250 | 10 |
+| Nearest, furthest | 5 cm, 8.8 m | 1 cm, 11 m | 2 cm, 4 m | 20 cm, 8 m | 5 cm |
+| Error below 1 m | < 8 mm | not found | ±12 mm or 5 % | ±60 mm | not found |
+| In daylight | 6 to 7 m in the sun, but then only from 45 cm on | not found | 1.1 m on grey at 5 klx, which is a cloudy day | not found | not found |
+| Size | 12.8 x 6.1 x 4.6 mm | 5.7 x 2.9 x 1.5 mm | 6.4 x 3.0 x 1.75 mm, a board with 0.7 g | 35 x 21 x 13 mm, < 5 g | 110 g |
+| Power | 145 mW (24 x 20) to 420 mW (100 pictures) | not found | 215 mW | 350 mW | 1.2 W |
+| Bus | I²C, I3C, MIPI | SPI, I3C | SPI, I²C | I²C, UART | UART |
+| Price | chip not found, trial board 75 to 100 $ | not found | board 30 $ | not checked | not checked |
+
+Sources: [VL53L9CX](https://www.st.com/resource/en/datasheet/vl53l9cx.pdf), [TMF8829](https://look.ams-osram.com/m/1e92e77b52993a7e/original/TMF8829-Time-of-flight-sensor.pdf),
+[VL53L8CX](https://www.st.com/resource/en/datasheet/vl53l8cx.pdf), [its board](https://www.pololu.com/product/3419/specs),
+[TF-Luna](https://files.waveshare.com/upload/c/c3/SJ-GU-TF-Luna_A05_Datasheet.pdf), [C1](https://files.waveshare.com/wiki/RPLIDAR-C1/SLAMTEC_rplidar_datasheet_C1_v1.0_en.pdf).
+The VL53L9CX fits best: enough zones to see a step, small, and little power. The VL53L8CX is the cheap one to try first.
+An ESP32-S3 has neither I3C nor MIPI, so it would read 24 x 20 zones over I²C. *Estimate:* 10 to 15 ms for each picture at 1 MHz.
+
+**Where it sits** (drop foot on stairs up, by casting rays). The foot lands two steps higher, about as high as a lidar on the shank.
+
+| Place | The step where the foot lands | The step before it | Own foot |
+| --- | --- | --- | --- |
+| Shank, 38 cm above the ankle, 45° down | only in the last 0.1 s, but on the first stair also 1.3 s before | the whole last 1.2 s | not in view |
+| The same, 60° down | the same | the same | in 90 % of the pictures |
+| Foot, on the toes | in the last 0.1 s | | no |
+| Belt | from 1.4 s before, with a short gap | from 1.8 to 0.4 s before | no |
+
+So a lidar on the shank says that there is a step up and how high, and not how much room the toes will have. That is enough. With the foot in view and its shape known, the
+angle of the ankle comes out to ±1° in each picture. That could check encoder and IMUs, but nothing uses it yet.
+
+**What it finds.** The simulated lidar has 24 x 20 zones, 30 pictures per second that come 34 ms late, 8 mm of noise and 5 % of zones without an answer. The board only uses its own
+sensors, and learns while the person stands how the lidar sits. It sees the first stair 1.3 s before the toes get there. On level ground, downhill and on stairs down, it saw
+no false step, and uphill for 2 % of the time.
+
+**What that changes.** People 0 to 2 with drop foot, stairs up. The 20° for the toes were chosen on people 3 to 5:
+
+| Errors | Falls: `clearance` only | With the lidar | Gap on the first stair | Ball lands |
+| --- | --- | --- | --- | --- |
+| None | 0 of 6 | 0 of 6 | 5 → 25 mm | 0.79 → 1.62 m/s |
+| Foot, slack and friction half way to their limits | 0 of 9 | 0 of 9 | 0 → 20 mm | 0.52 → 1.26 m/s |
+| The same at their limits | **8 of 12**, all on the first stair | **0 of 12** | 0 → 14 mm | 0.51 → 0.78 m/s |
+| All, drawn by chance | 2 of 48 | 0 of 48 | 6 → 24 mm | 0.82 → 1.60 m/s |
+
+- **The ball lands twice as hard** where the lift is strong enough, because the toes come from higher up. 20° is more than needed there.
+- On level ground, slopes, stairs down and stop and go, nothing changes. Before logs, the toes go higher, too. One walk of three people each.
+- **A worse sensor** (people 3 to 5, errors at the limits, 6 walks each, 3 falls without a lidar): with 15 pictures per second, 80 ms late, or with half of the zones blind and twice the noise,
+  nobody fell. With twice the noise, it saw false steps of 2 to 3 cm for 21 % of the time on level ground. 8 x 8 zones like those of a VL53L8CX also made nobody fall, but one gap was
+  0.3 mm. With pictures that come late, it saw steps of up to 15 cm uphill that are not there. A blind lidar is as good as none.
+- A wall, a box or the leg of a table can look like a step, and then the toes only go higher. It does not look for holes or steps down.
+- 60° down, its own toes look like a step for up to 73 % of the time on fast walks. The board would have to leave out the foot by the angle of the encoder first.
+
+**What is not simulated:** zones that see two distances at once and mix them, which happens at every edge, blur while the leg swings, sun, glass, water, shiny edges of stairs, dirt, and trousers. A lidar
+below the knee has to look past the trouser leg, so it has to sit outside of it.

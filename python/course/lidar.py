@@ -19,7 +19,7 @@ from course.walk import DT
 # knee for the thigh, and the hip for the belt.
 MOUNTS = {
     "shank": ("shank", 0.07, 0.30),  # on the cuff of the device
-    "shank, high": ("shank", 0.07, 0.38),
+    "shank, high": ("shank", 0.07, 0.38),  # below the knee, on a strap or a stalk of 8 cm
     "foot": ("foot", 0.16, 0.02),  # on top of the toes
     "thigh": ("thigh", 0.09, 0.15),
     "belt": ("trunk", 0.14, 0.05),
@@ -28,7 +28,7 @@ MOUNTS = {
 
 @dataclasses.dataclass(frozen=True)
 class Lidar:
-    mount: str = "shank"
+    mount: str = "shank, high"
     down: float = np.radians(45)  # rad that the middle of its view points below straight ahead, with an upright leg
     tall: float = np.radians(55)  # rad, how much it sees from top to bottom
     wide: float = np.radians(42)

@@ -4,10 +4,11 @@ import unittest
 
 import numpy as np
 
-from checks.draws import RANGES, Draw, put_on
+from checks.draws import RANGES, Draw, nominal, put_on
 from course import drop, terrain
-from course.exos import CLEARANCE, SHARE, reactive, rolling_for, smooth_for
+from course.exos import CLEARANCE, LOOK, SHARE, reactive, rolling_for, smooth_for
 from course.fit import check
+from course.lidar import Eye, Lidar
 from course.people import PEOPLE, fit, run
 from course.person import GRAVITY, SIDES, Exo
 from course.walk import STAND, Run, column
@@ -140,6 +141,35 @@ class Walks(unittest.TestCase):
         self.assertIsNotNone(falls[True])
         self.assertIsNone(falls[False])
         self.assertGreater(devices["r"].raised, 0.02)
+
+    def test_a_lidar_sees_the_first_stair_in_time(self):
+        # All of the three worst errors at their limits. Without a view ahead, the toes catch on the first stair.
+        errors = tuple({"foot": -1.0, "slack": 1.0, "drag": 1.0}.get(name, 0.0) for name in RANGES)
+        falls = {}
+        for look in (None, LOOK):
+            walk, _ = put_on(Draw("stairs up", 0, True, errors, 95000), self.known, clearance=CLEARANCE, look=look, lidar=Lidar() if look else None)
+            falls[look is None] = walk.go()[1]
+        self.assertLess(falls[True], 7)
+        self.assertIsNone(falls[False])
+
+    def test_a_lidar_sees_no_steps_on_level_ground(self):
+        walk, devices = put_on(nominal("level", 0), self.known, clearance=CLEARANCE, look=LOOK, lidar=Lidar())
+        rises, inner = [], walk.controllers["r"]
+        walk.controllers["r"] = lambda *senses: (inner(*senses), rises.append(devices["r"].rise))[0]
+        walk.go()
+        self.assertLess(max(rises[1000:]), LOOK[1])
+
+    def test_the_lidar_hits_what_is_there(self):
+        # On paper: from a height of h, a ray that points down by an angle meets the floor after h / sin(angle).
+        walk = run("level", 0)
+        eye = Eye(walk, "r", Lidar(noise=0.0, error=0.0, misses=0.0))
+        body = walk.data.body(eye.part)
+        height = (body.xpos + body.xmat.reshape(3, 3) @ eye.place)[2]
+        far, _ = eye.cast(walk.data)
+        down = -(eye.ways @ body.xmat.reshape(3, 3).T)[:, 2]
+        seen = (far > 0) & (down > 0.4)
+        self.assertGreater(seen.sum(), 50)
+        np.testing.assert_allclose(far[seen], height / down[seen], atol=1e-6)
 
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)
