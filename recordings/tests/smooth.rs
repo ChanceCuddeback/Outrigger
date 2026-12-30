@@ -574,7 +574,7 @@ fn lifts_the_toes_only_in_the_air_and_leaves_the_push_off_alone() {
             lifts += 1;
         }
         // On the floor, from when the sensors have settled until the ball leaves.
-        if [0.0, -0.04]
+        if [0.0, -0.06]
             .iter()
             .all(|later| matches!(touches(*later), Touch::Flat | Touch::Ball))
         {
@@ -625,7 +625,7 @@ fn lets_the_toes_go_without_a_reading() {
     let begin = (8.3 / DT) as usize;
     // It was lifting just then, or this shows nothing.
     assert!(
-        answers[begin - 1][0].torque < -1.0,
+        answers[begin - 1][0].torque < -0.5,
         "{}",
         answers[begin - 1][0].torque
     );

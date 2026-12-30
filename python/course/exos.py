@@ -124,7 +124,7 @@ def smooth(settings, foot, hinges, distances, harm=None, lift=None):
     return {side: controller(side) for side in SIDES}, devices
 
 
-def lift_for(run, share=1.0, neutral=0.0, returns=0.15, most=12.0):
+def lift_for(run, share=1.0, neutral=0.087, returns=0.15, most=12.0):
     """What holds up the toes of a person of `course`. The weight of the foot is from Winter's tables, and that of the plate is weighed."""
     body, exo = run.body, run.exo
     kg = 0.0145 * body.mass + exo.plate

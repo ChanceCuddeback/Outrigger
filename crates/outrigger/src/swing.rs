@@ -3,7 +3,8 @@
 //! The muscle on the shin does that. If it is weak, the toes hang down. That is called drop foot: the toes catch on the floor or on a stair,
 //! and the foot slaps down after the heel. [`Lift`] says which torque a healthy shin gives, from three things that are known from mechanics:
 //!
-//! 1. The **weight** of the foot, times how far its middle is in front of the ankle.
+//! 1. The **weight** of the foot, times how far its middle is in front of the ankle. While the leg swings, the ankle speeds up and slows down,
+//!    and that pulls on the foot, too, often harder than gravity. The accelerometer on the foot feels both together.
 //! 2. A **spring** that brings the toes back to a neutral angle. It gets its stiffness from how heavy the foot is to turn, and from the time
 //!    that it has: after the push-off, the toes point down by about 20°, and have to be up again when the foot swings past the other leg.
 //! 3. A **damper**, just strong enough that the foot does not swing back and forth.
@@ -27,7 +28,7 @@
 //!
 //! - It does not know why the toes point down. Somebody who goes down stairs with the toes first has to push against it with the calf.
 //! - Neutral is one angle for every ground. On stairs, healthy people lift the toes further.
-//! - It only knows the weight of the foot at rest. While the leg swings, the foot also gets pulled along, and the spring has to do that.
+//! - The accelerometer does not sit exactly at the middle of the foot. So it also feels a part of how the foot itself turns.
 
 use trimline::{imu::GRAVITY, nalgebra::ComplexField};
 
@@ -87,10 +88,12 @@ impl Lift {
     /// The torque that lifts the toes, in N·m, for a foot in the air. It is never negative.
     ///
     /// `tilt` is how far the toes point up from level, `angle` that of the ankle, both in rad, and `rate` how fast the ankle turns, in rad/s.
-    /// Toes up is positive. It gives 0 for numbers that make no sense, in the readings or in the settings.
+    /// Toes up is positive. `push` is what pushes the foot forward and up in the room, without gravity, in m/s², see
+    /// [`foot_push`](crate::ankle::JointAngle::foot_push). It gives 0 for numbers that make no sense, in the readings or in the settings.
     #[must_use]
-    pub fn torque(&self, tilt: f32, angle: f32, rate: f32) -> f32 {
-        if !(self.sane() && [tilt, angle, rate].iter().all(ComplexField::is_finite)) {
+    pub fn torque(&self, tilt: f32, angle: f32, rate: f32, push: [f32; 2]) -> f32 {
+        let readings = [tilt, angle, rate, push[0], push[1]];
+        if !(self.sane() && readings.iter().all(ComplexField::is_finite)) {
             return 0.0;
         }
         let hangs = (self.neutral - angle) / SOFT;
@@ -100,7 +103,9 @@ impl Lift {
 
         let (sin, cos) = ComplexField::sin_cos(tilt);
         let [ahead, above] = self.middle;
-        let weight = self.kg * GRAVITY as f32 * (ahead * cos - above * sin);
+        // Where the middle of the foot is, in the room, and what it takes to carry it along there.
+        let (front, over) = (ahead * cos - above * sin, ahead * sin + above * cos);
+        let weight = self.kg * (front * (GRAVITY as f32 + push[1]) - over * push[0]);
         let quick = SETTLED / self.returns;
         let (spring, damper) = (self.turns * quick * quick, 2.0 * self.turns * quick);
         let wanted = part * (weight - damper * rate) + spring * below;

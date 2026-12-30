@@ -123,6 +123,8 @@ struct State {
     load: f32,
     /// How far the ball is in the air, from 0 to 1.
     air: f32,
+    /// What pushes the foot forward and up lately, without gravity, in m/s².
+    pushed: [f32; 2],
     /// How far the shank leans on average, and how much it has moved lately, in rad.
     leaned: f32,
     moved: f32,
@@ -163,6 +165,8 @@ const TIPTOE: f32 = 0.15;
 const LEAVES: f32 = 0.2;
 /// How long the weight takes to go over, in s.
 const SHIFTS: f32 = 0.03;
+/// Over how long it takes the average of what pushes the foot, in s, so that the jolt of a landing does not shake the motor.
+const JOLTS: f32 = 0.01;
 /// A foot that holds less than this does not count, so that nothing is divided by 0.
 const LEAST: f32 = 0.02;
 /// If the shank has moved less than the first, in rad, it does not help. From the second on, it helps in full. It remembers that for so
@@ -198,6 +202,7 @@ impl State {
         ground: 0.0,
         load: 0.5,
         air: 0.0,
+        pushed: [0.0; 2],
         leaned: 0.0,
         moved: 0.0,
         motor: None,
@@ -347,6 +352,10 @@ impl Smooth {
             snug,
             ..
         } = self.settings;
+        let push = self
+            .ankle
+            .foot_push(&senses.imus[0])
+            .filter(|push| push.iter().all(ComplexField::is_finite));
         let state = &mut self.state;
         let tilt = ankle.angle + ankle.shank_tilt;
         // The encoder knows the ankle better than two IMUs, and the foot is calm more often than the shank.
@@ -379,8 +388,12 @@ impl Smooth {
         state.moved =
             (state.moved * (1.0 - new(seconds, REMEMBERS))).max((lean - state.leaned).abs());
         let help = 1.0 - fades(state.moved, MOVES);
+        let push = push.unwrap_or_default();
+        for (pushed, push) in state.pushed.iter_mut().zip(push) {
+            *pushed += (push - *pushed) * new(seconds, JOLTS);
+        }
         state.air += (1.0 - contact - state.air) * new(seconds, SHIFTS);
-        let lift = state.air * self.lift.torque(tilt, bend, ankle.rate);
+        let lift = state.air * self.lift.torque(tilt, bend, ankle.rate, state.pushed);
         let wanted = trust * help * ((share * needs).max(snug * state.load) - lift);
         state.torque = self.guard.step(&Some(wanted), time)?;
         Some(Answer {
