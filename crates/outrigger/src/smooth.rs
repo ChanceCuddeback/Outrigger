@@ -1,0 +1,494 @@
+//! A controller without states or phases: one smooth formula, from IMUs on foot and shank, the encoder of the motor, and a distance sensor.
+//!
+//! It does the same as [`rolling`](crate::rolling), but never decides that a foot is in the air, on its heel, flat or on its ball. In each
+//! moment, the torque of the motor is
+//!
+//! ```text
+//! share × trust × weight × load × push point
+//! ```
+//!
+//! - **Contact** goes from 0 to 1. It is 1 while the ball of the foot is within some mm of the floor, and falls to 0 as the distance grows.
+//! - **Load** says how much of the weight this foot carries, from 0 to 1. Both devices tell each other what their foot holds, and share the
+//!   weight in that proportion. A foot holds less as its heel comes up, because it is about to leave.
+//! - The **push point** is where the floor pushes, in m in front of the ankle. It rolls forward as the shank leans, like the
+//!   [`arc`](crate::footing::arc) of a wheel, and as the heel comes up. It levels off at the heel and at the ball.
+//! - **Trust** goes from 0 to 1. It falls as the sensors begin to contradict each other, and comes back after some seconds without that.
+//!
+//! With [`lifting`](Smooth::lifting), it also holds up the toes, as far as the foot is in the air, with the same trust. That torque is negative.
+//!
+//! All of these change smoothly, so the motor has nothing to jump to. What it remembers are averages of the last moments, and the errors of
+//! the gyroscopes.
+//!
+//! # The distance sensor
+//!
+//! It is **required**. It sits beside the ball of the foot, and looks straight down along the foot. While the ball is on the floor, it always
+//! reads the same, even if the heel is up. The place of the ball is not learned: it is where you put the sensor.
+//!
+//! If it moves on the shoe, or the sole wears down, it finds the floor again within some steps: a foot that lies still while the shank tips
+//! forward over it is on the floor, and the IMUs know that without it. If it has moved by 3 cm, it hangs loose, and the device lets go.
+//!
+//! If it reads nothing for 60 ms, the foot counts as in the air. After half a second, the device lets go and tells the other one.
+//!
+//! # When it does not push
+//!
+//! - A reading is missing. That is the one thing that lets go at once.
+//! - Encoder and gyroscopes disagree about how the ankle moves, or the ground seems steeper than 20°.
+//! - The distance sensor says that the foot is on the floor while the leg swings forward, again and again. Then it is stuck or dirty.
+//! - The other device is silent for half a second.
+//! - Nothing has moved for a second or so. It cannot tell somebody who sits from somebody who stands.
+//!
+//! # What does not work
+//!
+//! - If the distance sensor suddenly moves by more than 3 cm away from the floor, it takes some steps to notice. Until then, the foot always
+//!   seems to be in the air. Let the person stand again to learn 0 anew.
+//! - **It only believes that the feet carry the person.** If hands on a railing or a chair do, it pushes too hard for the ankle.
+//! - It does not notice a foot that is only on its heel. The ankle has little to do then, but the other device also learns it late.
+//! - It takes the force to be the weight. If somebody lands hard or pushes off, the real force is larger.
+//! - Something between ball and floor, such as tall grass, looks like the floor. A soft floor looks as if the foot sank into it.
+//! - It needs one device on each leg.
+
+use trimline::{
+    imu::{GRAVITY, Imu},
+    nalgebra::ComplexField,
+    skeg::{Controller, Elapsed},
+};
+
+use crate::{
+    ankle::{Ankle, Hinge, JointAngle},
+    limits::{Guard, Limits},
+    swing::Lift,
+};
+
+/// What belongs to the person and to what they want.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    /// The weight of the person with everything they carry, in kg.
+    pub kg: f32,
+    /// How long the leg is from the hip to the floor, in m. It is about 0.53 times the height of the person.
+    pub leg: f32,
+    /// How far the heel is in front of the ankle, in m. It is behind, so this is negative.
+    pub heel: f32,
+    /// How far the ball is in front of the ankle, with the distance sensor beside it, in m.
+    pub ball: f32,
+    /// How far the ankle is above the sole, in m.
+    pub height: f32,
+    /// Which part of the torque the motor takes, from 0 to 0.5.
+    pub share: f32,
+    /// This much it pushes at least while the foot carries, in N·m, so that the cuff has no slack when it matters.
+    pub snug: f32,
+}
+
+/// What the sensors of one leg read at one moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Senses {
+    /// On foot and shank.
+    pub imus: [Imu<f32>; 2],
+    /// The angle of the ankle by the motor, in rad. Toes up is positive. It does not matter where 0 is.
+    pub encoder: f32,
+    /// What the distance sensor reads, in m. `None` if it sees nothing. If it is slower than this controller, give the last reading again.
+    pub distance: Option<f32>,
+    /// How much the other foot [holds](Answer::hold), from the last answer of its own device. `None` if that is silent or does not know.
+    pub other: Option<f32>,
+}
+
+/// What comes out, and why.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Answer {
+    /// What the motor has to do, in N·m. Positive pushes the toes down, and negative lifts them.
+    pub torque: f32,
+    /// What the ankle has to hold, calf and motor together, in N·m, if the feet carry the person. `None` without good readings.
+    pub needs: Option<f32>,
+    /// How much this foot is on the floor to stay, from 0 to 1. The other device needs that. `None` without good readings.
+    pub hold: Option<f32>,
+    /// How far it trusts its sensors, from 0 to 1.
+    pub trust: f32,
+}
+
+/// The controller for one ankle. See the [module docs](self).
+#[derive(Clone, Copy, Debug)]
+pub struct Smooth {
+    settings: Settings,
+    lift: Lift,
+    ankle: JointAngle,
+    guard: Guard,
+    /// The last readings of the encoder in rad and of the distance sensor in m, and those while standing.
+    last: (Option<f32>, Option<f32>),
+    zero: Option<(f32, f32)>,
+    /// How far the distance sensor has moved since, in m.
+    shift: f32,
+    state: State,
+}
+
+/// What changes from moment to moment. None of it is a decision.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct State {
+    /// For how long the distance sensor has seen nothing, in s.
+    blind: f32,
+    /// The tilt of the ground, in rad.
+    ground: f32,
+    /// Which share of the weight this foot carries, from 0 to 1.
+    load: f32,
+    /// How far the ball is in the air, from 0 to 1.
+    air: f32,
+    /// What pushes the foot forward and up lately, without gravity, in m/s².
+    pushed: [f32; 2],
+    /// How far the shank leans on average, and how much it has moved lately, in rad.
+    leaned: f32,
+    moved: f32,
+    /// The last angle by the encoder, how far encoder and gyroscopes have moved apart lately, and how far encoder and IMUs are apart on
+    /// average, in rad.
+    motor: Option<f32>,
+    drift: f32,
+    apart: f32,
+    /// How much of the time the foot seemed to be on the floor while the leg swung forward, lately.
+    stuck: f32,
+    /// How much of the time the foot seemed to be in the air while it stood by the IMUs, lately.
+    lost: f32,
+    /// The worst contradiction lately: 1 is as much as it may be. See [`Smooth::doubt`].
+    doubt: f32,
+    torque: f32,
+}
+
+/// More would leave the calf less than the motor does.
+const LARGEST_SHARE: f32 = 0.5;
+/// The radius of the wheel under the shank, for each m of the leg. For walking people it is 0.3 (Hansen, Childress and Knox, 2004).
+const RADIUS: f32 = 0.3;
+/// Where the floor pushes while the shank is upright and the foot flat, in m in front of the ankle. It differs by some cm between people.
+const OFFSET: f32 = 0.04;
+/// How far the push moves on as the heel comes up, in m for each rad. So it is at the ball when the heel is up by about 14°.
+const LIFTS: f32 = 0.4;
+/// The ball is on the floor up to the first distance, in m, and in the air from the second one on. The first is 3 times the noise.
+const NEAR: (f32, f32) = (0.006, 0.018);
+/// If the distance sensor sees nothing for the first time, in s, the foot begins to count as in the air, and after the second, it does.
+const BLIND: (f32, f32) = (0.03, 0.06);
+/// After this time without any reading, in s, it lets go.
+const LOST: f32 = 0.5;
+/// The leg swings if the shank turns back over the foot faster than this, in rad/s. On the floor, it leans forward, or turns slowly.
+const SWINGS: (f32, f32) = (2.0, 4.0);
+/// A foot that turns slower than this, in rad/s, shows the tilt of the ground, within so long, in s.
+const LIES: (f32, f32) = (0.12, 0.38);
+const GROUND: f32 = 0.05;
+/// But if the heel seems to be up by this angle, in rad, that counts only half as much. A smaller one makes it slow on a new slope.
+const TIPTOE: f32 = 0.15;
+/// A foot that lies still is on the floor if the shank tips forward faster than the first, in rad/s, and surely from the second one on.
+const TIPS: (f32, f32) = (0.3, 0.8);
+/// After so much time like this, in s, most of the way to the new floor is learned. That takes about 5 steps.
+const MOUNTS: f32 = 0.5;
+/// If the floor seems further off than the first, in m, it begins to count less, and from the second on, not at all. Then somebody rather
+/// holds the foot in the air while the body tips forward.
+const STRAYS: (f32, f32) = (0.02, 0.035);
+/// If the sensor has moved this far, in m, it hangs loose.
+const FAR: f32 = 0.03;
+/// If the heel is up by this angle, in rad, the foot holds half as much.
+const LEAVES: f32 = 0.2;
+/// How long the weight takes to go over, in s.
+const SHIFTS: f32 = 0.03;
+/// Over how long it takes the average of what pushes the foot, in s, so that the jolt of a landing does not shake the motor.
+const JOLTS: f32 = 0.01;
+/// A foot that holds less than this does not count, so that nothing is divided by 0.
+const LEAST: f32 = 0.02;
+/// If the shank has moved less than the first, in rad, it does not help. From the second on, it helps in full. It remembers that for so
+/// long, in s.
+const MOVES: (f32, f32) = (0.035, 0.105);
+const REMEMBERS: f32 = 0.7;
+/// How far encoder and gyroscopes may move apart, in rad, and more for each N·m of the motor, because the cuff gives. So much of the past
+/// counts, in s. In healthy walks of simulated people, it was up to 0.15.
+const BEND: (f32, f32) = (0.22, 0.006);
+const LATELY: f32 = 2.0;
+/// How far encoder and IMUs may be apart on average, in rad. In healthy walks, it was up to 0.36, because the tilt of the shank's IMU drifts
+/// by up to 20° while somebody walks. The torque does not need that tilt, only how fast the shank turns.
+const APART: f32 = 0.55;
+/// How steep the ground may seem, in rad.
+const STEEP: f32 = 0.35;
+/// For which share of the time the foot may seem to be on the floor while the leg swings, on average.
+const STUCK: f32 = 0.08;
+/// For which share of the time the foot may stand by the IMUs while the distance sensor sees it in the air, on average over so long, in s.
+/// Somebody who tips forward with one foot held in the air looks like that for about half a second, and that has to be fine.
+const LOST_FLOOR: f32 = 0.1;
+const WATCHES: f32 = 8.0;
+/// So long the other device may be silent, in s.
+const SILENT: f32 = 0.5;
+/// With this much doubt, it begins to trust less, and with the second, it does not trust at all.
+const DOUBTS: (f32, f32) = (0.65, 1.0);
+/// More doubt than this does not count, and a reading that is missing counts as much. From there, it takes 3 to 5 s until the trust is
+/// back.
+const MOST_DOUBT: f32 = 2.0;
+/// How long it remembers a doubt, in s.
+const FORGIVES: f32 = 4.0;
+/// After a longer gap than this, in s, it starts anew.
+const LONGEST_GAP: f32 = 0.1;
+
+impl State {
+    const START: Self = Self {
+        blind: 0.0,
+        ground: 0.0,
+        load: 0.5,
+        air: 0.0,
+        pushed: [0.0; 2],
+        leaned: 0.0,
+        moved: 0.0,
+        motor: None,
+        drift: 0.0,
+        apart: 0.0,
+        stuck: 0.0,
+        lost: 0.0,
+        doubt: DOUBTS.1,
+        torque: 0.0,
+    };
+}
+
+/// 1 up to the first number, 0 from the second one on, and smooth in between.
+fn fades(x: f32, (from, to): (f32, f32)) -> f32 {
+    let left = ((to - x) / (to - from)).clamp(0.0, 1.0);
+    left * left * (3.0 - 2.0 * left)
+}
+
+/// The share of a new value in an average over the last `memory` s.
+fn new(seconds: f32, memory: f32) -> f32 {
+    seconds / (seconds + memory)
+}
+
+/// How surely the foot stands, from 0 to 1, by the IMUs alone: it lies still while the shank tips forward over it.
+fn stands(ankle: &Ankle) -> f32 {
+    let [foot, shank] = ankle.turning;
+    fades(foot.abs(), LIES) * (1.0 - fades(-shank, TIPS))
+}
+
+/// Where the floor pushes, in m in front of the ankle, if the shank leans forward by `lean` and the heel is up by `up`, in rad. If the toes
+/// are up, `up` is negative.
+#[must_use]
+pub fn push_point(settings: &Settings, lean: f32, up: f32) -> f32 {
+    let Settings {
+        leg,
+        heel,
+        ball,
+        height,
+        ..
+    } = *settings;
+    let (middle, half) = (heel.midpoint(ball), (ball - heel) / 2.0);
+    let wheel = OFFSET + (RADIUS * leg - height) * ComplexField::sin(lean) + LIFTS * up;
+    middle + half * ComplexField::tanh((wheel - middle) / half)
+}
+
+impl Smooth {
+    /// With settings that make no sense, such as NaN or negative ones, it never pushes.
+    #[must_use]
+    pub fn new(hinge: Hinge, settings: Settings, limits: Limits) -> Self {
+        let Settings {
+            kg,
+            leg,
+            heel,
+            ball,
+            height,
+            share,
+            snug,
+        } = settings;
+        let sane = [kg, leg, height, share, snug, ball - heel]
+            .iter()
+            .all(|number| number.is_finite() && *number >= 0.0)
+            && ball > heel;
+        Self {
+            settings: Settings {
+                share: share.min(LARGEST_SHARE),
+                ..settings
+            },
+            lift: Lift::NONE,
+            ankle: JointAngle::new(hinge),
+            guard: Guard::new(if sane {
+                limits
+            } else {
+                Limits {
+                    strongest: 0.0,
+                    ..limits
+                }
+            }),
+            last: (None, None),
+            zero: None,
+            shift: 0.0,
+            state: State::START,
+        }
+    }
+
+    /// The same, but it also holds the toes up while the ball of the foot is in the air. See [`swing`](crate::swing).
+    #[must_use]
+    pub const fn lifting(mut self, lift: Lift) -> Self {
+        self.lift = lift;
+        self
+    }
+
+    /// Learns where 0 is, from a person who stands upright and still, with straight knees, on level ground. `false` if there was no good
+    /// reading of every sensor yet.
+    ///
+    /// Before this, it does not push. After it, it begins softly within a second or so.
+    pub fn stand(&mut self) -> bool {
+        let (Some(encoder), Some(distance)) = self.last else {
+            return false;
+        };
+        if !self.ankle.stand() {
+            return false;
+        }
+        self.zero = Some((encoder, distance));
+        self.shift = 0.0;
+        self.state = State::START;
+        true
+    }
+
+    /// How far the distance sensor has moved away from the floor since the person stood, as learned, in m.
+    #[must_use]
+    pub const fn shift(&self) -> f32 {
+        self.shift
+    }
+
+    /// Uses one reading. `None` only if the time makes no sense, such as NaN. Then nothing is remembered.
+    pub fn step(&mut self, senses: &Senses, time: Elapsed<f32>) -> Option<Answer> {
+        if !time.is_valid() {
+            return None;
+        }
+        let seconds = time.since_last;
+        if seconds > LONGEST_GAP {
+            self.state = State::START;
+        }
+        let ankle = self.ankle.step(&senses.imus, time);
+        let encoder = Some(senses.encoder).filter(ComplexField::is_finite);
+        let distance = senses
+            .distance
+            .filter(|distance| distance.is_finite() && *distance > 0.0);
+        self.last = (encoder.or(self.last.0), distance.or(self.last.1));
+        self.state.blind = if distance.is_some() {
+            0.0
+        } else {
+            self.state.blind + seconds
+        };
+        let known = ankle
+            .zip(encoder)
+            .zip(self.zero.zip(self.last.1))
+            .filter(|_| self.state.blind < LOST);
+        let Some(((ankle, encoder), ((zero, floor), distance))) = known else {
+            // The one thing that is not smooth. Without readings, there is nothing to go by.
+            self.state.doubt = MOST_DOUBT;
+            self.state.motor = None;
+            self.state.torque = self.guard.step(&None, time)?;
+            return Some(Answer {
+                torque: self.state.torque,
+                needs: None,
+                hold: None,
+                trust: 0.0,
+            });
+        };
+        let bend = encoder - zero;
+        self.find_floor(&ankle, distance - floor, seconds);
+        let near = fades(distance - floor - self.shift, NEAR) * fades(self.state.blind, BLIND);
+        let trust = fades(
+            self.doubt(&ankle, bend, near, senses.other, seconds),
+            DOUBTS,
+        );
+
+        let Settings {
+            kg,
+            height,
+            share,
+            snug,
+            ..
+        } = self.settings;
+        let push = self
+            .ankle
+            .foot_push(&senses.imus[0])
+            .filter(|push| push.iter().all(ComplexField::is_finite));
+        let state = &mut self.state;
+        let tilt = ankle.angle + ankle.shank_tilt;
+        // The encoder knows the ankle better than two IMUs, and the foot is calm more often than the shank.
+        let lean = bend - tilt;
+        let contact = near * fades(ankle.turning[1], SWINGS);
+        // Somebody may pause with the heel up. That is no new ground, so it counts less the further the heel is up.
+        let doubtful = (state.ground - tilt).max(0.0) / TIPTOE;
+        state.ground += (tilt - state.ground)
+            * new(seconds, GROUND)
+            * near
+            * fades(ankle.turning[0].abs(), LIES)
+            / (1.0 + doubtful * doubtful);
+        let up = state.ground - tilt;
+
+        let leaves = up.max(0.0) / LEAVES;
+        let hold = contact / (1.0 + leaves * leaves);
+        // If the other device is silent, half of the weight is a safe guess while the trust goes.
+        let other = senses
+            .other
+            .filter(ComplexField::is_finite)
+            .map_or(1.0, |other| other.clamp(0.0, 1.0));
+        let goal = contact * hold / (hold + other + LEAST);
+        state.load += (goal - state.load) * new(seconds, SHIFTS);
+
+        let (sin, cos) = ComplexField::sin_cos(tilt);
+        let lever = push_point(&self.settings, lean, up) * cos + height * sin;
+        let needs = kg * GRAVITY as f32 * state.load * lever;
+
+        state.leaned += (lean - state.leaned) * new(seconds, REMEMBERS);
+        state.moved =
+            (state.moved * (1.0 - new(seconds, REMEMBERS))).max((lean - state.leaned).abs());
+        let help = 1.0 - fades(state.moved, MOVES);
+        let push = push.unwrap_or_default();
+        for (pushed, push) in state.pushed.iter_mut().zip(push) {
+            *pushed += (push - *pushed) * new(seconds, JOLTS);
+        }
+        // While the sensor is blind, the foot may stand, and a lift would work against the push-off.
+        let sees = fades(state.blind, BLIND);
+        state.air += (sees - contact - state.air) * new(seconds, SHIFTS);
+        let lift = state.air * self.lift.torque(tilt, bend, ankle.rate, state.pushed);
+        let wanted = trust * help * ((share * needs).max(snug * state.load) - lift);
+        state.torque = self.guard.step(&Some(wanted), time)?;
+        Some(Answer {
+            torque: state.torque,
+            needs: Some(needs),
+            hold: Some(hold),
+            trust,
+        })
+    }
+
+    /// Learns where the floor is for the distance sensor, in case it has moved on the shoe. `gap` is what it reads more than while standing, in m.
+    ///
+    /// If the foot lies still while the shank tips forward over it, the foot is on the floor. The IMUs know that on their own.
+    fn find_floor(&mut self, ankle: &Ankle, gap: f32, seconds: f32) {
+        let stands = stands(ankle);
+        let error = gap - self.shift;
+        let fresh = if self.state.blind > 0.0 { 0.0 } else { 1.0 };
+        self.shift += error * fresh * stands * fades(error.abs(), STRAYS) * new(seconds, MOUNTS);
+    }
+
+    /// The worst contradiction lately. Each kind is compared to how large it may be, so 1 is too much, and it fades within some s.
+    fn doubt(
+        &mut self,
+        ankle: &Ankle,
+        bend: f32,
+        near: f32,
+        other: Option<f32>,
+        seconds: f32,
+    ) -> f32 {
+        let state = &mut self.state;
+        let turned = state
+            .motor
+            .map_or(0.0, |last| bend - last - ankle.rate * seconds);
+        state.motor = Some(bend);
+        let share = new(seconds, LATELY);
+        state.drift = (state.drift + turned) * (1.0 - share);
+        state.apart += (bend - ankle.angle - state.apart) * share;
+        let odd = near * (1.0 - fades(ankle.turning[1], SWINGS));
+        state.stuck += (odd - state.stuck) * share;
+        state.lost += (stands(ankle) * (1.0 - near) - state.lost) * new(seconds, WATCHES);
+        let most = BEND.0 + BEND.1 * state.torque.abs();
+        let now = (state.drift / most)
+            .abs()
+            .max((state.apart / APART).abs())
+            .max((state.ground / STEEP).abs())
+            .max(state.stuck / STUCK)
+            .max(state.lost / LOST_FLOOR)
+            .max(self.shift.abs() / FAR);
+        let silent = if other.is_some_and(f32::is_finite) {
+            0.0
+        } else {
+            seconds / SILENT
+        };
+        let kept = state.doubt * (1.0 - new(seconds, FORGIVES)) + silent;
+        state.doubt = kept.max(now).min(MOST_DOUBT);
+        state.doubt
+    }
+}

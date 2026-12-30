@@ -18,6 +18,7 @@ python -m unittest test_module test_course
 | Command | What it does | How long on two cores |
 | --- | --- | --- |
 | `python -m course.compare` | Three people on eight grounds, with each controller | 20 minutes |
+| `python -m course.drop` | Healthy people and drop foot, with and without a motor that lifts the toes | 10 minutes |
 | `python -m course.broken` | Breaks one sensor after another | 5 minutes |
 | `python -m course.learn` | Learns the correction of the torque from three other people | 10 minutes |
 | `MUJOCO_GL=egl python -m course.film walk.mp4` | A video. It also needs FFmpeg, Pillow and Matplotlib | 5 minutes |
@@ -89,10 +90,61 @@ VL53L4CD: 100 readings per second, 10 ms late, with 2 mm of noise, a scale that 
 guesses. It helps most on level ground, where wrong pushes in the air fell from 2.4 to 1.1 N·m, and when somebody stops. On stairs and logs, it changes
 little. It has a cone of 18°, sunlight, wet floors and grass to deal with, and none of that is simulated. It cannot see the load either.
 
+**One smooth formula instead of states.** `smooth` needs the distance sensor, and never decides what the foot does. It has about a third of the code
+and half of the numbers. Three people, motors on, nobody fell. "States" is `rolling` with the distance sensor.
+
+| Ground | States: shape, effort | Smooth: shape, effort | States: push in the air | Smooth | States: change of torque, N·m/s | Smooth |
+| --- | --- | --- | --- | --- | --- | --- |
+| Level | 0.88, -15 % | 0.91, -16 % | 1.1 N·m | 0.3 N·m | 50 | 35 |
+| Level, fast | 0.88, -15 % | 0.88, -17 % | 0.8 N·m | 0.9 N·m | 73 | 37 |
+| 6° up | 0.91, -16 % | 0.93, -19 % | 0.5 N·m | 0.9 N·m | 33 | 37 |
+| 6° down | 0.92, -15 % | 0.92, -16 % | 0.3 N·m | 0.3 N·m | 31 | 33 |
+| Stairs up | 0.97, -18 % | 0.95, -16 % | 0.5 N·m | 0.9 N·m | 30 | 29 |
+| Stairs down | 0.94, -16 % | 0.93, -17 % | 0.3 N·m | 0.6 N·m | 28 | 34 |
+| Over logs | 0.94, -19 % | 0.95, -20 % | 0.8 N·m | 0.4 N·m | 35 | 29 |
+| Stop and go | 0.88, -16 % | 0.89, -17 % | 0.6 N·m | 0.4 N·m | 35 | 28 |
+
+- Its numbers were chosen on the three other people of `course` and on the walker of MyoAssist. The limits of its doubts come from all of them.
+- It pushes more in the air uphill and on stairs, because the distance sensor is 10 ms late, and the push is large until the foot leaves.
+- A ball that is measured wrong by 2 cm changes the shape by up to 0.02. If the distance sensor moves by
+  1 cm in either direction, it finds the floor again within some steps, and helps as before on all grounds and in MyoAssist. Before that, half of the help was gone.
+
 **It cannot feel whether the feet carry the person.** Somebody who sits and moves the knees by 10° gets up to 4 N·m, and by 20° up to 6 N·m.
 
 The fit check (`course.fit`) found the slack of the cuff within 0.1°, its stiffness within 3 %, and the friction within 0.15 N·m. The cuff in the
 simulation is as simple as the check thinks it is. A real one is not.
+
+### Holding up the toes
+
+`smooth` can also do what the muscle on the shin does, see [`swing`](../crates/outrigger/src/swing.rs). `course.drop` tests it on a person with drop foot: the
+shin muscle of the right leg gives 0.5 N·m at most, so the foot hangs and swings freely. Three people on each ground. "Drop foot" has motors that only push off.
+
+| Ground | Falls: drop foot, with lift | Ankle in mid-swing: healthy, drop foot, with lift | Toes above the ground: healthy, drop foot, with lift | Ball lands: healthy, drop foot, with lift |
+| --- | --- | --- | --- | --- |
+| Level | 1 of 3, 0 of 3 | 10, -27, 13° | 47, 23, 47 mm | 0.62, 0.55, 0.80 m/s |
+| Level, fast | 2 of 3, 0 of 3 | 13, -35, 6° | 50, 15, 44 mm | 0.66, 0.69, 1.13 m/s |
+| 6° up | 3 of 3, 0 of 3 | 37, -32, 15° | 54, 25, 48 mm | 0.71, 0.59, 1.00 m/s |
+| 6° down | 1 of 3, 0 of 3 | -5, -25, 15° | 59, 47, 59 mm | 0.67, 0.58, 1.32 m/s |
+| Stairs up | 3 of 3, 0 of 3 | 30, -20, 17° | 32, 31, 26 mm | 0.44, 0.66, 0.53 m/s |
+| Stairs down | 1 of 3, 0 of 3 | 4, -4, 20° | 49, 43, 61 mm | 0.62, 1.05, 2.19 m/s |
+| Over logs | 1 of 3, 0 of 3 | 24, -9, 18° | 80, 60, 80 mm | 0.48, 0.50, 0.95 m/s |
+| Stop and go | 1 of 3, 0 of 3 | 4, -25, 14° | 45, 25, 54 mm | 0.58, 0.39, 0.83 m/s |
+
+- **Without the lift, 13 of 24 walks end in a fall, and with it none.** On two more sets of grounds, it was 26 of 48 and none. The toes stay as far from the ground as those of a healthy person, except on stairs up:
+  there, the closest tenth of the steps comes within 3 mm, and 5 % touch.
+- **The foot lands harder** with the lift than that of a healthy person, above all going down stairs. The toes are 20° up when they should point down, because
+  the calf of this person rests in the air. A real one can use it.
+- The motor lifts with up to 11 N·m, and most of that is needed after the heel has landed, as in healthy people.
+- A healthy person needs 12 to 34 % less from the shin with it, and pushes off with 2 to 4 % less work.
+- The settings were chosen on the three other people. The one that matters most is the time to bring the toes back: with 0.2 s instead of 0.15 s, the others
+  fell on the stairs.
+
+**In MyoAssist**, the shin of the right leg gets weak after 5 s: 10 % of its strength. Without the lift, each of 6 walks ends within a second. With it, 6 of 9 go on
+to the end at 40 s, and 3 fall after 11 to 39 s. The ankle is still 9° down in the middle of the swing, against 7° up with a healthy shin, and the toes
+sometimes scrape. `used_drop_lifting.txt` is a walker that got used to a weak shin with the lift. That did not make it safer. Without the lift, it could not learn to walk like that.
+
+> **If the device lets go, the toes drop at once.** For somebody who relies on it, that is no safe state. A device for drop foot needs something that holds the
+> toes up without power, such as a spring.
 
 ### What it can and cannot show
 
@@ -164,9 +216,13 @@ fell. The first number is for the first walker, and all are compared to the aver
 | Reactive, 15 % | -22 %, -28 % | -11 %, -17 % | 5.3, 5.3 N·m | 0.97 |
 | IMUs only, 15 % | -23 %, -25 % | -11 %, -12 % | 5.2, 5.1 N·m | 0.92, 0.93 |
 | IMUs and distance, 15 % | -20 %, -20 % | -10 %, -11 % | 4.9, 5.2 N·m | 0.92, 0.94 |
+| The same without states, 15 % | -17 %, -20 % | -8 %, -14 % | 5.0, 4.9 N·m | 0.94, 0.96 |
 | PJMC, 0.26 N·m/kg | -21 %, -24 % | -11 %, -15 % | 4.9, 4.9 N·m | 0.95, 0.97 |
 
 - How the walker got used to it changes as much as which controller it was. So this does not show which one is better.
+- **Without states it is about as good.** The walkers of both controllers with a distance sensor also tried the other one: `smooth` fell in 1 of 6 walks
+  with the walkers of the states, and the states in 3 of 6 with those of `smooth`. When the IMU on one foot was unplugged, 1 of 6 walks fell with `smooth`, whose other
+  motor fades out within half a second, and 2 of 6 with the states. That is too few to say which one is safer.
 - **The distance sensor gains nothing here,** on level ground at a steady speed. With the walkers that were used to the version without it, 1 of 6 walks
   fell, after 19 s. The walkers for "IMUs only" got used to a version that still jumped when the heel came up.
 - Energy shaping was trained on the torques of this very walker, and pushes harder.

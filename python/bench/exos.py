@@ -38,6 +38,11 @@ def controller(kind, amount):
     raise ValueError(f"no controller {kind}")
 
 
+def lift_for(walker, share=1.0, neutral=0.087, returns=0.15, most=12.0):
+    """What holds up the toes, for the foot of this walker."""
+    return [share, *walker.foot(), neutral, returns, most]
+
+
 def start_standing(walker, both):
     """The person stands still for 2 s first, so that the devices know where 0 is. Then the simulation begins in the middle of a step."""
     still = {side: walker.standing(side) for side in SIDES}
@@ -74,6 +79,13 @@ def put_on(walker, fits, kind, amount):
         both, walker.devices = course.rolling([walker.weight(), 0.53 * HEIGHT, amount, course.SNUG], sole, {side: fits[side][0] for side in SIDES}, distances=walker.distances if kind == "seeing" else None)
         start_standing(walker, both)
         return
+    if kind in ("smooth", "lifting") and amount:
+        heel, ball, _, height = SOLE
+        settings = [walker.weight(), 0.53 * HEIGHT, amount, course.SNUG]
+        both, walker.devices = course.smooth(settings, [heel, ball, height], {side: fits[side][0] for side in SIDES}, walker.distances, lift=lift_for(walker) if kind == "lifting" else None)
+        start_standing(walker, both)
+        return
+
     def controller_for(side):
         hinge, scale, _ = fits[side]
         exo = outrigger.Exo(hinge, *controller(kind, amount), LIMITS, (PLACES.tolist(), scale))

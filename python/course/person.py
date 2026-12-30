@@ -21,6 +21,8 @@ class Body:
     mass: float = 78.0  # kg
     height: float = 1.75  # m
     roll: float = 0.0  # how much further to the toes than others this person rolls, as a share of the way from heel to ball
+    # N·m that the shin muscle of the right leg can lift the toes with, at most. With drop foot, it is close to 0.
+    shin: float = np.inf
 
     @property
     def thigh(self):
