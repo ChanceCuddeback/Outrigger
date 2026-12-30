@@ -292,10 +292,10 @@ fn is_seldom_wrong_about_itself() {
 
 #[test]
 fn does_not_learn_from_the_landing() {
-    // The controller knows about a landing 20 ms late. Until then, the floor shakes the foot, together with the test.
+    // The controller knows about a landing 28 ms late. Until then, the floor shakes the foot, together with the test.
     let last = core::cell::Cell::new(0.0);
     let floor = |reading: &mut Reading, i: usize| {
-        if (STEP / 2 - 10..STEP / 2).contains(&(i % STEP)) {
+        if (STEP / 2 - 14..STEP / 2).contains(&(i % STEP)) {
             last.set(last.get() * -0.7 + 1.0);
             reading.rate += last.get() * 4.0;
             reading.motor = Some(last.get() * 20.0);
