@@ -20,6 +20,9 @@
 //!
 //! # What does not work
 //!
+//! - `walkers/ground.txt` gets up and down most ramps of 2.4°, and hardly any steeper than 5°. It falls on stairs, even on very low ones.
+//! - It hardly aims its feet. The number for that stayed small, and larger ones by hand did not help.
+//! - A floor that is tilted as a whole does not look steep.
 //! - It sees the ground perfectly, and at once. People look about two steps ahead, and make errors.
 //! - `walkers/looks.txt` gets over most single steps of up to 5 cm upwards and 2 cm downwards. It falls on stairs and on steps of 10 cm.
 //! - The numbers were found by hand and by a search. That they are like those of people is not shown.

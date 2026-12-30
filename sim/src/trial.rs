@@ -1,4 +1,4 @@
-//! Trials that tell how sturdy a walker is: pushes, slopes, bumps and long walks.
+//! Trials that tell how sturdy a walker is: pushes, slopes, bumps and long walks. And where it can walk: steps, stairs and ramps.
 //!
 //! One walk on level ground says little, because a tiny change can end it. So a walker has to pass many different ones. They are made up from a
 //! number, and the same number gives the same trials. **Search with some numbers, and judge with others,** or the result is only good at the trials that

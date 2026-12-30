@@ -40,6 +40,7 @@ Or use the feature `download`, which takes a build of the people who make the bi
 | `tune -- walkers/level.txt new.txt --tilt 2 --grow tilt` | Learns to walk under other conditions, in small steps |
 | `walk -- walkers/looks.txt --ground step:0.05 --run-ups 40` | Says how many of 40 run-ups manage that step |
 | `sturdy -- walkers/sturdy.txt --like sturdy --shake 0.01 --exam 3000` | Says how many of 80 trials a walker passes, with four kinds of tendons |
+| `sturdy -- walkers/ground.txt --like sturdy --shake 0.01 --on ground --tread 0.7` | The same for steps, stairs, ramps and bumps |
 | `harden -- walkers/sturdy.txt new.txt --like sturdy --shake 0.01 --minutes 20` | Makes a walker sturdier, with new trials in each round |
 | `tendon -- senses walkers/level.txt` | Says what tendons that stretch do to the reflexes |
 | `adapt -- walkers/tutorial.txt --device tutorial --exo reactive:0.15 --after 20 --ramp 40 --learn 10 --seconds 120` | Compares getting used to a motor with not doing so |
@@ -56,9 +57,9 @@ Each one prints its options if it gets a wrong one.
 | `muscle.rs` | Muscles with tendons that stretch |
 | `cuff.rs` | Slack, flesh and drag between the motor and the leg |
 | `ground.rs` | Slopes, stairs, single steps, logs and uneven ground |
-| `look.rs` | Where to put the feet |
+| `look.rs` | Where to put the feet, and how the gait shifts with the grade |
 | `nerves.rs` | How often the reflexes answer, and how late they feel |
-| `trial.rs` | Pushes, slopes, bumps and long walks to judge walkers by |
+| `trial.rs` | Pushes, slopes, bumps, long walks, steps, stairs and ramps to judge walkers by |
 | `sensors.rs`, `exo.rs` | IMUs, insole, encoder and distance sensor, and the controllers of `outrigger` |
 | `tune.rs` | The search for the numbers of a walker (CMA-ES) |
 | `stride.rs`, `adapt.rs` | Getting used to a motor from stride to stride |
@@ -128,6 +129,39 @@ Stairs of 5 cm: still none.
 **What is a choice, and not a finding:** half the passive pull was picked because it scored best, and is what elastic muscles have at first. The curve that Thelen (2003) gives for young adults is weaker still for most
 muscles, so it goes the right way. The delay of 10 ms is the same for all senses. In people, it is longer for the ankle than for the hip.
 
+### Ramps, steps and stairs
+
+On December 30, 2026. **Use `walkers/ground.txt` for them,** with `--like sturdy`. It is `sturdy` with two additions: 19 numbers for edges, as `looks` has, and 102 that
+shift the reflexes with the grade that one sees ahead, 51 uphill and 51 downhill. On level ground, both walk the same to the last bit.
+
+**It is twice as good, and still not good.** 280 trials that no search has seen, for each kind of tendon (8, 10 and 12 %). The hardest are 15 cm and 12°, and each walker is changed by up to 1 %.
+Out of 40:
+
+| Walker | Passed | Step up | Step down | Stairs up | Stairs down | Ramp up | Ramp down | Bumps |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `sturdy` | 10, 10, 8 % | 12, 11, 11 | 7, 4, 2 | 0, 0, 0 | 0, 0, 0 | 0, 2, 2 | 0, 0, 0 | 8, 10, 6 |
+| **`ground`** | **22, 21, 21 %** | 15, 13, 16 | 13, 14, 14 | 2, 2, 2 | 2, 0, 0 | 13, 10, 10 | 9, 7, 10 | 9, 14, 6 |
+
+It gets up 21 of 24 steps of 6 cm, and up 24 of 24 ramps of 2.4° and 9 of 24 of 4.8°. The trials for `sturdy` on nearly level ground come out the same: 61 % and 59 %, where only the bumps differ.
+
+**Stairs still do not work.** These are 0.7 m deep, one for each step (`--tread 0.7`). In a house they are 0.3 m deep. This walker takes steps of 0.7 m, so it would climb two at a time. Even stairs of 1 cm
+trip it, so the climb is not all that is wrong. Its feet come down on the edges. Real stairs need a gait with short, slow steps and feet that land where they aim.
+
+**Getting used to a motor matters more here than on level ground.** 90 m of level ground come first, where the help grows for 40 s. Then comes one of 70 trials. So many were passed:
+
+| Controller | with learning | without |
+| --- | --- | --- |
+| No motor | 18 | |
+| PJMC, 0.26 N·m/kg | 13 | 3 |
+| Reactive, 15 % | 13 | 3 |
+| IMUs only, 15 % | 13 | 2 |
+| Energy shaping, 15 % | 10 | 0 |
+| Timed push, 20 N·m | 7 | 2 |
+| **All** | **56 of 350** | **10 of 350** |
+
+Those who did not learn fell on the hard ground and not before: on 72 s of level ground, 1 of 30 did. **No controller made anybody sturdier.** Even with learning, all are at or below the walks without a motor.
+With 70 trials each, the controllers cannot be told apart, except perhaps the timed push.
+
 ### Steps and stairs, before the sturdy walker
 
 **It gets over low steps, and falls on stairs.** `looks` is `level` with 19 more numbers, for somebody who looks where to step (`look.rs`). Of 40
@@ -146,10 +180,12 @@ perfectly, and nothing shows yet that real people step like that.
 
 ## What does not work
 
-- **Bumps and stairs.** `sturdy` passes 3 to 8 of 40 trials with bumps, and no stairs of 5 cm.
+- **Bumps and stairs.** `sturdy` and `ground` pass 6 to 14 of 40 trials with bumps, and `ground` 8 of 240 with stairs.
 - **Up to a push of 30 N·s and a slope of 3°.** That is what was tried. A real person takes much more.
 - **All walkers but `sturdy` walk on a narrow path.** In 16 walks of 30 s with small changes (0.5 to 1° of slope, steps of 2 to 3 cm, another device, a motor),
   `level` stayed up in 6, `tutorial` in 4 and `elastic` in 2. 
+- **What did not help on stairs and ramps:** 24 minutes of search with all numbers at once, a gait that was tuned on a steady slope of 6.5° (it only works from its own start), extra
+  pull of the vasti and the gluteus in the higher leg, and aiming the feet up to six times as hard.
 - **What did not make them sturdier:** the rule of the inverted pendulum for where the feet land (it makes them fall), reflexes that hold the trunk harder (the muscles of
   the hip are too slow for that), and 20 minutes of `harden` for `level`.
 - **Two earlier ways did not help either.** Trying each walk with other tendons, slopes and drag in the search did not make

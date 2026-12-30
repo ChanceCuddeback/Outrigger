@@ -271,3 +271,44 @@ fn the_gait_shifts_with_the_grade() {
         assert!((a - b).abs() < 1e-9, "{a} {b}");
     }
 }
+
+/// The setup that `sturdy` and `ground` were tuned with.
+fn sturdy_setup(more: &str) -> Setup {
+    let line = format!("--like sturdy {more}");
+    Setup::read(line.split_whitespace().map(String::from), |_, _| Ok(false)).unwrap()
+}
+
+/// So `ground` keeps all that `sturdy` can do there.
+#[test]
+fn on_level_ground_the_walker_for_ramps_is_the_sturdy_one() {
+    let setup = sturdy_setup("--seconds 8");
+    let person = setup.person().unwrap();
+    let walk = |name| setup.walk(&person, &numbers(name), None).unwrap().0;
+    assert_eq!(walk("sturdy"), walk("ground"));
+}
+
+/// Of 8 ramps of 2.4° each, it was 6 up and 8 down, and 3 and 2 for `sturdy`. Another computer may round differently, so this asks for less.
+#[test]
+fn the_walker_for_ramps_gets_up_and_down_low_ones() {
+    use outrigger_sim::trial::{Kind, exam_of};
+    let setup = sturdy_setup("");
+    let mut all = (0, 0);
+    for kind in [Kind::RampUp, Kind::RampDown] {
+        // The first grade.
+        let ramps = &exam_of(&[kind], 5000, 8)[..8];
+        let managed = |name| {
+            let tries: Vec<Vec<f64>> = (0..8).map(|i| vec![f64::from(i)]).collect();
+            let passed = in_parallel(&tries, |i| {
+                let trial = &ramps[i[0] as usize];
+                let person = trial.person(&setup).unwrap().unwrap();
+                let went = trial.outcome(&setup, &numbers(name), &person).unwrap();
+                f64::from(u8::from(went.passed))
+            });
+            passed.iter().sum::<f64>() as usize
+        };
+        let (sturdy, ground) = (managed("sturdy"), managed("ground"));
+        println!("{}: {sturdy} and {ground} of 8", kind.name());
+        all = (all.0 + sturdy, all.1 + ground);
+    }
+    assert!(all.1 >= 10 && all.1 > all.0 + 3, "{all:?} of 16");
+}
