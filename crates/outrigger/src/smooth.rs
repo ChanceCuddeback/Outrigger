@@ -15,6 +15,7 @@
 //! - **Trust** goes from 0 to 1. It falls as the sensors begin to contradict each other, and comes back after some seconds without that.
 //!
 //! With [`lifting`](Smooth::lifting), it also holds up the toes, as far as the foot is in the air, with the same trust. That torque is negative.
+//! With [`clearing`](Smooth::clearing), it lifts them higher for the next steps if they came too close to the floor.
 //!
 //! All of these change smoothly, so the motor has nothing to jump to. What it remembers are averages of the last moments, and the errors of
 //! the gyroscopes.
@@ -55,6 +56,7 @@ use trimline::{
 
 use crate::{
     ankle::{Ankle, Hinge, JointAngle},
+    clearance::Clearance,
     limits::{Guard, Limits},
     swing::Lift,
 };
@@ -119,6 +121,9 @@ pub struct Smooth {
     /// How far the distance sensor has moved since, in m.
     shift: f32,
     state: State,
+    clearance: Clearance,
+    /// How much higher than neutral it holds the toes, in rad. It outlives a gap in time, because the stairs do.
+    raised: f32,
 }
 
 /// What changes from moment to moment. None of it is a decision.
@@ -310,7 +315,23 @@ impl Smooth {
             zero: None,
             shift: 0.0,
             state: State::START,
+            clearance: Clearance::NONE,
+            raised: 0.0,
         }
+    }
+
+    /// The same, but it lifts the toes higher for the next steps if they came too close to the floor. See [`clearance`](crate::clearance). It
+    /// needs a [`lifting`](Self::lifting).
+    #[must_use]
+    pub const fn clearing(mut self, clearance: Clearance) -> Self {
+        self.clearance = clearance;
+        self
+    }
+
+    /// How much higher than neutral it holds the toes now, in rad.
+    #[must_use]
+    pub const fn raised(&self) -> f32 {
+        self.raised
     }
 
     /// The same, but it also holds the toes up while the ball of the foot is in the air. See [`swing`](crate::swing).
@@ -345,6 +366,7 @@ impl Smooth {
         }
         self.zero = Some((encoder, distance));
         self.shift = 0.0;
+        self.raised = 0.0;
         self.state = State::START;
         true
     }
@@ -450,7 +472,19 @@ impl Smooth {
         // While the sensor is blind, the foot may stand, and a lift would work against the push-off.
         let sees = fades(state.blind, BLIND);
         state.air += (sees - contact - state.air) * new(seconds, SHIFTS);
-        let lift = state.air * self.lift.torque(tilt, bend, ankle.rate, state.pushed);
+        let swings = trust * (1.0 - fades(ankle.turning[1], SWINGS)) * sees;
+        let gap = distance - floor - self.shift;
+        self.raised = self.clearance.raised(
+            self.raised,
+            [self.lift.neutral, bend, gap, self.settings.ball],
+            swings,
+            seconds,
+        );
+        let lift = Lift {
+            neutral: self.lift.neutral + self.raised,
+            ..self.lift
+        };
+        let lift = state.air * lift.torque(tilt, bend, ankle.rate, state.pushed);
         let wanted = trust
             * (help * ((share * needs).max(snug * state.load) - lift) + state.air * self.test);
         state.torque = self.guard.step(&Some(wanted), time)?;

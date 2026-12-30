@@ -29,7 +29,8 @@
 //! - **If the device lets go, the toes drop at once.** Somebody who relies on it may trip. A device for drop foot needs something that holds the
 //!   toes up without power, such as a spring.
 //! - It does not know why the toes point down. Somebody who goes down stairs with the toes first has to push against it with the calf.
-//! - Neutral is one angle for every ground. On stairs, healthy people lift the toes further.
+//! - Neutral is one angle for every ground. On stairs, healthy people lift the toes further. [`clearance`](crate::clearance) does that, too.
+//! - In MyoAssist, 4 of 18 walks of healthy walkers ended in a fall with it, and none of 18 without. They had learned to walk with a push only.
 //! - The accelerometer does not sit exactly at the middle of the foot. So it also feels a part of how the foot itself turns.
 
 use trimline::{imu::GRAVITY, nalgebra::ComplexField};

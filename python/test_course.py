@@ -4,8 +4,9 @@ import unittest
 
 import numpy as np
 
+from checks.draws import RANGES, Draw, put_on
 from course import drop, terrain
-from course.exos import SHARE, reactive, rolling_for, smooth_for
+from course.exos import CLEARANCE, SHARE, reactive, rolling_for, smooth_for
 from course.fit import check
 from course.people import PEOPLE, fit, run
 from course.person import GRAVITY, SIDES, Exo
@@ -128,6 +129,17 @@ class Walks(unittest.TestCase):
         _, fell = walk.go(40)
         self.assertIsNone(fell)
         self.assertGreater(least[0], 0.95)
+
+    def test_toes_that_came_too_low_go_higher_on_the_next_stairs(self):
+        # Drop foot, with a foot that is heavier than the board believes, a loose cuff and more friction, each half way to its limit.
+        errors = tuple({"foot": -0.5, "slack": 0.5, "drag": 0.5}.get(name, 0.0) for name in RANGES)
+        falls = {}
+        for clearance in (None, CLEARANCE):
+            walk, devices = put_on(Draw("stairs up", 0, True, errors, 95000), self.known, clearance=clearance)
+            _, falls[clearance is None] = walk.go()
+        self.assertIsNotNone(falls[True])
+        self.assertIsNone(falls[False])
+        self.assertGreater(devices["r"].raised, 0.02)
 
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)

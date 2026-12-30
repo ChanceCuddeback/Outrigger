@@ -438,3 +438,27 @@ somebody is about to fall. Trust does not help: it was low before 8 of 163 falls
 - The share of the push from 0 to 0.3 did not decide about falls. It was tested with 0.12 s and errors half way to their limits. On stairs up, people with drop foot fell in 1
   of 2 walks without a push and in 2 of 2 with 0.3, because at that setting the toes touch anyway.
 - With a weak shin, MyoAssist does not tell the times apart: 0 to 2 of 3 walks fell with each of them.
+
+### Toes that come too low go higher for the next steps
+
+The warning of the last section is a number: how far the ball is above the floor while the leg swings forward. `clearance` feeds it back all the time. If the gap
+is less than 30 mm, the angle that holds the toes becomes *the angle at that moment + what is missing / distance from ankle to ball*. It goes back to neutral with a
+time constant of 5 s, and never above 29°. The 30 mm were chosen on people 3 to 5. December 30, 2026.
+
+**It only helps the next step.** On stairs, the sensor sees the step below until the ball has passed the edge, for example 190 mm. Then it reads how close it was, to some mm.
+
+People 0 to 2 with drop foot, on stairs up that were not used to choose anything:
+
+| Errors | Falls without | Falls with | Steps that trip | Toes: mean, worst tenth | Ball lands |
+| --- | --- | --- | --- | --- | --- |
+| None | 0 of 18 | 0 of 18 | 2 % → 0 % | 26, 3 → 32, 13 mm | 0.55 → 0.79 m/s |
+| Foot, slack and friction half way to their limits | **16 of 24** | **0 of 24** | 54 % → 4 % | 19, 0 → 25, 3 mm | 0.38 → 0.52 m/s |
+| All, drawn by chance | **12 of 48** | **2 of 48** | 10 % → 2 % | 25, 1 → 30, 8 mm | 0.60 → 0.82 m/s |
+
+- **Elsewhere it does nothing.** In 42 walks with drop foot on the other grounds, and in 18 of healthy people on stairs, all numbers stayed the same, but for up to 8° more
+  on stairs, where healthy toes are higher anyway.
+- **It cannot save the first step.** With foot, slack and friction at their limits, 3 of 6 of the other people still fell with 32 mm, instead of 6 of 6.
+- **The ball lands harder,** because the toes come from higher up.
+- A distance sensor that is stuck, blind or off by 1 cm made as many people fall as without this.
+- **MyoAssist:** it never lifted the toes higher before a fall. But the lift itself, without this, made healthy walkers fall in 4 of 18 walks of 40 s, and a push alone in none. They
+  had learned to walk with a push only. An earlier check with 3 walks had missed that.

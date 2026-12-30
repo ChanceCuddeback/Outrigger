@@ -2,6 +2,7 @@
 
 use outrigger::{
     ankle::Hinge,
+    clearance::Clearance,
     footing::arc,
     limits::Limits,
     smooth::{Answer, Senses, Settings, Smooth, push_point},
@@ -1003,4 +1004,122 @@ fn a_test_torque_only_reaches_a_foot_in_the_air() {
         }
     }
     assert_eq!(run(f32::NAN), without);
+}
+
+const CLEAR: Clearance = Clearance {
+    least: 0.025,
+    highest: 0.5,
+    keeps: 5.0,
+};
+
+/// The most that it held the toes above neutral, in rad, in a walk with this change.
+fn most_raised(change: impl Fn(&mut Pair, f64)) -> f32 {
+    let most = core::cell::Cell::new(0.0_f32);
+    let _ = walk_and_look(
+        &lifting(1.0).clearing(CLEAR),
+        &LEG,
+        12.0,
+        change,
+        |device| most.set(most.get().max(device.raised())),
+    );
+    most.get()
+}
+
+#[test]
+fn a_normal_walk_does_not_lift_the_toes_higher() {
+    let most = most_raised(|_, _| {});
+    assert!(most < 0.02, "{most}");
+    // And so it gives the same torque.
+    let plain = walk_with(&lifting(1.0), &LEG, 8.0, |_, _| {});
+    let clearing = walk_with(&lifting(1.0).clearing(CLEAR), &LEG, 8.0, |_, _| {});
+    for ([plain, _], [clearing, _]) in plain.iter().zip(&clearing) {
+        assert!((plain.torque - clearing.torque).abs() < 0.3);
+    }
+}
+
+#[test]
+fn an_edge_below_the_toes_lifts_them_higher() {
+    // While the shank swings back fast, something is 5 mm below the ball for 40 ms in each stride.
+    let edge = |pair: &mut Pair, time: f64| {
+        let t = at(time).rem_euclid(ROLLS[3]);
+        if time > 6.0 && (0.86..0.90).contains(&t) {
+            pair[0].distance = Some(0.055);
+        }
+    };
+    let most = most_raised(edge);
+    assert!(most > 0.1, "{most}");
+    // It works on the torque: toes that are higher take more to hold.
+    let sum = |device: &Smooth| -> f32 {
+        walk_with(device, &LEG, 12.0, edge)[5000..]
+            .iter()
+            .map(|[answer, _]| answer.torque.min(0.0))
+            .sum()
+    };
+    assert!(sum(&lifting(1.0).clearing(CLEAR)) < 1.1 * sum(&lifting(1.0)));
+}
+
+#[test]
+fn a_moved_sensor_or_a_blind_one_or_doubt_does_not_lift_the_toes_higher() {
+    // The sensor hangs 15 mm lower, and the gap at the edge is just wide enough. It finds that out within some steps.
+    let edge = |pair: &mut Pair, time: f64, reads: Option<f32>| {
+        if (0.86..0.90).contains(&at(time).rem_euclid(ROLLS[3])) {
+            pair[0].distance = reads;
+        }
+    };
+    let late = |change: &dyn Fn(&mut Pair, f64)| {
+        let end = core::cell::Cell::new(0.0_f32);
+        let _ = walk_and_look(
+            &lifting(1.0).clearing(CLEAR),
+            &LEG,
+            20.0,
+            change,
+            |device| {
+                end.set(device.raised());
+            },
+        );
+        end.get()
+    };
+    let moved = late(&|pair, time| {
+        if time > 4.0 {
+            pair[0].distance = pair[0].distance.map(|distance| distance - 0.015);
+            edge(pair, time, Some(0.05 + 0.026 - 0.015));
+        }
+    });
+    assert!(moved < 0.03, "{moved}");
+    // The last reading is an old one: the foot was still on the floor.
+    let blind = late(&|pair, time| {
+        if time > 4.0 && (0.62..0.95).contains(&at(time).rem_euclid(ROLLS[3])) {
+            pair[0].distance = None;
+        }
+    });
+    assert!(blind < 0.03, "{blind}");
+    // The encoder is stuck, so nothing that it says about the ankle counts.
+    let doubt = late(&|pair, time| {
+        pair[0].encoder = if time > 4.0 { 1.3 } else { pair[0].encoder };
+        if time > 10.0 {
+            edge(pair, time, Some(0.055));
+        }
+    });
+    assert!(doubt < 0.03, "{doubt}");
+}
+
+#[test]
+fn standing_again_forgets_the_stairs() {
+    let mut device = lifting(1.0).clearing(CLEAR);
+    let mut dice = Dice(6);
+    for i in 0..4000 {
+        let time = f64::from(i) * DT;
+        let [mut mine, _] = senses(&LEG, time, &mut dice);
+        mine.other = Some(0.0);
+        if time > 4.0 && (0.86..0.90).contains(&at(time).rem_euclid(ROLLS[3])) {
+            mine.distance = Some(0.055);
+        }
+        let _ = device.step(&mine, Elapsed::seconds(DT as f32));
+        if i == 500 {
+            assert!(device.stand());
+        }
+    }
+    assert!(device.raised() > 0.05);
+    assert!(device.stand());
+    assert_eq!(device.raised(), 0.0);
 }

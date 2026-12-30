@@ -3,6 +3,7 @@
 
 pub mod ankle;
 pub mod assist;
+pub mod clearance;
 pub mod doubt;
 pub mod feel;
 pub mod fit;

@@ -5,6 +5,7 @@
 use outrigger::{
     ankle::{Ankle, FindHinge, Hinge},
     assist::{Assist, Follow, Law, Profile, Rest},
+    clearance::Clearance,
     doubt::Doubts,
     feel,
     fit::{FitCheck, Sweep},
@@ -421,13 +422,17 @@ impl Smooth {
     /// `lift` holds up the toes: the share, the weight of the foot in kg, how far its middle is in front of the ankle and above it in m, how
     /// hard it is to turn in kg·m², the neutral angle in rad, the time in s, and the most torque in N·m. See `outrigger::swing`.
     #[new]
-    #[pyo3(signature = (hinge, settings, foot, limits, lift=None))]
+    ///
+    /// `clearance` lifts the toes higher for the next steps if they came too close to the floor: the least gap in m, the highest angle of the ankle
+    /// in rad, and how long it keeps that in s.
+    #[pyo3(signature = (hinge, settings, foot, limits, lift=None, clearance=None))]
     fn new(
         hinge: [[f32; 3]; 4],
         settings: [f32; 4],
         foot: [f32; 3],
         limits: [f32; 4],
         lift: Option<[f32; 8]>,
+        clearance: Option<[f32; 3]>,
     ) -> Self {
         let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
         let [strongest, average, seconds, rate] = limits;
@@ -458,9 +463,22 @@ impl Smooth {
                     rate,
                 },
             )
-            .lifting(lift),
+            .lifting(lift)
+            .clearing(
+                clearance.map_or(Clearance::NONE, |[least, highest, keeps]| Clearance {
+                    least,
+                    highest,
+                    keeps,
+                }),
+            ),
             last: None,
         }
+    }
+
+    /// How much higher than neutral it holds the toes now, in rad.
+    #[getter]
+    fn raised(&self) -> f32 {
+        self.device.raised()
     }
 
     /// Changes how it holds up the toes. Do that while the foot is on the floor.

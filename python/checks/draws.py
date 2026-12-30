@@ -61,7 +61,7 @@ def nominal(course, person, weak=False, seed=5000):
     return Draw(course, person, weak, (0.0,) * len(RANGES), seed)
 
 
-def put_on(draw, known, lifts=True, share=SHARE, returns=0.15):
+def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None):
     """The walk of a draw, and its devices. `known` is `fit` of the person."""
     value, usual = draw.value, Sensors()
     noise = value("noise")
@@ -86,7 +86,7 @@ def put_on(draw, known, lifts=True, share=SHARE, returns=0.15):
         return foot, shank, encoder, distance and max(distance + value("moved") * (time > 2.5), 0.001)
 
     # The distance sensor sits beside the ball, wherever that is. Somebody typed in another place.
-    run.controllers, devices = smooth(settings, [body.heel, body.ball + value("ball"), body.ankle], hinges, run.distances, harm, lift if lifts else None)
+    run.controllers, devices = smooth(settings, [body.heel, body.ball + value("ball"), body.ankle], hinges, run.distances, harm, lift if lifts else None, clearance)
     return run, devices
 
 

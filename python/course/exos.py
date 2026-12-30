@@ -98,13 +98,18 @@ def rolling_for(run, fit, share=SHARE, harm=None, sees=False):
     return rolling(settings, sole, {side: fit[side][0] for side in SIDES}, harm, run.distances if sees else None)
 
 
-def smooth(settings, foot, hinges, distances, harm=None, lift=None):
+# The least gap between ball and floor in m, the highest angle of the ankle in rad, and how long it keeps that in s. Chosen on the people that are not
+# in the tests, on stairs. With 25 mm, they fell as rarely, and with 40 mm, the foot landed harder.
+CLEARANCE = [0.03, 0.5, 5.0]
+
+
+def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=None):
     """One device without states for each leg. They tell each other how much their foot is on the floor. See `Smooth`.
 
     `distances` has the last reading of the distance sensor of each side. `harm` may change the readings, and gets the distance as the last one.
-    `lift` holds up the toes, see `Smooth`.
+    `lift` holds up the toes, and `clearance` lifts them higher if they came too low, see `Smooth`.
     """
-    devices = {side: Smooth(hinges[side], settings, foot, LIMITS, lift) for side in SIDES}
+    devices = {side: Smooth(hinges[side], settings, foot, LIMITS, lift, clearance) for side in SIDES}
 
     def controller(side):
         device, other, count = devices[side], devices[SIDES[1 - SIDES.index(side)]], [0]
@@ -132,12 +137,12 @@ def lift_for(run, share=1.0, neutral=0.087, returns=0.15, most=12.0):
     return [share, kg, ahead, above, 0.006 + kg * (ahead**2 + above**2) + exo.rotor, neutral, returns, most]
 
 
-def smooth_for(run, fit, share=SHARE, harm=None, off=0.0, lift=None):
+def smooth_for(run, fit, share=SHARE, harm=None, off=0.0, lift=None, clearance=None):
     """The same for a person of `course`. `off` is how far in m somebody took the ball to be in front of where it is."""
     body = run.body
     settings = [run.weight, 0.53 * body.height, share, SNUG]
     foot = [body.heel, body.ball + off, body.ankle]
-    return smooth(settings, foot, {side: fit[side][0] for side in SIDES}, run.distances, harm, lift)
+    return smooth(settings, foot, {side: fit[side][0] for side in SIDES}, run.distances, harm, lift, clearance)
 
 
 def pjmc(run, fit, setpoint, threshold=0.15):
