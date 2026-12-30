@@ -312,10 +312,15 @@ fell, and with 0.16 s, one of them did.
 - **When the board keeps something, the truth agrees in 96 % of the cases** with the small range, and in 98 % with the large one.
 - **The large range is a trap.** On level ground, the board is right that 0.20 s is gentler, by up to a fifth of the price. Then the person comes to
   stairs, and falls. The board cannot learn that on level ground, and does not see it on the stairs.
-- **The small range is safe, and gains 2 to 4 %,** only uphill. The best value downhill is also 0.12 s, but too little better to be proved.
-- It takes 200 to 270 strides of one leg on the same ground, or about 4 minutes. LIVE
+- **The small range is safe, and gains 2 to 4 %,** only uphill. The best value downhill is also 0.12 s, but only by 2 %.
+- It takes 200 to 270 strides of one leg on the same ground, or about 4 minutes. That is not only so for strides that were
+  drawn: in three long walks with the device tuning in the large range, person 1 got 0.20 s on level ground after 229 strides (0.29 cheaper, by the
+  board), and person 0 got 0.12 s uphill after 216 (0.12 cheaper). Downhill, person 1 got
+  0.12 s after 216 (0.07 cheaper), which the drawn strides hardly ever could prove. So drawing strides by chance makes the proof look harder than it
+  is on steady ground. The truth says that 0.12 s is the best there, by 0.03. Nobody fell.
 - In MyoAssist, a healthy walker went on for 240 s while the device tuned in the large range. After 234 strides, it left the value at 0.15 s, because
   0.19 s was no better. The walker with a weak shin fell after 19 s, long before anything could be tuned.
 - The share of the push-off cannot be tuned like this. No sensor of the device shows how much that helps the person.
 - On level ground, the controller itself stops to trust its sensors for some seconds of a long walk (17 to 23 % of the strides of two people). The
-  tuning waits then. In short walks, that does not show.
+  tuning waits then. The shank's own tilt is off by up to 30° between 10 and 20 s, so the check of encoder against IMUs (`APART`) takes that for a
+  slip. In short walks and downhill, that does not show.
