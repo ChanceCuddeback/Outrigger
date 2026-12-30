@@ -56,7 +56,7 @@ impl Blueprint {
     /// The description has to name the folder of its meshes as `meshdir="meshes"`.
     pub fn from_file_with(
         path: impl AsRef<Path>,
-        edit: impl FnOnce(String) -> String,
+        edit: impl FnOnce(String) -> Result<String, Error>,
     ) -> Result<Self, Error> {
         let path = path.as_ref().canonicalize()?;
         let meshes = path.with_file_name("meshes");
@@ -65,7 +65,7 @@ impl Blueprint {
             &format!("meshdir=\"{}\"", meshes.display()),
             1,
         );
-        Self::from_xml(&edit(text))
+        Self::from_xml(&edit(text)?)
     }
 
     /// Reads MuJoCo's XML. Meshes need full paths then.
