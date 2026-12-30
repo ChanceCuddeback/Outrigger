@@ -18,6 +18,7 @@ It builds on a family of libraries:
 | --- | --- |
 | [`crates/outrigger`](crates/outrigger) | Gait events, the angle of the ankle, how much to push, and limits of the motor. For chips and computers |
 | [`python`](python) | The same code in Python, on two simulated persons: one in MyoAssist, and one who walks over slopes, stairs and logs |
+| [`sim`](sim) | A simulated person with muscles and reflexes, all in Rust: tendons that stretch, a cuff on flesh, slopes and steps, and getting used to a motor |
 | [`recordings`](recordings) | Runs that on recorded people, and says how good it is |
 | [`tools`](tools) | Turns an open dataset of 22 people into plain files |
 | [`docs/plans`](docs/plans) | What is being built now |
@@ -41,4 +42,5 @@ New work goes to the `dev` branch through pull requests.
 
 ## License
 
-Either of the [Apache License 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), as you like.
+Either of the [Apache License 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), as you like. Parts of [`sim`](sim) come from MyoAssist and
+its models, and are under the Apache License 2.0 alone. Its README says which.
