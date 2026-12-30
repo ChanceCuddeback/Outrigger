@@ -6,6 +6,7 @@ use outrigger::{
     ankle::{Ankle, FindHinge, Hinge},
     assist::{Assist, Follow, Law, Profile, Rest},
     doubt::Doubts,
+    feel,
     fit::{FitCheck, Sweep},
     footing::{Contact, Sole},
     insole::{Amplified, FLOOR_TERMS, FitInsole, Insole, Load},
@@ -466,6 +467,11 @@ impl Smooth {
         self.device.set_lift(lift_from(lift));
     }
 
+    /// A small torque for the next steps, in N·m, only for a foot in the air. See `Feel`.
+    fn set_test(&mut self, torque: f32) {
+        self.device.set_test(torque);
+    }
+
     /// Learns where 0 is, while the person stands upright.
     fn stand(&mut self) -> bool {
         self.device.stand()
@@ -517,6 +523,61 @@ impl Smooth {
     #[getter]
     fn trust(&self) -> f32 {
         self.last.map_or(0.0, |answer| answer.trust)
+    }
+}
+
+/// Finds out how hard a foot is to turn, see `outrigger::feel`.
+#[pyclass]
+struct Feel(feel::Feel);
+
+#[pymethods]
+impl Feel {
+    /// The size of the test torque in N·m, how hard the foot is to turn by a table, the least and the most of that in kg·m², and where the chance
+    /// begins.
+    #[new]
+    fn new(size: f32, table: f32, least: f32, most: f32, seed: u32) -> Self {
+        Self(feel::Feel::new(feel::Settings {
+            size,
+            table,
+            least,
+            most,
+            seed,
+        }))
+    }
+
+    /// Uses one reading: how fast the foot turns in rad/s, what the motor gives in N·m, `hold` and `trust` of the controller, and the time in s.
+    /// Gives the torque for `Smooth.set_test`.
+    #[pyo3(signature = (rate, motor, hold, trust, seconds))]
+    fn step(
+        &mut self,
+        rate: f32,
+        motor: Option<f32>,
+        hold: Option<f32>,
+        trust: f32,
+        seconds: f32,
+    ) -> PyResult<f32> {
+        let reading = feel::Reading {
+            rate,
+            motor,
+            hold,
+            trust,
+        };
+        self.0
+            .step(&reading, Elapsed::seconds(seconds))
+            .ok_or_else(|| PyValueError::new_err(format!("{seconds} s is no time")))
+    }
+
+    /// The number to use, in kg·m².
+    #[getter]
+    fn turns(&self) -> f32 {
+        self.0.turns()
+    }
+
+    /// The value and one standard deviation of it, in kg·m², from how many swings, and whether it believes that.
+    #[getter]
+    fn found(&self) -> (f32, f32, u16, bool) {
+        let found = self.0.found();
+        (found.turns, found.unsure, found.swings, found.believed)
     }
 }
 
@@ -689,6 +750,7 @@ fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Reactive>()?;
     module.add_class::<Rolling>()?;
     module.add_class::<Smooth>()?;
+    module.add_class::<Feel>()?;
     module.add_class::<Fit>()?;
     module.add_function(wrap_pyfunction!(corrections, module)?)
 }

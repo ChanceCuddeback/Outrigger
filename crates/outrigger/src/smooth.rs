@@ -109,6 +109,8 @@ pub struct Answer {
 pub struct Smooth {
     settings: Settings,
     lift: Lift,
+    /// A small torque from [`feel`](crate::feel), in N·m.
+    test: f32,
     ankle: JointAngle,
     guard: Guard,
     /// The last readings of the encoder in rad and of the distance sensor in m, and those while standing.
@@ -293,6 +295,7 @@ impl Smooth {
                 ..settings
             },
             lift: Lift::NONE,
+            test: 0.0,
             ankle: JointAngle::new(hinge),
             guard: Guard::new(if sane {
                 limits
@@ -320,6 +323,12 @@ impl Smooth {
     /// as the [limits](Limits) let it. Nothing else is forgotten.
     pub const fn set_lift(&mut self, lift: Lift) {
         self.lift = lift;
+    }
+
+    /// Adds a small torque in the next steps, in N·m, toes down positive, as far as the foot is in the air and the sensors are trusted. It is for
+    /// [`feel`](crate::feel). A number that makes no sense counts as 0.
+    pub const fn set_test(&mut self, torque: f32) {
+        self.test = if torque.is_finite() { torque } else { 0.0 };
     }
 
     /// Learns where 0 is, from a person who stands upright and still, with straight knees, on level ground. `false` if there was no good
@@ -440,7 +449,8 @@ impl Smooth {
         let sees = fades(state.blind, BLIND);
         state.air += (sees - contact - state.air) * new(seconds, SHIFTS);
         let lift = state.air * self.lift.torque(tilt, bend, ankle.rate, state.pushed);
-        let wanted = trust * help * ((share * needs).max(snug * state.load) - lift);
+        let wanted = trust
+            * (help * ((share * needs).max(snug * state.load) - lift) + state.air * self.test);
         state.torque = self.guard.step(&Some(wanted), time)?;
         Some(Answer {
             torque: state.torque,
