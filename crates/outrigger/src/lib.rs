@@ -9,6 +9,7 @@ pub mod footing;
 pub mod insole;
 pub mod limits;
 pub mod moment;
+pub mod prefer;
 pub mod probe;
 pub mod reactive;
 pub mod rolling;

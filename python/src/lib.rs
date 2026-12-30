@@ -11,6 +11,7 @@ use outrigger::{
     insole::{Amplified, FLOOR_TERMS, FitInsole, Insole, Load},
     limits::Limits,
     moment::{Correction, features, floor_moment},
+    prefer,
     reactive::{Answer, Senses, Settings},
     rolling,
     shaping::{Shaping, TERMS},
@@ -682,6 +683,115 @@ impl Fit {
     }
 }
 
+/// Looks at the steps of one leg, see `outrigger::prefer`.
+#[pyclass]
+struct Meter {
+    meter: prefer::Meter,
+}
+
+#[pymethods]
+impl Meter {
+    /// `on_foot` is the first axis of the hinge, and `long` how far the ball is in front of the heel, in m.
+    #[new]
+    fn new(on_foot: [f32; 3], long: f32) -> Self {
+        Self {
+            meter: prefer::Meter::new(on_foot.into(), long),
+        }
+    }
+
+    /// Uses one reading of the foot, and what the controller answered to it. When the foot has landed, it gives the stride: how close the toes
+    /// came to the floor in m, how fast the ball landed in m/s, the warmth in (N·m)²·s, and the least trust.
+    fn step(
+        &mut self,
+        foot: [f32; 6],
+        distance: Option<f32>,
+        hold: Option<f32>,
+        trust: f32,
+        torque: f32,
+        seconds: f32,
+    ) -> Option<[f32; 4]> {
+        let imu = imu(foot);
+        let reading = prefer::Reading {
+            gyro: imu.gyro,
+            accel: imu.accel,
+            distance,
+            hold,
+            trust,
+            torque,
+        };
+        self.meter
+            .step(&reading, Elapsed::seconds(seconds))
+            .map(|stride| [stride.toes, stride.slap, stride.warmth, stride.trust])
+    }
+}
+
+/// Looks for the cheapest value of one setting while somebody walks, see `outrigger::prefer`.
+#[pyclass]
+struct Prefer {
+    prefer: prefer::Prefer,
+}
+
+#[pymethods]
+impl Prefer {
+    /// `range` has the least, the most and the first value, how close the toes may come in m, and the least trust. `price` has what a slap costs
+    /// for each m/s, the warmth for each (N·m)²·s, toes that are too close for each m, and how far they should stay away in m.
+    #[new]
+    fn new(range: [f32; 5], price: [f32; 4]) -> Self {
+        let [from, to, start, toes, trust] = range;
+        let [slap, warmth, close, clear] = price;
+        Self {
+            prefer: prefer::Prefer::new(
+                prefer::Range {
+                    from,
+                    to,
+                    start,
+                    toes,
+                    trust,
+                },
+                prefer::Price {
+                    slap,
+                    warmth,
+                    close,
+                    clear,
+                },
+            ),
+        }
+    }
+
+    /// Uses one stride of a `Meter`, and gives the value for the next swing.
+    fn step(&mut self, stride: [f32; 4]) -> f32 {
+        let [toes, slap, warmth, trust] = stride;
+        self.prefer.step(&prefer::Stride {
+            toes,
+            slap,
+            warmth,
+            trust,
+        })
+    }
+
+    #[getter]
+    fn value(&self) -> f32 {
+        self.prefer.value()
+    }
+
+    /// "tries", "proves", "keeps" or "leaves".
+    #[getter]
+    fn phase(&self) -> &'static str {
+        match self.prefer.phase() {
+            prefer::Phase::Tries => "tries",
+            prefer::Phase::Proves => "proves",
+            prefer::Phase::Keeps => "keeps",
+            prefer::Phase::Leaves => "leaves",
+        }
+    }
+
+    /// How much cheaper each step was with the new value, and how many times that is larger than its error. `None` before that is proved.
+    #[getter]
+    fn sure(&self) -> Option<(f32, f32)> {
+        self.prefer.sure()
+    }
+}
+
 #[pymodule]
 fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Fitting>()?;
@@ -689,6 +799,8 @@ fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Reactive>()?;
     module.add_class::<Rolling>()?;
     module.add_class::<Smooth>()?;
+    module.add_class::<Meter>()?;
+    module.add_class::<Prefer>()?;
     module.add_class::<Fit>()?;
     module.add_function(wrap_pyfunction!(corrections, module)?)
 }
