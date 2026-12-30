@@ -118,6 +118,11 @@ pub struct Traits {
     /// Muscles take so many times as long to wake up and to relax. 1 at first, which is 10 and 40 ms.
     pub slower: f64,
     /// Relaxed fibers that get stretched pull so many times as hard. 1 at first.
+    ///
+    /// The muscles of this model are stiffer here than those of others: at 1.2 usual lengths they pull with 0.05 to 0.18 of their strongest
+    /// pull, depending on the muscle. The curve of Thelen (Journal of Biomechanical Engineering, 2003) for young adults gives 0.03. Walkers
+    /// with elastic tendons stay up far more often with 0.5, but not with 0.75 or 0.35, so it also depends on the walker. `walkers/soft.txt`
+    /// is for 0.5.
     pub passive: f64,
 }
 
