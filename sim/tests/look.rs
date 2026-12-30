@@ -5,7 +5,7 @@ use std::path::Path;
 use outrigger_sim::exo::Off;
 use outrigger_sim::ground::Ground;
 use outrigger_sim::look::{Look, Looking, Seen};
-use outrigger_sim::reflex::{Gains, LegSenses, Senses};
+use outrigger_sim::reflex::{Gains, LegSenses, Muscle, Reflexes, Senses};
 use outrigger_sim::setup::{Place, Setup};
 use outrigger_sim::tune::in_parallel;
 use outrigger_sim::walker::{Muscles, Numbers, Person, Settings, Walk, Walker};
@@ -220,4 +220,56 @@ fn manages_means_beyond_the_last_edge() {
     assert_eq!(walk.fell, None);
     assert!(!short.manages(&walk, &walker));
     assert!(walker.senses().legs[Side::Right].other_ankle < 4.6);
+}
+
+/// Somebody who looks, but was made before there was climbing.
+#[test]
+fn a_walker_with_the_old_look_can_still_be_read() {
+    let looks = numbers("looks").1.numbers();
+    assert!(looks[..Look::OLD].iter().any(|x| *x != 0.0));
+    assert_eq!(looks[Look::OLD..], [0.0; Look::COUNT - Look::OLD]);
+}
+
+#[test]
+fn climbing_straightens_only_the_leg_that_stands_higher() {
+    let gains = PerSide::new(|_| Gains::from_numbers(&numbers("level").reflexes()));
+    // Both feet stand, the right one 10 cm higher, with a bent knee and hip.
+    let ground = Ground::single_step(0.1).unwrap();
+    let mut both = senses(5.35, 4.65);
+    for side in Side::BOTH {
+        let leg = &mut both.legs[side];
+        (leg.load, leg.other_load, leg.knee, leg.hip) = (0.5, 0.5, 2.6, 2.6);
+    }
+    let drive = |look: Look| {
+        let mut reflexes = Reflexes::new(gains, Side::Right);
+        let mut looking = Looking::new(look);
+        let mut step = || looking.step(&mut reflexes, &both, &PerSide::default(), &ground);
+        // At first, one leg is taken to be in the air.
+        step();
+        step()
+    };
+    let off = drive(Look::default());
+    let climbs = drive(Look {
+        climb_knee: 0.5,
+        climb_hip: 0.5,
+        ..Look::default()
+    });
+    let muscle =
+        |drive: &outrigger_sim::reflex::Drive, muscle: Muscle| drive.right[muscle as usize];
+    for one in [Muscle::Vas, Muscle::Glu] {
+        assert!(muscle(&climbs, one) > muscle(&off, one) + 0.1, "{one:?}");
+    }
+    assert_eq!(climbs.left, off.left);
+    // Muscles are never excited more than fully, or less than at rest, whatever the numbers are.
+    for strength in [1e9, -1e9, f64::NAN] {
+        let wild = drive(Look {
+            climb_knee: strength,
+            climb_hip: strength,
+            ..Look::default()
+        });
+        assert!(
+            wild.right.iter().all(|x| (0.01..=1.0).contains(x)),
+            "{wild:?}"
+        );
+    }
 }

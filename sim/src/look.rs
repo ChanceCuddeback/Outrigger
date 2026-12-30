@@ -13,7 +13,9 @@
 //! 4. If the foot would come down on an edge, the leg aims for the closest place where all of it fits. If that will happen up to two steps
 //!    later, each step until then does its share.
 //!
-//! It never moves the body itself. All that it can do is change what the reflexes aim for and how strongly they answer.
+//! 5. The leg that stands higher straightens its knee and its hip and lifts the body, and the one that stands higher on the way down gives way.
+//!
+//! It never moves the body itself. All that it can do is change what the reflexes aim for and how strongly the muscles are excited.
 //!
 //! # What does not work
 //!
@@ -24,8 +26,10 @@
 //! - It thinks that feet are as long as those of the model.
 //! - Where no foothold is long enough for the foot, it takes the middle.
 
+use std::f64::consts::PI;
+
 use crate::ground::Ground;
-use crate::reflex::{Aim, Gains, Reflexes, Senses};
+use crate::reflex::{Aim, Drive, Gains, Muscle, Reflexes, Senses};
 use crate::{PerSide, Side};
 
 /// How far the heel is behind the ankle, in m, with a little to spare.
@@ -67,6 +71,13 @@ pub struct Look {
     pub down: Change,
     /// How much further back the leg should land, in rad, for each 10 cm that the foot would come down too far in front.
     pub place: f64,
+    /// Climbing: how strongly the vasti straighten the knee of the leg that stands higher, for each rad that it is bent.
+    pub climb_knee: f64,
+    /// Climbing: how strongly the gluteus straightens its hip, for each rad that it is bent.
+    pub climb_hip: f64,
+    /// How strongly the vasti of the leg that stands answer to their force while the other one swings to a lower place. Negative lets the knee
+    /// give way, so that the body comes down.
+    pub sink: f64,
 }
 
 /// The part of a [`Look`] that is for one direction, up or down.
@@ -118,7 +129,9 @@ impl Change {
 
 impl Look {
     /// How many numbers it has.
-    pub const COUNT: usize = 5 + 2 * Change::COUNT;
+    pub const COUNT: usize = Self::OLD + 3;
+    /// How many somebody had who could not climb. Files with so many still work.
+    pub const OLD: usize = 5 + 2 * Change::COUNT;
 
     /// All of them, in the order in which they are written here.
     pub fn numbers(&self) -> [f64; Self::COUNT] {
@@ -133,7 +146,7 @@ impl Look {
             .into_iter()
             .chain(self.up.numbers())
             .chain(self.down.numbers())
-            .chain([self.place]);
+            .chain([self.place, self.climb_knee, self.climb_hip, self.sink]);
         for (place, number) in all.iter_mut().zip(numbers) {
             *place = number;
         }
@@ -151,6 +164,9 @@ impl Look {
             up: change(4),
             down: change(4 + Change::COUNT),
             place: numbers[4 + 2 * Change::COUNT],
+            climb_knee: numbers[Self::OLD],
+            climb_hip: numbers[Self::OLD + 1],
+            sink: numbers[Self::OLD + 2],
         }
     }
 
@@ -289,14 +305,18 @@ impl Looking {
                 return gains;
             }
             gains.glu_force *= factor(change.glu * rise);
-            gains.vas_force *= factor(change.vas * rise);
+            let mut vas = change.vas * rise;
             gains.lean += within(change.lean * rise, MOST.leg);
             if swings[side.other()] {
                 let (change, rise) = by(seen[side.other()].rise);
                 let push = factor(change.push * rise);
                 gains.sol_force *= push;
                 gains.gas_force *= push;
+                if seen[side.other()].rise < 0.0 {
+                    vas += look.sink * rise;
+                }
             }
+            gains.vas_force *= factor(vas);
             gains
         });
         (aims, gains)
@@ -309,7 +329,7 @@ impl Looking {
         senses: &Senses,
         aim: &PerSide<Aim>,
         ground: &Ground,
-    ) -> crate::reflex::Drive {
+    ) -> Drive {
         let swings = PerSide::new(|side| reflexes.swinging(side));
         let seen = self.see(senses, swings, ground);
         let before = *reflexes.gains();
@@ -324,6 +344,33 @@ impl Looking {
             }),
         );
         *reflexes.gains_mut() = before;
+        self.climb(drive, &seen, swings, senses)
+    }
+
+    /// Straightens the leg that stands higher than the other one.
+    fn climb(
+        &self,
+        mut drive: Drive,
+        seen: &PerSide<Seen>,
+        swings: PerSide<bool>,
+        senses: &Senses,
+    ) -> Drive {
+        for side in Side::BOTH {
+            if swings[side] || seen[side].rise <= 0.0 {
+                continue;
+            }
+            let rise = tenths(seen[side].rise);
+            let leg = &senses.legs[side];
+            for (muscle, strength, angle) in [
+                (Muscle::Vas, self.look.climb_knee, leg.knee),
+                (Muscle::Glu, self.look.climb_hip, leg.hip),
+            ] {
+                let bent = within(PI - angle, PI).max(0.0);
+                let muscle = &mut drive[side][muscle as usize];
+                // As much as the reflexes allow themselves.
+                *muscle = (*muscle + within(strength * rise * bent, 1.0)).clamp(0.01, 1.0);
+            }
+        }
         drive
     }
 }

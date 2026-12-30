@@ -216,3 +216,26 @@ fn the_sturdy_walker_is_sturdy() {
         trials.len()
     );
 }
+
+#[test]
+fn stairs_are_as_deep_as_asked() {
+    let read =
+        |line: &str| Setup::read(line.split(' ').map(String::from), |_, _| Ok(false)).unwrap();
+    let edges = |line: &str| {
+        let setup = read(line);
+        setup.last_edge() - setup.run_up
+    };
+    assert!((edges("--ground stairs-up:0.05") - 7.0 * 0.3).abs() < 1e-9);
+    assert!((edges("--ground stairs-down:0.05 --tread 0.7") - 7.0 * 0.7).abs() < 1e-9);
+}
+
+/// The easiest trials of a search have to exist, too.
+#[test]
+fn the_easiest_grounds_can_be_made() {
+    use outrigger_sim::trial::{Kind, lesson};
+    for hard in [0.0, 0.05, 1.0] {
+        for trial in lesson(&Kind::GROUND, 1, 20, |_| hard) {
+            assert!(trial.person(&Setup::default()).is_ok(), "{trial:?}");
+        }
+    }
+}

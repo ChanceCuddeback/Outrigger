@@ -116,7 +116,10 @@ impl Trial {
         let most = HARDEST[kind as usize];
         Self {
             kind,
-            size: if kind == Kind::Bumps || kind.is_steps() {
+            size: if kind.is_steps() {
+                // Lower ones cannot be made.
+                (most * hard).max(0.01)
+            } else if kind == Kind::Bumps {
                 most * hard
             } else {
                 sign * most * hard

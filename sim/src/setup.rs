@@ -16,6 +16,7 @@ use crate::{PerSide, Side};
 /// What the options are, for a program to print.
 pub const OPTIONS: &str = "Options:
   --ground G    level, uphill:DEGREES, downhill:DEGREES, stairs-up:RISE, stairs-down:RISE, step:HEIGHT, uneven:MOST, logs (heights in m)
+  --tread M     how deep the steps of stairs are. 0.3 at first, as in a house. With 0.7, people take one at a time
   --run-up M    so many m of level ground come first. 5 at first
   --tilt D      tilts gravity by so many degrees instead, uphill is positive, as MyoAssist does
   --muscles M   stiff (those of MuJoCo) or elastic, or elastic:STRAIN of the Achilles tendon
@@ -163,6 +164,8 @@ pub struct Setup {
     pub place: Place,
     /// How long the level ground before it is, in m.
     pub run_up: f64,
+    /// How deep the steps of stairs are, in m.
+    pub tread: f64,
     /// What the muscles are made of.
     pub muscles: Muscles,
     /// What elastic muscles are like apart from their tendons. Those of MuJoCo stay as they are.
@@ -192,6 +195,7 @@ impl Default for Setup {
         Self {
             place: Place::Level,
             run_up: Ground::RUN_UP,
+            tread: Ground::TREAD,
             muscles: Muscles::default(),
             traits: Traits::default(),
             settings: Settings::default(),
@@ -268,6 +272,7 @@ impl Setup {
             let unknown = || Error::Input(format!("--{name} cannot be {value:?}"));
             match name {
                 "ground" => ground.clone_from(&value),
+                "tread" => setup.tread = amount(name, &value, false)?,
                 "run-up" => setup.run_up = amount(name, &value, false)?,
                 "tilt" => setup.settings.slope = finite(name, &value)?.to_radians(),
                 "muscles" => {
@@ -381,7 +386,13 @@ impl Setup {
     }
 
     fn ground(&self) -> Result<Ground, Error> {
-        self.place.ground()?.with_run_up(self.run_up)
+        let ground = match self.place {
+            Place::Stairs(rise) if rise != 0.0 => {
+                Ground::stairs(rise > 0.0, rise.abs(), self.tread, 8)?
+            }
+            place => place.ground()?,
+        };
+        ground.with_run_up(self.run_up)
     }
 
     /// Whether the person gets over all of the ground: does not fall, and at the end is at least 2 m behind the last edge.
