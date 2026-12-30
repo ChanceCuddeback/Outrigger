@@ -14,7 +14,7 @@ use outrigger_sim::walker::{Device, Muscles, Numbers, Person, Walk};
 use outrigger_sim::world::Error;
 
 const MINE: &str = "\
-  --grow WHAT   what becomes harder step by step: ground, muscles, exo, device or tilt. More than one with commas. The rest is there from
+  --grow WHAT   what becomes harder step by step: ground, muscles, exo, device, balance or tilt. More than one with commas. The rest is there from
                 the start
   --speed V     how fast the person should walk, in m/s. 1.25 at first
   --from-speed  how fast the start walks, if it is not the same
@@ -57,6 +57,7 @@ impl Goal {
                     }
                 }
                 "exo" => setup.kind = setup.kind.scaled(share),
+                "balance" => setup.settings.balance *= share,
                 "device" => {
                     setup.settings.device = Device::TUTORIAL.between(&setup.settings.device, share);
                 }
@@ -77,7 +78,11 @@ impl Goal {
         }
         let level = self.setup.settings.slope == 0.0 && self.setup.place.is_level();
         // People choose another speed on a slope, too.
-        let spare = if level { 0.05 } else { 0.25 };
+        let spare = match (level, self.sure) {
+            (true, false) => 0.05,
+            (true, true) => 0.15,
+            (false, _) => 0.25,
+        };
         let off = ((walk.speed - self.speed_at(share)).abs() - spare).max(0.0);
         100.0 * walk.effort / walk.speed.max(0.1) + 200.0 * off
     }
@@ -105,10 +110,9 @@ fn run() -> Result<(), Error> {
         }
         Ok(true)
     })?;
-    if let Some(odd) = grow
-        .iter()
-        .find(|what| !["ground", "muscles", "exo", "device", "tilt"].contains(&what.as_str()))
-    {
+    if let Some(odd) = grow.iter().find(|what| {
+        !["ground", "muscles", "exo", "device", "balance", "tilt"].contains(&what.as_str())
+    }) {
         return Err(Error::Input(format!("--grow does not know {odd:?}")));
     }
     let [start, end] = &setup.files.clone()[..] else {
@@ -116,7 +120,8 @@ fn run() -> Result<(), Error> {
     };
     (way.seed, way.last_rounds) = (setup.settings.seed + 1, 40);
     if grow.is_empty() {
-        way.step = 1.0;
+        // There is only one step to take, and nothing to go back to.
+        (way.step, way.smallest) = (1.0, 1.0);
     }
     let start = Numbers::read(start)?;
     let fit = if setup.kind == Kind::Off {

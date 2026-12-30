@@ -367,6 +367,14 @@ impl World {
         [x, y, z]
     }
 
+    /// How fast a body turns about the axes of the world, in rad/s.
+    pub fn turning(&self, body: Body) -> [f64; 3] {
+        let [x, y, z, ..] = self
+            .data
+            .object_velocity(MjtObjBase::mjOBJ_XBODY, body.0, false);
+        [x, y, z]
+    }
+
     /// Where the origin of a body is, in m.
     pub fn place(&self, body: Body) -> [f64; 3] {
         self.data.xpos()[body.0]

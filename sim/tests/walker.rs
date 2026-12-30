@@ -529,3 +529,36 @@ fn breaking_down_is_a_fall() {
     let end = (0..50).find_map(|_| one.step(&mut Off).err());
     assert!(matches!(end, Some(Error::BrokeDown { .. })), "{end:?}");
 }
+
+/// The rate has to be the slope of the angle, which MyoAssist gets wrong.
+#[test]
+fn the_nerves_can_feel_how_fast_the_trunk_leans_over() {
+    let person = Person::new(
+        outrigger_sim::ground::Ground::level(),
+        outrigger_sim::walker::Muscles::MuJoCo,
+    )
+    .unwrap();
+    let numbers = Numbers::read(home().join("walkers/tutorial.txt")).unwrap();
+    let settings = Settings {
+        balance: 1.0,
+        ..Settings::default()
+    };
+    let mut walker = Walker::new(&person, &numbers, &settings).unwrap();
+    let still = walker
+        .reflexes_mut()
+        .step(&Senses::default(), &PerSide::default());
+    let (mut before, mut most) = (walker.senses(), 0.0_f64);
+    for _ in 0..40 {
+        walker.step_with(&still, &mut Off).unwrap();
+        let now = walker.senses();
+        let slope = (now.lean - before.lean) / 0.02;
+        assert!(
+            (slope - f64::midpoint(now.lean_rate, before.lean_rate)).abs()
+                < 0.1 + 0.2 * slope.abs(),
+            "{slope}"
+        );
+        most = most.max(slope.abs());
+        before = now;
+    }
+    assert!(most > 0.3, "it has to lean over for this to say anything");
+}
