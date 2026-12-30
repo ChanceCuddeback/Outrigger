@@ -19,6 +19,7 @@ pub const OPTIONS: &str = "Options:
   --muscles M   stiff (those of MuJoCo) or elastic, or elastic:STRAIN of the Achilles tendon
   --cuff yes    puts slack and flesh between the motor and the leg
   --balance yes the nerves feel how fast the trunk leans over. Only for walkers that were tuned with it
+  --plumb yes   with --tilt, the nerves feel the lean of the trunk against true upright, and not against the floor
   --device D    ours or tutorial
   --exo E       off, timed:N·m, pjmc:N·m/kg, shaping:SHARE, reactive:SHARE, rolling:SHARE, seeing:SHARE
   --fit FILE    another walker of the same body, who finds out on level ground how the sensors sit. For walkers who only walk elsewhere
@@ -272,6 +273,7 @@ impl Setup {
                 }
                 "cuff" => setup.settings.cuff = yes(name, &value)?.then(Cuff::default),
                 "balance" => setup.settings.balance = f64::from(u8::from(yes(name, &value)?)),
+                "plumb" => setup.settings.plumb = yes(name, &value)?,
                 "device" => {
                     setup.settings.device = match value.as_str() {
                         "ours" => Device::default(),

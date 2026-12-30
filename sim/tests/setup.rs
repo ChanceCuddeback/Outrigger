@@ -27,6 +27,7 @@ fn nonsense_is_refused() {
     for words in [
         "--cuff maybe",
         "--balance 0.5",
+        "--plumb 1",
         "--exo shaping:nan",
         "--exo pjmc:-1",
         "--exo magic:1",
