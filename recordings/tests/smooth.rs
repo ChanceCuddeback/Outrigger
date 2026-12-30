@@ -106,6 +106,17 @@ fn walk(
     seconds: f64,
     change: impl Fn(&mut Pair, f64),
 ) -> Vec<[Answer; 2]> {
+    walk_and_look(settings, leg, seconds, change, |_| {})
+}
+
+/// The same, and shows the device of the first leg after each reading.
+fn walk_and_look(
+    settings: Settings,
+    leg: &Roller,
+    seconds: f64,
+    change: impl Fn(&mut Pair, f64),
+    look: impl Fn(&Smooth),
+) -> Vec<[Answer; 2]> {
     let (mut devices, mut dice) = ([Smooth::new(hinge(), settings, LIMITS); 2], Dice(6));
     let mut holds = [Some(1.0); 2];
     (0..((STAND + seconds) / DT) as usize)
@@ -121,6 +132,7 @@ fn walk(
                     .unwrap()
             });
             holds = answers.map(|answer| answer.hold);
+            look(&devices[0]);
             if i == 500 {
                 assert!(devices.iter_mut().all(Smooth::stand));
             }
@@ -518,4 +530,154 @@ fn begins_anew_after_a_gap() {
     let before = (0..4000).map(|i| step(i, DT)).last().unwrap();
     assert!(before > 0.95);
     assert!(step(4000, 0.2) < 0.1);
+}
+
+/// Walks with the distance sensor of the first leg moved by so many m from 8 s on. Gives what the devices said, and where the floor seems now.
+fn walk_with_a_moved_sensor(seconds: f64, moved: f32) -> (Vec<[Answer; 2]>, f32) {
+    let shift = core::cell::Cell::new(0.0);
+    let answers = walk_and_look(
+        SETTINGS,
+        &LEG,
+        seconds,
+        |pair, time| {
+            if time >= 8.0 {
+                pair[0].distance = pair[0]
+                    .distance
+                    .map(|distance| (distance + moved).max(0.001));
+            }
+        },
+        |device| shift.set(device.shift()),
+    );
+    (answers, shift.get())
+}
+
+#[test]
+fn a_sensor_that_has_moved_finds_the_floor_again() {
+    let (whole, _) = walk_with_a_moved_sensor(20.0, 0.0);
+    for moved in [-0.01, 0.01, 0.015] {
+        let (answers, shift) = walk_with_a_moved_sensor(20.0, moved);
+        assert!((shift - moved).abs() < 0.0015, "{shift} for {moved}");
+        // After 6 more strides, it helps as before.
+        for ([now, _], [before, _]) in answers.iter().zip(&whole).skip(7300) {
+            assert!(
+                (now.torque - before.torque).abs() < 1.5,
+                "{} instead of {}",
+                now.torque,
+                before.torque
+            );
+        }
+    }
+}
+
+#[test]
+fn a_sensor_that_sits_well_keeps_its_zero() {
+    for slope in [0.0, 0.12, -0.12] {
+        let shift = core::cell::Cell::new(0.0_f32);
+        let leg = Roller { slope, ..LEG };
+        let _ = walk_and_look(
+            SETTINGS,
+            &leg,
+            60.0,
+            |_, _| {},
+            |device| {
+                shift.set(shift.get().max(device.shift().abs()));
+            },
+        );
+        assert!(shift.get() < 0.002, "{} at {slope}", shift.get());
+    }
+}
+
+#[test]
+fn a_foot_in_the_air_is_no_floor() {
+    // Held still 3 cm up for a minute, while the shank stays as it is, and then while it swings as on a chair.
+    for swings in [0.0, 0.5] {
+        let shift = core::cell::Cell::new(0.0);
+        let _ = walk_and_look(
+            SETTINGS,
+            &LEG,
+            66.0,
+            |pair, time| {
+                if time >= 8.0 {
+                    let (angle, rate) = (
+                        (3.0 * time).sin() * swings,
+                        3.0 * swings * (3.0 * time).cos(),
+                    );
+                    // Foot and shank swing together, because nothing holds the foot.
+                    let imu = Imu {
+                        gyro: Vector3::new(0.0, -rate as f32, 0.0),
+                        accel: Vector3::new(
+                            (9.81 * angle.sin()) as f32,
+                            0.0,
+                            (9.81 * angle.cos()) as f32,
+                        ),
+                    };
+                    (pair[0].imus, pair[0].encoder, pair[0].distance) = ([imu; 2], 1.3, Some(0.08));
+                }
+            },
+            |device| shift.set(device.shift()),
+        );
+        assert!(shift.get().abs() < 0.003, "{} with {swings}", shift.get());
+    }
+}
+
+#[test]
+fn lets_go_if_the_sensor_has_moved_far() {
+    // At once by so much that this can be no floor. Then the foot seems to be in the air.
+    for moved in [0.05, 0.35] {
+        let (answers, shift) = walk_with_a_moved_sensor(20.0, moved);
+        assert!(shift.abs() < 0.003);
+        assert!(
+            answers[4300..]
+                .iter()
+                .all(|[answer, _]| answer.torque < 0.3)
+        );
+    }
+    // Or slowly, by 4 mm in each stride. It follows that until it hangs too loose.
+    let answers = walk(SETTINGS, &LEG, 30.0, |pair, time| {
+        let moved = 0.004 / ROLLS[3] * (time - 8.0).max(0.0);
+        pair[0].distance = pair[0].distance.map(|distance| distance + moved as f32);
+    });
+    assert!(answers[5500][0].trust > 0.95);
+    assert_eq!(answers.last().unwrap()[0].trust, 0.0);
+}
+
+#[test]
+fn standing_again_learns_the_floor_anew() {
+    let mut device = Smooth::new(hinge(), SETTINGS, LIMITS);
+    let mut dice = Dice(6);
+    for i in 0..10_000 {
+        let time = f64::from(i) * DT;
+        let [mut mine, _] = senses(&LEG, if time < 18.0 { time } else { 0.0 }, &mut dice);
+        mine.distance = mine
+            .distance
+            .map(|distance| distance + if time < 5.0 { 0.0 } else { 0.01 });
+        mine.other = Some(0.0);
+        let _ = device.step(&mine, Elapsed::seconds(DT as f32));
+        if i == 500 || i == 9999 {
+            assert!(i == 500 || (device.shift() - 0.01).abs() < 0.0015);
+            assert!(device.stand());
+            assert_eq!(device.shift(), 0.0);
+        }
+    }
+}
+
+#[test]
+fn an_old_reading_is_no_floor() {
+    let shift = core::cell::Cell::new(0.0);
+    // The foot is flat. One last reading is wrong by 15 mm, and then there is none for 0.25 s.
+    assert_eq!(LEG.foot(at(8.5)).2, Touch::Flat);
+    let _ = walk_and_look(
+        SETTINGS,
+        &LEG,
+        6.75,
+        |pair, time| {
+            if time >= 8.502 {
+                pair[0].distance = None;
+            } else if time >= 8.499 {
+                pair[0].distance = Some(0.065);
+            }
+        },
+        |device| shift.set(device.shift()),
+    );
+    assert!(shift.get() < 0.0007, "{}", shift.get());
 }

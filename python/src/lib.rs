@@ -476,6 +476,12 @@ impl Smooth {
         self.last?.needs
     }
 
+    /// How far the distance sensor has moved away from the floor since the person stood, as learned, in m.
+    #[getter]
+    fn shift(&self) -> f32 {
+        self.device.shift()
+    }
+
     /// How far it trusts its sensors, from 0 to 1.
     #[getter]
     fn trust(&self) -> f32 {
