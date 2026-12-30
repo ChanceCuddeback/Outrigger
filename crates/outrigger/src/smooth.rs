@@ -49,7 +49,7 @@
 
 use trimline::{
     imu::{GRAVITY, Imu},
-    nalgebra::ComplexField,
+    nalgebra::{ComplexField, RealField},
     skeg::{Controller, Elapsed},
 };
 
@@ -195,9 +195,10 @@ const REMEMBERS: f32 = 0.7;
 /// counts, in s. In healthy walks of simulated people, it was up to 0.15.
 const BEND: (f32, f32) = (0.22, 0.006);
 const LATELY: f32 = 2.0;
-/// How far encoder and IMUs may be apart on average, in rad. In healthy walks, it was up to 0.36, because the tilt of the shank's IMU drifts
-/// by up to 20° while somebody walks. The torque does not need that tilt, only how fast the shank turns.
-const APART: f32 = 0.55;
+/// How far encoder and IMUs may be apart on average while the foot stands, in rad. In healthy walks, it was up to 0.19, because the shank does
+/// not stand still over the foot. So much time on the floor counts, in s, which takes some steps.
+const APART: f32 = 0.34;
+const COMPARES: f32 = 1.0;
 /// How steep the ground may seem, in rad.
 const STEEP: f32 = 0.35;
 /// For which share of the time the foot may seem to be on the floor while the leg swings, on average.
@@ -383,9 +384,10 @@ impl Smooth {
         };
         let bend = encoder - zero;
         self.find_floor(&ankle, distance - floor, seconds);
+        let felt = self.ankle.shank_felt(&senses.imus[1]);
         let near = fades(distance - floor - self.shift, NEAR) * fades(self.state.blind, BLIND);
         let trust = fades(
-            self.doubt(&ankle, bend, near, senses.other, seconds),
+            self.doubt(&ankle, felt, bend, near, senses.other, seconds),
             DOUBTS,
         );
 
@@ -464,6 +466,7 @@ impl Smooth {
     fn doubt(
         &mut self,
         ankle: &Ankle,
+        felt: Option<f32>,
         bend: f32,
         near: f32,
         other: Option<f32>,
@@ -476,7 +479,13 @@ impl Smooth {
         state.motor = Some(bend);
         let share = new(seconds, LATELY);
         state.drift = (state.drift + turned) * (1.0 - share);
-        state.apart += (bend - ankle.angle - state.apart) * share;
+        // In the swing, the accelerometer on the shank feels more of the leg than of gravity.
+        if let Some(felt) = felt {
+            // The angle of the ankle without the encoder. It may go around once.
+            let (sin, cos) = ComplexField::sin_cos(bend + felt - ankle.angle - ankle.shank_tilt);
+            let apart = RealField::atan2(sin, cos);
+            state.apart += (apart - state.apart) * stands(ankle) * new(seconds, COMPARES);
+        }
         let odd = near * (1.0 - fades(ankle.turning[1], SWINGS));
         state.stuck += (odd - state.stuck) * share;
         state.lost += (stands(ankle) * (1.0 - near) - state.lost) * new(seconds, WATCHES);

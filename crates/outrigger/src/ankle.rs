@@ -273,6 +273,16 @@ impl JointAngle {
         self.state.known.map(|both| both.map(|tilt| tilt.angle))
     }
 
+    /// How far the shank seems to be tilted by its accelerometer alone, in rad. `None` if that makes no sense.
+    ///
+    /// It takes everything for gravity that pushes the shank. So it is only good to some degrees while the foot stands, and useless in the swing.
+    #[must_use]
+    pub fn shank_felt(&self, shank: &Imu<f32>) -> Option<f32> {
+        let strength = shank.accel.norm();
+        (strength.is_finite() && strength > 1.0)
+            .then(|| turned(&self.hinge.on_shank, &self.hinge.shank_up, &shank.accel))
+    }
+
     /// What pushes the IMU on the foot forward and up in the room, without gravity, in m/s². `None` before the first reading.
     ///
     /// Give it the same reading as the last [`step`](Controller::step).

@@ -935,3 +935,40 @@ fn a_new_lift_works_like_one_that_was_there_from_the_start() {
     }
     assert!(before && lifts);
 }
+
+/// The leg is shaken hard while it swings, so the accelerometer on the shank does not feel where up is. On the floor, it does.
+fn shaken_in_the_air(pair: &mut Pair, time: f64) {
+    for (senses, later) in pair.iter_mut().zip([0.0, ROLLS[3] / 2.0]) {
+        if time > STAND && LEG.foot(at(time) + later).2 == Touch::Air {
+            // As strong as gravity, but 40° off, so that the strength alone does not give it away.
+            senses.imus[1].accel = Vector3::new(6.3, 0.0, 7.5);
+        }
+    }
+}
+
+#[test]
+fn keeps_its_trust_if_the_leg_is_shaken_while_it_swings() {
+    let answers = walk(SETTINGS, &LEG, 60.0, shaken_in_the_air);
+    let least = answers[4000..]
+        .iter()
+        .flatten()
+        .fold(1.0_f32, |least, answer| least.min(answer.trust));
+    assert!(least > 0.95, "{least}");
+}
+
+#[test]
+fn notices_an_encoder_that_has_slipped_even_if_the_leg_is_shaken() {
+    for slip in [-0.45_f32, 0.45] {
+        let answers = walk(SETTINGS, &LEG, 40.0, |pair, time| {
+            shaken_in_the_air(pair, time);
+            // Within 10 s, so that no moment looks wrong.
+            pair[0].encoder += slip * ((time - 10.0) / 10.0).clamp(0.0, 1.0) as f32;
+        });
+        assert!(answers[4500][0].trust > 0.95);
+        assert!(
+            answers.last().unwrap()[0].trust < 0.05,
+            "{} for {slip}",
+            answers.last().unwrap()[0].trust
+        );
+    }
+}
