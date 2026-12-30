@@ -4,12 +4,12 @@ import unittest
 
 import numpy as np
 
-from course import drop
+from course import drop, terrain
 from course.exos import SHARE, reactive, rolling_for, smooth_for
 from course.fit import check
-from course.people import fit, run
+from course.people import PEOPLE, fit, run
 from course.person import GRAVITY, SIDES, Exo
-from course.walk import STAND, column
+from course.walk import STAND, Run, column
 
 
 class Walks(unittest.TestCase):
@@ -112,6 +112,22 @@ class Walks(unittest.TestCase):
             self.assertIsNone(fell)
             for side in "rl":
                 self.assertAlmostEqual(devices[side].shift, moved, delta=0.004)
+
+    def test_a_long_walk_keeps_its_trust(self):
+        # The short courses end before an average over many steps can go wrong.
+        walk = Run(terrain.level(np.random.default_rng(700), 50), PEOPLE[0], seed=0)
+        walk.controllers, devices = smooth_for(walk, self.known)
+        least, inner = [1.0], walk.controllers["r"]
+
+        def step(*senses):
+            torque = inner(*senses)
+            least[0] = min(least[0], devices["r"].trust) if len(walk.poses) > 2500 else 1.0
+            return torque
+
+        walk.controllers["r"] = step
+        _, fell = walk.go(40)
+        self.assertIsNone(fell)
+        self.assertGreater(least[0], 0.95)
 
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)
