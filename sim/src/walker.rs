@@ -335,6 +335,11 @@ pub struct Settings {
     ///
     /// Gravity is tilted instead of the floor. So heights, and the lean that the nerves feel, are measured from the floor and not from upright.
     pub slope: f64,
+    /// How much the nerves feel of how fast the trunk leans over, from 0 to 1.
+    ///
+    /// MyoAssist reads the turning about the wrong axis, which is always 0 in a plane. So its walkers never had this reflex, and 0 is right for
+    /// them. A walker needs to be tuned with it, with `tune --balance yes`.
+    pub balance: f64,
     /// Where the noise of the sensors begins. The same number gives the same walk.
     pub seed: u64,
 }
@@ -535,6 +540,7 @@ pub struct Walker {
     learner: Option<Learner>,
     meters: PerSide<Meter>,
     pelvis: Body,
+    balance: f64,
     forward: Joint,
     reflexes: Reflexes,
     aim: PerSide<Aim>,
@@ -639,6 +645,7 @@ impl Walker {
         let late = (settings.device.delay / TURN).round() as usize;
         Ok(Self {
             pelvis: world.body("pelvis")?,
+            balance: settings.balance,
             forward: world.joint("pelvis_tx")?,
             reflexes: Reflexes::new(
                 PerSide::new(|_| Gains::from_numbers(&numbers.reflexes())),
@@ -754,9 +761,7 @@ impl Walker {
         };
         Senses {
             lean: self.lean(),
-            // MyoAssist reads the turning about the wrong axis here, and that is always 0 in a plane. All walkers were found that way, so the
-            // reflex that should use it does nothing.
-            lean_rate: 0.0,
+            lean_rate: self.balance * self.lean_rate(),
             pelvis: world.place(self.pelvis)[0],
             pelvis_speed: world.velocity(self.pelvis)[0],
             legs: PerSide::new(|side| {
@@ -782,6 +787,11 @@ impl Walker {
     fn lean(&self) -> f64 {
         let [w, x, y, z] = self.world.quaternion(self.pelvis);
         (2.0 * (w * y - z * x)).clamp(-1.0, 1.0).asin()
+    }
+
+    /// How fast that changes, in rad/s.
+    fn lean_rate(&self) -> f64 {
+        self.world.turning(self.pelvis)[1]
     }
 
     /// What the nerves tell the muscles for the next 20 ms, from 0 to 1.

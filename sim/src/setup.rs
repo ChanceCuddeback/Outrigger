@@ -17,6 +17,7 @@ pub const OPTIONS: &str = "\
   --tilt D      tilts gravity by so many degrees instead, uphill is positive, as MyoAssist does
   --muscles M   stiff (those of MuJoCo) or elastic, or elastic:STRAIN of the Achilles tendon
   --cuff yes    puts slack and flesh between the motor and the leg
+  --balance yes the nerves feel how fast the trunk leans over. Only for walkers that were tuned with it
   --device D    ours or tutorial
   --exo E       off, timed:N·m, pjmc:N·m/kg, shaping:SHARE, reactive:SHARE, rolling:SHARE, seeing:SHARE
   --after S     the motors start so many s after the person
@@ -218,6 +219,7 @@ impl Setup {
                     }
                 }
                 "cuff" => setup.settings.cuff = (value == "yes").then(Cuff::default),
+                "balance" => setup.settings.balance = f64::from(u8::from(value == "yes")),
                 "device" => {
                     setup.settings.device = match value.as_str() {
                         "ours" => Device::default(),
