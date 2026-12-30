@@ -128,10 +128,11 @@ class OnPaper(unittest.TestCase):
         self.assertLess(found.size, 1.12 * np.linalg.norm(nearest))
         self.assertLess(np.linalg.norm(found.point - nearest), 0.15)
         self.assertLess(found.tries, 70)
-        # A round wall that is nearest where the first look does not point.
-        middle = np.r_[-1.2, -0.4, np.zeros(9)]
-        round_ = lambda point: (np.linalg.norm(point - middle) > 1.7, np.linalg.norm(point - middle) / 1.7)
-        self.assertLess(worst.search(round_, 11).size, 1.12 * (1.7 - np.linalg.norm(middle)))
+        # A bent wall. Its nearest point only shows after a second look from close by.
+        bent = lambda point: (point[1] + 0.3 * point[0] + 3 * point[0] ** 2 > 0.9, point[1] + 0.3 * point[0] + 3 * point[0] ** 2)
+        line = np.linspace(-1, 1, 2001)
+        least = np.hypot(line, 0.9 - 0.3 * line - 3 * line**2).min()
+        self.assertLess(worst.search(bent, 11).size, 1.12 * least)
         # Without a fall within the limits, it says so.
         self.assertFalse(worst.search(lambda point: (False, 0.1 * point[0]), 11).fell)
 
@@ -149,12 +150,14 @@ class OnPaper(unittest.TestCase):
     def test_a_warning_only_counts_before_the_fall(self):
         n = 3000
         time, one = np.arange(n) * DT, np.ones(n)
-        # Toes 3 mm above the floor at 3 s while the leg swings, and on the floor before that.
-        low = (time > 3.0) & (time < 3.05)
-        shank = np.zeros((n, 6))
-        shank[low, 1] = 4.0
-        board = Board(np.zeros((n, 6)), shank, 0 * one, np.where(time < 2.9, 0.05, np.where(low, 0.053, 0.1)), 0 * one, 0 * one, np.where(time < 2.9, 1.0, 0.0), one, ([0.0, 1.0, 0.0],) * 4)
+        # While the leg swings, the toes are 3 mm above the floor at 3 s, and 10 mm at 3.5 s. The last reading on the floor is a bad one.
+        low, higher = (time > 3.0) & (time < 3.05), (time > 3.5) & (time < 3.55)
+        shank, distance = np.zeros((n, 6)), np.where(time < 2.9, 0.05, 0.1)
+        shank[low | higher, 1] = 4.0
+        distance[low], distance[higher], distance[round(2.9 / DT) - 1] = 0.053, 0.06, 0.04
+        board = Board(np.zeros((n, 6)), shank, 0 * one, distance, 0 * one, 0 * one, np.where(time < 2.9, 1.0, 0.0), one, ([0.0, 1.0, 0.0],) * 4)
         times = worst.Watch(board).low_toes()
+        self.assertLess(times.max(), 3.1)
         self.assertAlmostEqual(worst.warned(times, 4.0), 1.0, delta=0.01)
         self.assertIsNone(worst.warned(times, 2.9))
         self.assertTrue(worst.warned(times, None))
