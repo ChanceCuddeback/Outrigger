@@ -151,13 +151,13 @@ fn a_push_moves_the_person() {
 /// The same number gives the same trials, and another one gives others.
 #[test]
 fn trials_can_be_repeated() {
-    use outrigger_sim::trial::{exam, lesson};
+    use outrigger_sim::trial::{Kind, exam, lesson};
     assert_eq!(exam(7, 2), exam(7, 2));
     assert_ne!(exam(7, 2), exam(8, 2));
     assert_eq!(exam(7, 2).len(), 40);
-    assert_eq!(lesson(3, 9, 0.5).len(), 9);
+    assert_eq!(lesson(&Kind::ALL, 3, 9, |_| 0.5).len(), 9);
     assert!(
-        lesson(3, 100, 0.5)
+        lesson(&Kind::ALL, 3, 100, |_| 0.5)
             .iter()
             .all(|trial| trial.size.abs() <= 15.0 && trial.time > 2.0)
     );

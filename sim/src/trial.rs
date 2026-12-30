@@ -20,11 +20,27 @@ pub enum Kind {
     Bumps,
     /// Nothing but a long walk that begins a little faster or slower.
     Long,
+    /// One step up.
+    StepUp,
+    /// One step down.
+    StepDown,
+    /// Eight stairs up, 30 cm deep.
+    StairsUp,
+    /// Eight stairs down, 30 cm deep.
+    StairsDown,
 }
 
 impl Kind {
-    /// All of them.
+    /// Those that tell how sturdy somebody is on ground that is nearly level.
     pub const ALL: [Self; 4] = [Self::Push, Self::Slope, Self::Bumps, Self::Long];
+    /// Those that tell where somebody can walk.
+    pub const GROUND: [Self; 5] = [
+        Self::StepUp,
+        Self::StepDown,
+        Self::StairsUp,
+        Self::StairsDown,
+        Self::Bumps,
+    ];
 
     /// Its name.
     pub const fn name(self) -> &'static str {
@@ -33,7 +49,21 @@ impl Kind {
             Self::Slope => "slope",
             Self::Bumps => "bumps",
             Self::Long => "long",
+            Self::StepUp => "step up",
+            Self::StepDown => "step down",
+            Self::StairsUp => "stairs up",
+            Self::StairsDown => "stairs down",
         }
+    }
+}
+
+impl Kind {
+    /// Whether it is about steps or stairs.
+    pub const fn is_steps(self) -> bool {
+        matches!(
+            self,
+            Self::StepUp | Self::StepDown | Self::StairsUp | Self::StairsDown
+        )
     }
 }
 
@@ -42,9 +72,9 @@ impl Kind {
 pub struct Trial {
     /// What makes it hard.
     pub kind: Kind,
-    /// How hard: N·s for a push, positive forward; rad for a slope; m for bumps; m/s for how much faster a long walk begins.
+    /// How hard: N·s for a push, positive forward; rad for a slope; m for bumps, steps and stairs, always positive; m/s for how much faster a long walk begins.
     pub size: f64,
-    /// When a push begins, in s.
+    /// When a push begins, in s. For steps and stairs, how many m of level ground come before them.
     pub time: f64,
     /// Which bumps.
     pub seed: u64,
@@ -52,8 +82,19 @@ pub struct Trial {
     pub seconds: f64,
 }
 
-/// The hardest trials of the [`exam`]: 30 N·s, 3°, 3 cm and 0.1 m/s.
-const HARDEST: [f64; 4] = [30.0, 0.052_36, 0.03, 0.1];
+/// How a [`Trial`] went.
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    /// Whether the person got through it: did not fall, and got at least 2 m behind the last edge if there are steps.
+    pub passed: bool,
+    /// How much of it the person got through, from 0 to 1.
+    pub share: f64,
+    /// The walk.
+    pub walk: Walk,
+}
+
+/// The hardest trials: 30 N·s, 3°, 3 cm, 0.1 m/s, and steps and stairs of 15 cm.
+const HARDEST: [f64; 8] = [30.0, 0.052_36, 0.03, 0.1, 0.15, 0.15, 0.15, 0.15];
 
 /// Random numbers from 0 to 1 (splitmix64).
 struct Dice(u64);
@@ -75,13 +116,13 @@ impl Trial {
         let most = HARDEST[kind as usize];
         Self {
             kind,
-            size: if kind == Kind::Bumps {
+            size: if kind == Kind::Bumps || kind.is_steps() {
                 most * hard
             } else {
                 sign * most * hard
             },
             // Anywhere in a stride, after the first steps.
-            time: 5.0 + 1.2 * dice.throw(),
+            time: if kind.is_steps() { 4.0 } else { 5.0 } + 1.2 * dice.throw(),
             seed: (dice.throw() * 1e9) as u64,
             seconds: if kind == Kind::Long { 40.0 } else { 15.0 },
         }
@@ -101,7 +142,53 @@ impl Trial {
             Kind::Slope => setup.settings.slope += self.size,
             Kind::Bumps => setup.place = Place::Uneven(self.size.max(0.001), self.seed),
             Kind::Long => setup.settings.faster += self.size,
+            Kind::StepUp => setup.place = Place::Step(self.size),
+            Kind::StepDown => setup.place = Place::Step(-self.size),
+            Kind::StairsUp => setup.place = Place::Stairs(self.size),
+            Kind::StairsDown => setup.place = Place::Stairs(-self.size),
         }
+        if self.kind.is_steps() {
+            setup.run_up = self.time;
+        }
+    }
+
+    /// The body on the ground of this trial, or nothing if it is level. It takes as long to make as walking for a second, so whoever needs it more than
+    /// once should keep it for [`outcome`](Self::outcome).
+    pub fn person(&self, setup: &Setup) -> Result<Option<Person>, Error> {
+        if self.kind != Kind::Bumps && !self.kind.is_steps() {
+            return Ok(None);
+        }
+        let mut setup = setup.clone();
+        self.put_into(&mut setup);
+        setup.person().map(Some)
+    }
+
+    /// Lets somebody walk through it, and says how it went. `person` is the body on this ground.
+    pub fn outcome(
+        &self,
+        setup: &Setup,
+        numbers: &Numbers,
+        person: &Person,
+    ) -> Result<Outcome, Error> {
+        let mut setup = setup.clone();
+        self.put_into(&mut setup);
+        let (walk, walker) = setup.walk(person, numbers, None)?;
+        if !self.kind.is_steps() {
+            let share = walk.fell.map_or(1.0, |time| (time / self.seconds).min(1.0));
+            return Ok(Outcome {
+                passed: walk.fell.is_none(),
+                share,
+                walk,
+            });
+        }
+        // From one step in front of the first edge to 2 m behind the last one.
+        let (from, to) = (self.time - 0.7, setup.last_edge() + 2.0);
+        let share = ((walker.senses().pelvis - from) / (to - from)).clamp(0.0, 1.0);
+        Ok(Outcome {
+            passed: setup.manages(&walk, &walker),
+            share,
+            walk,
+        })
     }
 
     /// Lets somebody walk through it. A walk that cannot even begin counts as a fall at once.
@@ -123,9 +210,14 @@ impl Trial {
 ///
 /// Judge with a `seed` that no search has used. By agreement, searches use those below 1000.
 pub fn exam(seed: u64, each: usize) -> Vec<Trial> {
+    exam_of(&Kind::ALL, seed, each)
+}
+
+/// The same with these kinds, such as [`Kind::GROUND`].
+pub fn exam_of(kinds: &[Kind], seed: u64, each: usize) -> Vec<Trial> {
     let mut dice = Dice(seed ^ 0x5EED);
-    let mut all = Vec::with_capacity(20 * each);
-    for kind in Kind::ALL {
+    let mut all = Vec::with_capacity(5 * kinds.len() * each);
+    for &kind in kinds {
         for grade in 1..=5 {
             for _ in 0..each {
                 all.push(Trial::made_up(kind, f64::from(grade) / 5.0, &mut dice));
@@ -135,18 +227,20 @@ pub fn exam(seed: u64, each: usize) -> Vec<Trial> {
     all
 }
 
-/// `count` trials for a round of a search, with all kinds in turn, and up to so `hard`.
-pub fn lesson(seed: u64, count: usize, hard: f64) -> Vec<Trial> {
+/// `count` trials for a round of a search, with all of `kinds` in turn. `hard` says how hard each kind may be at most, from 0 to 1.
+pub fn lesson(kinds: &[Kind], seed: u64, count: usize, hard: impl Fn(Kind) -> f64) -> Vec<Trial> {
     let mut dice = Dice(seed ^ 0x1E55_0415);
     (0..count)
         .map(|i| {
-            let hard = hard * (0.3 + 0.7 * dice.throw());
-            let mut trial = Trial::made_up(Kind::ALL[i % 4], hard, &mut dice);
+            let kind = kinds[i % kinds.len()];
+            let hard = hard(kind) * (0.3 + 0.7 * dice.throw());
+            let mut trial = Trial::made_up(kind, hard, &mut dice);
             // Shorter than in the exam, because a search needs many. Most falls come within 5 s after what caused them.
-            trial.time -= 2.5;
-            trial.seconds = match trial.kind {
+            trial.time -= if kind.is_steps() { 1.0 } else { 2.5 };
+            trial.seconds = match kind {
                 Kind::Push => 9.0,
-                Kind::Slope | Kind::Bumps => 10.0,
+                Kind::Slope | Kind::Bumps | Kind::StepUp | Kind::StepDown => 10.0,
+                Kind::StairsUp | Kind::StairsDown => 12.0,
                 Kind::Long => 14.0,
             };
             trial
