@@ -5,7 +5,7 @@ use std::path::Path;
 use outrigger_sim::exo::Off;
 use outrigger_sim::ground::Ground;
 use outrigger_sim::look::{Look, Looking, Seen};
-use outrigger_sim::reflex::{Gains, LegSenses, Muscle, Reflexes, Senses};
+use outrigger_sim::reflex::{Gains, LegSenses, Senses};
 use outrigger_sim::setup::{Place, Setup};
 use outrigger_sim::tune::in_parallel;
 use outrigger_sim::walker::{Muscles, Numbers, Person, Settings, Walk, Walker};
@@ -222,54 +222,52 @@ fn manages_means_beyond_the_last_edge() {
     assert!(walker.senses().legs[Side::Right].other_ankle < 4.6);
 }
 
-/// Somebody who looks, but was made before there was climbing.
+/// Files with only the numbers for edges.
 #[test]
-fn a_walker_with_the_old_look_can_still_be_read() {
+fn a_walker_who_only_sees_edges_can_be_read() {
     let looks = numbers("looks").1.numbers();
-    assert!(looks[..Look::OLD].iter().any(|x| *x != 0.0));
-    assert_eq!(looks[Look::OLD..], [0.0; Look::COUNT - Look::OLD]);
+    assert!(looks[..Look::EDGES].iter().any(|x| *x != 0.0));
+    assert!(looks[Look::EDGES..].iter().all(|x| *x == 0.0));
 }
 
 #[test]
-fn climbing_straightens_only_the_leg_that_stands_higher() {
-    let gains = PerSide::new(|_| Gains::from_numbers(&numbers("level").reflexes()));
-    // Both feet stand, the right one 10 cm higher, with a bent knee and hip.
-    let ground = Ground::single_step(0.1).unwrap();
-    let mut both = senses(5.35, 4.65);
-    for side in Side::BOTH {
-        let leg = &mut both.legs[side];
-        (leg.load, leg.other_load, leg.knee, leg.hip) = (0.5, 0.5, 2.6, 2.6);
-    }
-    let drive = |look: Look| {
-        let mut reflexes = Reflexes::new(gains, Side::Right);
-        let mut looking = Looking::new(look);
-        let mut step = || looking.step(&mut reflexes, &both, &PerSide::default(), &ground);
-        // At first, one leg is taken to be in the air.
-        step();
-        step()
-    };
-    let off = drive(Look::default());
-    let climbs = drive(Look {
-        climb_knee: 0.5,
-        climb_hip: 0.5,
+fn it_sees_how_steep_it_is() {
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} {b}");
+    close(Looking::grade(20.0, &Ground::level()), 0.0);
+    // The ramp goes from 5 to 15 m.
+    let ramp = |angle| Ground::slope(angle).unwrap();
+    close(Looking::grade(10.0, &ramp(0.1)), 0.1_f64.tan());
+    close(Looking::grade(10.0, &ramp(-0.1)), -0.1_f64.tan());
+    close(Looking::grade(2.0, &ramp(0.1)), 0.0);
+    assert!(Looking::grade(f64::NAN, &ramp(0.1)).is_finite());
+}
+
+#[test]
+fn the_gait_shifts_with_the_grade() {
+    let all = numbers("level").reflexes();
+    let level = Gains::from_numbers(&all);
+    let more: [f64; 51] = std::array::from_fn(|i| 0.01 * i as f64);
+    let looking = Looking::new(Look {
+        uphill: more,
         ..Look::default()
     });
-    let muscle =
-        |drive: &outrigger_sim::reflex::Drive, muscle: Muscle| drive.right[muscle as usize];
-    for one in [Muscle::Vas, Muscle::Glu] {
-        assert!(muscle(&climbs, one) > muscle(&off, one) + 0.1, "{one:?}");
-    }
-    assert_eq!(climbs.left, off.left);
-    // Muscles are never excited more than fully, or less than at rest, whatever the numbers are.
-    for strength in [1e9, -1e9, f64::NAN] {
-        let wild = drive(Look {
-            climb_knee: strength,
-            climb_hip: strength,
-            ..Look::default()
-        });
-        assert!(
-            wild.right.iter().all(|x| (0.01..=1.0).contains(x)),
-            "{wild:?}"
-        );
+    let at = |grade| {
+        let mut gains = level;
+        looking.climb(&mut gains, grade);
+        gains
+    };
+    // Level and downhill stay as they were, to the last bit.
+    assert_eq!(at(0.0), level);
+    assert_eq!(at(-0.2), level);
+    // 20 % is twice as much as 10 %.
+    let there = Gains::from_numbers(&std::array::from_fn(|i| all[i] + 2.0 * more[i]));
+    let up = at(0.2);
+    for (a, b) in [
+        (up.lean, there.lean),
+        (up.leg, there.leg),
+        (up.sol_force, there.sol_force),
+        (up.vas_landing, there.vas_landing),
+    ] {
+        assert!((a - b).abs() < 1e-9, "{a} {b}");
     }
 }

@@ -252,10 +252,10 @@ impl Numbers {
             .collect::<Result<Vec<_>, _>>()?;
         let look = match numbers.get(81..) {
             Some([]) => Some(Look::default()),
-            // Somebody who looks, from before there was climbing.
-            Some(more) if more.len() == Look::OLD => {
+            // Somebody who sees edges only.
+            Some(more) if more.len() == Look::EDGES => {
                 let mut all = [0.0; Look::COUNT];
-                all[..Look::OLD].copy_from_slice(more);
+                all[..Look::EDGES].copy_from_slice(more);
                 Some(Look::from_numbers(&all))
             }
             Some(more) => more.try_into().ok().map(Look::from_numbers),

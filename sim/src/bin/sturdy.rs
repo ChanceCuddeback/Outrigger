@@ -15,7 +15,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!(
-                "{error}\n\nUsage: sturdy <numbers of a walker>... [options]\n{OPTIONS}\nOnly for sturdy:\n  --each N      so many trials for each kind and grade. 4 at first, which makes 80 trials\n  --models M    all, or those of tune with commas in between: stiff, 0.08, 0.10, 0.12. all at first\n  --on K        what the trials are: sturdy, or ground for steps, stairs and bumps. sturdy at first\n  --shake S     each trial gets another walker, whose numbers are all changed by chance, by up to this share, such as 0.01. 0 at first\n  --exam N      which trials. 1000 at first. Searches use those below 1000"
+                "{error}\n\nUsage: sturdy <numbers of a walker>... [options]\n{OPTIONS}\nOnly for sturdy:\n  --each N      so many trials for each kind and grade. 4 at first, which makes 80 trials\n  --models M    all, or those of tune with commas in between: stiff, 0.08, 0.10, 0.12. all at first\n  --on K        what the trials are: sturdy, or ground for steps, stairs, ramps and bumps. sturdy at first\n  --shake S     each trial gets another walker, whose numbers are all changed by chance, by up to this share, such as 0.01. 0 at first\n  --before M    so many m of level ground come before the ground of --on ground, to get used to a motor. 0 at first\n  --exam N      which trials. 1000 at first. Searches use those below 1000"
             );
             ExitCode::FAILURE
         }
@@ -32,6 +32,7 @@ fn number_of(name: &str, value: &str) -> Result<f64, Error> {
 fn run() -> Result<(), Error> {
     let (mut each, mut which, mut seed) = (4, "all".to_owned(), 1000);
     let mut shake: f64 = 0.0;
+    let mut before: f64 = 0.0;
     let mut kinds = Kind::ALL.to_vec();
     let setup = Setup::read(std::env::args().skip(1), |name, value| {
         let number = || {
@@ -45,6 +46,13 @@ fn run() -> Result<(), Error> {
             "shake" => {
                 shake = number_of(name, value)?;
             }
+            "before" => {
+                before = value
+                    .parse()
+                    .ok()
+                    .filter(|m: &f64| (0.0..=1000.0).contains(m))
+                    .ok_or_else(|| Error::Input(format!("--before cannot be {value:?}")))?;
+            }
             "on" => {
                 kinds = match value {
                     "sturdy" => Kind::ALL.to_vec(),
@@ -57,7 +65,14 @@ fn run() -> Result<(), Error> {
         }
         Ok(true)
     })?;
-    let trials = exam_of(&kinds, seed, each);
+    let mut trials = exam_of(&kinds, seed, each);
+    for trial in &mut trials {
+        if trial.kind.is_way() {
+            trial.time += before;
+        }
+        // At a slow walk.
+        trial.seconds += before / 1.1;
+    }
     let names: Vec<_> = kinds.iter().map(|kind| kind.name()).collect();
     println!("| Walker | Muscles | Passed | {} |", names.join(" | "));
     println!("| --- | --- | --- |{}", " --- |".repeat(kinds.len()));
@@ -69,6 +84,7 @@ fn run() -> Result<(), Error> {
             }
             let setup = Setup {
                 muscles: muscles.with(setup.traits),
+                run_up: setup.run_up + before,
                 ..setup.clone()
             };
             let level = setup.person()?;

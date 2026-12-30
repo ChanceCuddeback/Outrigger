@@ -67,10 +67,14 @@ enum Learns {
 
 impl Learns {
     fn pick(self, numbers: &Numbers) -> Vec<f64> {
-        let look = numbers.1.numbers().map(|number| number / LOOK);
+        // Those for the grade stay as they are.
+        let look = numbers.1.numbers()[..Look::EDGES]
+            .iter()
+            .map(|number| number / LOOK)
+            .collect::<Vec<_>>();
         match self {
             Self::Reflexes => numbers.0.to_vec(),
-            Self::Look => look.to_vec(),
+            Self::Look => look,
             Self::Both => [&numbers.0[..], &look].concat(),
         }
     }
@@ -90,9 +94,11 @@ impl Learns {
                 look
             }
         };
-        let mut all = [0.0; Look::COUNT];
-        all.copy_from_slice(look);
-        numbers.1 = Look::from_numbers(&all.map(|number| number * LOOK));
+        let mut all = numbers.1.numbers();
+        for (number, found) in all.iter_mut().zip(look) {
+            *number = found * LOOK;
+        }
+        numbers.1 = Look::from_numbers(&all);
         numbers
     }
 }

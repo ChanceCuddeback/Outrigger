@@ -15,13 +15,14 @@ use outrigger_sim::walker::{Numbers, Person};
 use outrigger_sim::world::Error;
 
 const MINE: &str = "Only for harden:
-  --minutes M   how long it searches. 10 at first
+  --minutes M   how long it searches. 10 at first. Where it is right now is in <file for the new ones>.last.txt
   --trials N    walks for each try. 8 at first
   --tries N     tries in each round. 16 at first
   --spread S    how widely it begins. 0.02 at first
   --wide W      numbers that may change more, counted from 1, such as 4,5:8 for eight times as much. More with ;
-                82-100 are those of somebody who looks
-  --on K        what the trials are: sturdy, ground or both. sturdy at first
+                82-100 are for edges, 101-151 for the grade uphill and 152-202 for downhill
+  --on K        what the trials are: sturdy, ground, both, up or down, or some of push, slope, bumps, long,
+                step-up, step-down, stairs-up, stairs-down, ramp-up and ramp-down with commas in between. sturdy at first
   --only W      searches only these numbers, counted from 1, with commas in between. The others stay
   --hard H      how hard the first trials are, from 0 to 1. 0.2 at first
   --speed V     how fast the person should walk, in m/s. 1.3 at first
@@ -55,7 +56,7 @@ fn cost(
         return (100.0 - 60.0 * went.share, false);
     }
     // Another speed is fine on a slope or after a push, but nobody may just stand there. People are slower on stairs.
-    let spare = if trial.kind.is_steps() { 0.4 } else { 0.15 };
+    let spare = if trial.kind.is_way() { 0.4 } else { 0.15 };
     let off = ((went.walk.speed - speed).abs() - spare).max(0.0);
     (
         100.0 * went.walk.effort / went.walk.speed.max(0.3) + 40.0 * off,
@@ -100,8 +101,18 @@ fn run() -> Result<(), Error> {
                 kinds = match value {
                     "sturdy" => Kind::ALL.to_vec(),
                     "ground" => Kind::GROUND.to_vec(),
+                    "up" => Kind::UP.to_vec(),
+                    "down" => Kind::DOWN.to_vec(),
                     "both" => [&Kind::GROUND[..], &[Kind::Push, Kind::Slope, Kind::Long]].concat(),
-                    _ => return Err(Error::Input(format!("--on does not know {value:?}"))),
+                    names => names
+                        .split(',')
+                        .map(|name| {
+                            let all = Kind::ALL.into_iter().chain(Kind::GROUND);
+                            all.into_iter()
+                                .find(|kind| kind.name().replace(' ', "-") == name)
+                        })
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| Error::Input(format!("--on does not know {value:?}")))?,
                 }
             }
             "wide" => value.clone_into(&mut wide),
@@ -175,8 +186,8 @@ fn run() -> Result<(), Error> {
             })
             .collect()
     };
-    // Not those of `sturdy`.
-    let check = exam_of(&kinds, 999, 1);
+    // Not those of `sturdy`. With fewer than 40, luck would choose.
+    let check = exam_of(&kinds, 999, 8_usize.div_ceil(kinds.len()));
     let check_on = on_ground(&check)?;
     let judge = |found: &[f64]| {
         let which: Vec<Vec<f64>> = (0..check.len() * bodies.len())
@@ -261,6 +272,7 @@ fn run() -> Result<(), Error> {
                 search.spread(),
                 100.0 * now
             );
+            make(search.middle()).write(end.with_extension("last.txt"))?;
             if now >= best {
                 best = now;
                 make(search.middle()).write(end)?;
