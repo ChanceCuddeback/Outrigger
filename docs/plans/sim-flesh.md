@@ -21,8 +21,20 @@
 
 Of some of them, only the abstract could be read.
 
+**What a correction of the shank's angle needs**
+
+The frame leans by about torque / stiffness, so a controller could take that away again. Tried in a throwaway copy on December 30, 2026, with energy shaping and learning, 6 walks each:
+
+- *It helps, and need not be exact.* Peak of the motor: 17.4 N·m without it, 20.4 with the IMU on the bone, and 19.4 to 21.3 with a stiffness between 270 and 740 N·m/rad. At 180, it was 24.4:
+  **too soft is the dangerous side,** because more torque then looks like more lean, which asks for more torque.
+- *One number is not enough for everybody.* With 370 N·m/rad, flesh half as stiff and a loose strap got back about half.
+- *Foot IMU, frame IMU and encoder cannot measure it.* All three only know the foot against the frame, and none sees the bone. The fast part of the encoder gave 119 to 226 N·m/rad with a wiggle of
+  3 N·m, where 198 to 567 were right, because the ankle gives as well.
+- **`outrigger::fit` has the same problem.** It compares the IMUs with the encoder. That needs a shank IMU on the leg. On the frame, both read the same and it finds nothing.
+- *With a third IMU on the shin, it can be learned while walking.* A line through lean and torque that forgets over about three strides was within 10 % after 10 s, with a loose, snug and tight
+  strap. The skin was taken to wobble by 0.5°, which is a guess.
+
 **Next**
-- *Measure the real device.* `outrigger::fit` already turns the frame slowly and gives slack and stiffness. Once relaxed and once standing on the toes, that gives `soft` and `firmer` for one
-  person, and no guess is left there.
-- *Tell the controllers.* The frame leans by about torque / stiffness. A controller that adds that to the angle of its shank should get back most of what energy shaping loses.
+- *An IMU on the shin* in the simulation, and an estimator of slack and stiffness for each leg in `outrigger`, with limits, and with a stiff guess until it is sure.
+- *Measure the real device* with it: relaxed, and standing on the toes.
 - *Slip along the leg,* and a strap that gives.
