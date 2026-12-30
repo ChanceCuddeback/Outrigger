@@ -80,6 +80,13 @@ impl Default for Nerves {
 }
 
 impl Nerves {
+    /// Those of `walkers/sturdy.txt`: an answer every 2 ms, to what was 10 ms ago.
+    pub const STURDY: Self = Self {
+        every: 1,
+        late: 0.010,
+        people: 0.0,
+    };
+
     /// Whether they can be.
     pub(crate) fn check(&self) -> Result<(), Error> {
         if self.every == 0 || !TURNS.is_multiple_of(self.every) {

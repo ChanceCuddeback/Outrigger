@@ -262,7 +262,7 @@ const PARTS: usize = 10;
 fn torque(numbers: &Numbers, achilles: f64) -> Result<(), Error> {
     let stiff = Muscles::Made(Made {
         felt: Muscle::ALL.map(|muscle| usual(muscle, achilles)),
-        ..made(|_| 0.0, Traits::default())
+        ..made(|_| 0.0, Traits::MUJOCO)
     });
     // The nerves have to feel the stiff ones, so the walk goes with those of MuJoCo, and the others only listen.
     let walks = Person::new(outrigger_sim::ground::Ground::level(), Muscles::MuJoCo)?;
@@ -650,9 +650,9 @@ fn changes(achilles: f64, first: Traits) -> Vec<(String, Muscles)> {
             },
         ),
         (
-            "half the passive pull",
+            "all of MuJoCo's passive pull",
             Traits {
-                passive: 0.5,
+                passive: 1.0,
                 ..first
             },
         ),

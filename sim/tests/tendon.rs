@@ -37,7 +37,7 @@ fn our_own_stiff_muscles_walk_like_those_of_mujoco() {
     let stiff = Muscles::Made(Made {
         strain: [0.0; 11],
         felt: [0.0; 11],
-        traits: Traits::default(),
+        traits: Traits::MUJOCO,
     });
     let [theirs, ours] = [Muscles::MuJoCo, stiff]
         .map(|muscles| walker(muscles, "level.txt").walk(&mut Off, 0.5).unwrap());
@@ -198,4 +198,18 @@ fn half_the_passive_pull_makes_the_soft_walker_sturdier() {
         println!("{name}: {usual} of 20 trials, and {half} with half the passive pull");
         assert!(half >= usual + 3, "{name}");
     }
+}
+
+/// Half the passive pull is only for our own elastic muscles. Those that are read from the model stay as MuJoCo has them.
+#[test]
+fn elastic_muscles_pull_half_as_hard_at_rest() {
+    assert_eq!(Muscles::ELASTIC.made().unwrap().traits.passive, 0.5);
+    assert_eq!(Traits::MUJOCO.passive, 1.0);
+    assert_eq!(
+        Traits {
+            passive: 1.0,
+            ..Traits::default()
+        },
+        Traits::MUJOCO
+    );
 }

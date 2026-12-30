@@ -886,7 +886,7 @@ fn slower_muscles_take_so_many_times_as_long() {
 
 #[test]
 fn traits_that_make_no_sense_are_refused() {
-    let first = Traits::default();
+    let first = Traits::MUJOCO;
     assert_eq!(soleus().with(first).unwrap(), soleus());
     for traits in [
         Traits {

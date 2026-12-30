@@ -102,8 +102,8 @@ pub struct Shape {
     traits: Traits,
 }
 
-/// What can be different about our own muscles, to find out what matters. At first, all of it is as in MuJoCo, or as the search for the first
-/// elastic walker had it.
+/// What can be different about our own muscles, to find out what matters. At first, relaxed fibers pull half as hard as in
+/// MuJoCo. Everything else is as there, or as the search for the first elastic walker had it. [`Traits::MUJOCO`] is without that.
 ///
 /// This is for studies of the model. It is not for tuning a walker: a person cannot choose any of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,23 +117,31 @@ pub struct Traits {
     pub speeds: Speeds,
     /// Muscles take so many times as long to wake up and to relax. 1 at first, which is 10 and 40 ms.
     pub slower: f64,
-    /// Relaxed fibers that get stretched pull so many times as hard. 1 at first.
+    /// Relaxed fibers that get stretched pull so many times as hard as in MuJoCo. 0.5 at first.
     ///
     /// The muscles of this model are stiffer here than those of others: at 1.2 usual lengths they pull with 0.05 to 0.18 of their strongest
     /// pull, depending on the muscle. The curve of Thelen (Journal of Biomechanical Engineering, 2003) for young adults gives 0.03. Walkers
-    /// with elastic tendons stay up far more often with 0.5, but not with 0.75 or 0.35, so it also depends on the walker. `walkers/soft.txt`
-    /// is for 0.5.
+    /// with elastic tendons stay up far more often with 0.5, but not with 0.75 or 0.35. So the direction comes from measurements, and the
+    /// number itself was picked because it works best.
     pub passive: f64,
+}
+
+impl Traits {
+    /// Those of MuJoCo. A [`Shape`] that was just read has them, and `walkers/elastic.txt` was tuned with them.
+    pub const MUJOCO: Self = Self {
+        damping: DAMPING,
+        same_at: USUAL_PULL,
+        speeds: Speeds::MuJoCo,
+        slower: 1.0,
+        passive: 1.0,
+    };
 }
 
 impl Default for Traits {
     fn default() -> Self {
         Self {
-            damping: DAMPING,
-            same_at: USUAL_PULL,
-            speeds: Speeds::MuJoCo,
-            slower: 1.0,
-            passive: 1.0,
+            passive: 0.5,
+            ..Self::MUJOCO
         }
     }
 }
@@ -239,7 +247,7 @@ impl Shape {
             rise,
             fall,
             smoothing,
-            traits: Traits::default(),
+            traits: Traits::MUJOCO,
         };
         // Written so that NaN is wrong as well.
         let sound = [

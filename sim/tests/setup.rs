@@ -184,7 +184,7 @@ fn shaken_walkers_are_nearly_the_same() {
 /// The short option is the same as the four long ones.
 #[test]
 fn like_sturdy_says_it_all() {
-    let all = "--muscles elastic --traits passive:0.5 --nerves 2:10 --plumb yes";
+    let all = "--muscles elastic --nerves 2:10 --plumb yes";
     let (short, long) = (read("--like sturdy").unwrap(), read(all).unwrap());
     assert_eq!(
         (short.muscles, short.traits, short.settings),

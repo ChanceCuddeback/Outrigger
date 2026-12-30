@@ -9,10 +9,11 @@ stretch, flesh under the cuff, other grounds, and somebody who gets used to the 
 > **It is a model.** It says whether a controller makes this person stumble. It does not say how much a real person gains.
 
 ```rust,no_run
-use outrigger_sim::{exo::Off, ground::Ground, walker::{Muscles, Numbers, Person, Settings, Walker}};
+use outrigger_sim::{exo::Off, ground::Ground, nerves::Nerves, walker::{Muscles, Numbers, Person, Settings, Walker}};
 
 let person = Person::new(Ground::level(), Muscles::ELASTIC)?;
-let mut walker = Walker::new(&person, &Numbers::read("walkers/elastic.txt")?, &Settings::default())?;
+let settings = Settings { nerves: Nerves::STURDY, plumb: true, ..Settings::default() };
+let mut walker = Walker::new(&person, &Numbers::read("walkers/sturdy.txt")?, &settings)?;
 let walk = walker.walk(&mut Off, 20.0)?;
 assert!(walk.fell.is_none());
 # Ok::<(), outrigger_sim::world::Error>(())
@@ -95,6 +96,8 @@ the motors start. They are not ten people. For `slow`, learning made it worse.
 
 On December 30, 2026. **Use this one,** with `--like sturdy`. The results above are from those before it.
 
+Since then, relaxed elastic muscles pull half as hard as in MuJoCo, unless somebody asks for `--traits passive:1`. `elastic` was tuned and measured with that.
+
 All walkers above walk on a narrow path. Four ideas were tried against that ([plan](../docs/plans/sim-balance.md)). Each walker gets 160 trials that no search has seen: pushes
 up to 30 N·s, slopes up to 3°, bumps up to 3 cm, and walks of 40 s. In each trial, all numbers of the walker are changed by up to 1 %, because
 single files can be lucky.
@@ -122,7 +125,7 @@ went down to 0.71 to 0.75. Nobody fell either when the help stopped at once (24 
 **It gets up a step of 5 cm without looking** in 25 of 40 run-ups, and `elastic` did in 2. Down 5 cm: 2. With the look of `looks.txt`, which was not tuned for it: 23 up and 23 down.
 Stairs of 5 cm: still none.
 
-**What is a choice, and not a finding:** half the passive pull was picked because it scored best. The curve that Thelen (2003) gives for young adults is weaker still for most
+**What is a choice, and not a finding:** half the passive pull was picked because it scored best, and is what elastic muscles have at first. The curve that Thelen (2003) gives for young adults is weaker still for most
 muscles, so it goes the right way. The delay of 10 ms is the same for all senses. In people, it is longer for the ankle than for the hip.
 
 ### Steps and stairs, before the sturdy walker

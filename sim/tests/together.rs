@@ -5,6 +5,7 @@ use std::path::Path;
 use outrigger_sim::cuff::Cuff;
 use outrigger_sim::exo::{Exo, Off, Readings};
 use outrigger_sim::ground::Ground;
+use outrigger_sim::nerves::Nerves;
 use outrigger_sim::reflex::Muscle;
 use outrigger_sim::walker::{Muscles, Numbers, Person, STEP, Settings, Walker};
 use outrigger_sim::{PerSide, Side};
@@ -24,7 +25,12 @@ fn numbers(name: &str) -> Numbers {
 #[test]
 fn an_achilles_tendon_stores_energy_in_each_step() {
     let person = Person::new(Ground::level(), ELASTIC).unwrap();
-    let mut walker = Walker::new(&person, &numbers("elastic.txt"), &Settings::default()).unwrap();
+    let settings = Settings {
+        nerves: Nerves::STURDY,
+        plumb: true,
+        ..Settings::default()
+    };
+    let mut walker = Walker::new(&person, &numbers("sturdy.txt"), &settings).unwrap();
     // The highest energy of each leg in each 1.2 s, which is longer than a stride. The first ones do not count.
     let mut highest = Vec::new();
     for _ in 0..15 {

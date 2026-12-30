@@ -19,9 +19,9 @@ pub const OPTIONS: &str = "Options:
   --run-up M    so many m of level ground come first. 5 at first
   --tilt D      tilts gravity by so many degrees instead, uphill is positive, as MyoAssist does
   --muscles M   stiff (those of MuJoCo) or elastic, or elastic:STRAIN of the Achilles tendon
-  --like sturdy the body and nerves that walkers/sturdy.txt was tuned with: --muscles elastic --traits passive:0.5 --nerves 2:10 --plumb yes.
+  --like sturdy the body and nerves that walkers/sturdy.txt was tuned with: --muscles elastic --nerves 2:10 --plumb yes.
                 Options after it can change that again
-  --traits T    how elastic muscles are otherwise: hill, damping:0.1, same-at:0.4, slower:1.5, passive:0.5, with commas in between
+  --traits T    how elastic muscles are otherwise: hill, damping:0.1, same-at:0.4, slower:1.5, passive:1 (as in MuJoCo, 0.5 at first), with commas in between
   --cuff yes    puts slack and flesh between the motor and the leg
   --balance yes the nerves feel how fast the trunk leans over. Only for walkers that were tuned with it
   --nerves T    the reflexes answer every 2, 4, 10 or 20 ms. 20 at first. T:LATE makes all senses so many ms late, 2:12 is close to 20. And
@@ -286,12 +286,8 @@ impl Setup {
                         return Err(unknown());
                     }
                     setup.muscles = Muscles::ELASTIC;
-                    setup.traits.passive = 0.5;
-                    setup.settings.nerves = Nerves {
-                        every: 1,
-                        late: 0.010,
-                        people: 0.0,
-                    };
+                    setup.traits = Traits::default();
+                    setup.settings.nerves = Nerves::STURDY;
                     setup.settings.plumb = true;
                 }
                 "traits" => {
