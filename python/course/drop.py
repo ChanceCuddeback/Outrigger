@@ -68,6 +68,11 @@ def gaps(run, side="r"):
 def judge(job):
     course, person, kind, known = job
     run, log, fell = walk(course, person, *KINDS[kind], known)
+    return {"fell": fell is not None, **look(run, log)}
+
+
+def look(run, log):
+    """What the right foot did in a walk."""
     sole, time = gaps(run), column(log, "time")
     angle, load, motor = np.degrees(column(log, "r_ankle")), column(log, "r_load"), column(log, "r_motor")
     calf = column(log, "r_calf")
@@ -93,7 +98,6 @@ def judge(job):
     walks = time > STAND + 1
     push = np.maximum((calf + column(log, "r_cuff")) * -np.gradient(np.radians(angle), DT), 0)
     return {
-        "fell": fell is not None,
         "steps": steps,
         "push": push[walks].sum() * DT / max(len(steps), 1),
         "effort": np.mean(np.maximum(calf, 0)[walks] ** 2),

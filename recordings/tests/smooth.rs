@@ -971,4 +971,35 @@ fn notices_an_encoder_that_has_slipped_even_if_the_leg_is_shaken() {
             answers.last().unwrap()[0].trust
         );
     }
+
+#[test]
+fn a_test_torque_only_reaches_a_foot_in_the_air() {
+    let run = |test: f32| {
+        let (mut device, mut dice) = (Smooth::new(hinge(), SETTINGS, LIMITS), Dice(6));
+        device.set_test(test);
+        (0..5000)
+            .map(|i| {
+                let [mut mine, _] = senses(&LEG, f64::from(i) * DT, &mut dice);
+                mine.other = Some(0.0);
+                let answer = device.step(&mine, Elapsed::seconds(DT as f32)).unwrap();
+                if i == 500 {
+                    assert!(device.stand());
+                }
+                (answer.torque, answer.trust)
+            })
+            .collect::<Vec<_>>()
+    };
+    let (without, with) = (run(0.0), run(-1.0));
+    for (i, ((before, _), (now, trust))) in without.iter().zip(&with).enumerate().skip(3000) {
+        // It takes 0.2 s until the foot counts as in the air for sure, or as on the floor.
+        let only =
+            |air: bool| (i - 100..=i).all(|i| (LEG.foot(at(i as f64 * DT)).2 == Touch::Air) == air);
+        if only(true) {
+            assert!((now - before + trust).abs() < 0.05, "{i}: {now} {before}");
+        }
+        if only(false) {
+            assert!((now - before).abs() < 0.05, "{i}: {now} {before}");
+        }
+    }
+    assert_eq!(run(f32::NAN), without);
 }

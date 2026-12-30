@@ -4,6 +4,7 @@
 pub mod ankle;
 pub mod assist;
 pub mod doubt;
+pub mod feel;
 pub mod fit;
 pub mod footing;
 pub mod insole;
