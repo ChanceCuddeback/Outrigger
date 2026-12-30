@@ -112,7 +112,7 @@ fn run() -> Result<(), Error> {
             .filter(|(name, _)| models.split(',').any(|one| name.ends_with(one)))
             .map(|(_, muscles)| {
                 let setup = Setup {
-                    muscles: *muscles,
+                    muscles: muscles.with(setup.traits),
                     ..setup.clone()
                 };
                 let person = setup.person()?;
@@ -192,6 +192,15 @@ fn run() -> Result<(), Error> {
                 best = now;
                 make(search.middle()).write(end)?;
             }
+        }
+    }
+    if !round.is_multiple_of(10) {
+        // The rounds since the last check count as well.
+        let now = judge(search.middle());
+        println!("round {round}: passes {:.0} % of the check", 100.0 * now);
+        if now >= best {
+            best = now;
+            make(search.middle()).write(end)?;
         }
     }
     println!(

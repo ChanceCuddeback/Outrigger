@@ -7,6 +7,7 @@ use crate::adapt::Rates;
 use crate::cuff::Cuff;
 use crate::exo::{Assisted, Exo, Fit, Off, Proportional, Reactive, Readings, Rolling, Wearer};
 use crate::ground::Ground;
+use crate::muscle::{Speeds, Traits};
 use crate::walker::{Device, Muscles, Numbers, Person, Settings, Walk, Walker};
 use crate::world::Error;
 use crate::{PerSide, Side};
@@ -17,6 +18,7 @@ pub const OPTIONS: &str = "Options:
   --run-up M    so many m of level ground come first. 5 at first
   --tilt D      tilts gravity by so many degrees instead, uphill is positive, as MyoAssist does
   --muscles M   stiff (those of MuJoCo) or elastic, or elastic:STRAIN of the Achilles tendon
+  --traits T    how elastic muscles are otherwise: hill, damping:0.1, same-at:0.4, slower:1.5, passive:0.5, with commas in between
   --cuff yes    puts slack and flesh between the motor and the leg
   --balance yes the nerves feel how fast the trunk leans over. Only for walkers that were tuned with it
   --device D    ours or tutorial
@@ -157,6 +159,8 @@ pub struct Setup {
     pub run_up: f64,
     /// What the muscles are made of.
     pub muscles: Muscles,
+    /// What elastic muscles are like apart from their tendons. Those of MuJoCo stay as they are.
+    pub traits: Traits,
     /// Device, cuff, tilt and noise.
     pub settings: Settings,
     /// The controller.
@@ -183,6 +187,7 @@ impl Default for Setup {
             place: Place::Level,
             run_up: Ground::RUN_UP,
             muscles: Muscles::default(),
+            traits: Traits::default(),
             settings: Settings::default(),
             kind: Kind::Off,
             after: 0.0,
@@ -270,6 +275,20 @@ impl Setup {
                         _ => return Err(unknown()),
                     }
                 }
+                "traits" => {
+                    for part in value.split(',') {
+                        let (kind, size) = part.split_once(':').unwrap_or((part, ""));
+                        let traits = &mut setup.traits;
+                        match kind {
+                            "hill" if size.is_empty() => traits.speeds = Speeds::Hill,
+                            "damping" => traits.damping = amount(name, size, false)?,
+                            "same-at" => traits.same_at = amount(name, size, false)?,
+                            "slower" => traits.slower = amount(name, size, false)?,
+                            "passive" => traits.passive = amount(name, size, false)?,
+                            _ => return Err(unknown()),
+                        }
+                    }
+                }
                 "cuff" => setup.settings.cuff = yes(name, &value)?.then(Cuff::default),
                 "balance" => setup.settings.balance = f64::from(u8::from(yes(name, &value)?)),
                 "device" => {
@@ -314,6 +333,9 @@ impl Setup {
                 _ if other(name, &value)? => {}
                 _ => return Err(Error::Input(format!("there is no option --{name}"))),
             }
+        }
+        if setup.traits != Traits::default() {
+            setup.muscles = setup.muscles.with(setup.traits);
         }
         setup.place = Place::read(&ground, setup.settings.seed)?;
         Ok(setup)

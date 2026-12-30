@@ -33,7 +33,7 @@ fn run() -> Result<(), Error> {
         match name {
             "each" => each = number()? as usize,
             "exam" => seed = number()?,
-            "models" => which = value.to_owned(),
+            "models" => value.clone_into(&mut which),
             _ => return Ok(false),
         }
         Ok(true)
@@ -48,7 +48,7 @@ fn run() -> Result<(), Error> {
                 continue;
             }
             let setup = Setup {
-                muscles,
+                muscles: muscles.with(setup.traits),
                 ..setup.clone()
             };
             let level = setup.person()?;

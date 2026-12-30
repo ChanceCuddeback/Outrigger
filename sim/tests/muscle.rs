@@ -5,7 +5,7 @@ use mujoco_rs::{
     wrappers::fun::utility::{mju_muscle_bias, mju_muscle_dynamics, mju_muscle_gain},
 };
 use outrigger_sim::{
-    muscle::{Fiber, Reach, Shape, Tendon, USUAL_PULL, pullers, reach},
+    muscle::{Fiber, Reach, Shape, Speeds, Tendon, Traits, USUAL_PULL, pullers, reach},
     reflex::Muscle,
     world::{Actuator, Blueprint, Error, World},
 };
@@ -773,5 +773,155 @@ fn a_person_who_tenses_everything_holds_still() {
         let fastest = speeds.fold(0.0, |most: f64, speed| most.max(speed.abs()));
         println!("{fastest:.3} rad/s or m/s");
         assert!(fastest < 0.1);
+    }
+}
+
+/// The force of active fibers alone at a speed in shares of the fastest, as a share of the strongest pull. At the usual length, nothing is passive.
+fn at_speed(shape: Shape, speed: f64) -> f64 {
+    let length = at(&shape, 1.0);
+    let mut fiber = Fiber::new(shape, Tendon::Stiff, length, 1.0);
+    // The walker's muscles shorten by at most 10 usual lengths per s.
+    fiber.step(1.0, length, speed * 10.0 * shape.usual_length(), STEP) / shape.strongest()
+}
+
+#[test]
+fn hills_curve_is_that_of_hill() {
+    let hill = Traits {
+        speeds: Speeds::Hill,
+        ..Traits::default()
+    };
+    let shape = soleus().with(hill).unwrap();
+    let pull = |speed| at_speed(shape, speed);
+    assert!((pull(0.0) - 1.0).abs() < 1e-12);
+    assert!(pull(-1.0).abs() < 1e-12 && pull(-2.0).abs() < 1e-12);
+    // Hill: (F + a)(v + b) = (1 + a) b with a = b = 1/5, wherever fibers get shorter.
+    for speed in [0.05, 0.2, 0.5, 0.9] {
+        let hyperbola = (pull(-speed) + 0.2) * (speed + 0.2);
+        assert!((hyperbola - 0.24).abs() < 1e-12, "{speed}");
+    }
+    // Half of the pull is left at a seventh of the fastest.
+    assert!((pull(-1.0 / 7.0) - 0.5).abs() < 1e-12);
+    // Close to standstill it is three times as steep as the one of MuJoCo.
+    let slope = |shape| (1.0 - at_speed(shape, -1e-6)) / 1e-6;
+    assert!((slope(shape) - 6.0).abs() < 1e-3 && (slope(soleus()) - 2.0).abs() < 1e-3);
+    // Stretched fibers pull harder and harder, up to 1.4 times in this model.
+    let braking: Vec<f64> = (0..20).map(|i| pull(f64::from(i) * 0.05)).collect();
+    assert!(
+        braking
+            .windows(2)
+            .all(|pair| pair[0] < pair[1] && pair[1] < 1.4)
+    );
+    assert!((pull(1.0) - 1.4).abs() < 1e-12 && (pull(5.0) - 1.4).abs() < 1e-12);
+}
+
+#[test]
+fn with_other_traits_the_fibers_still_pull_as_hard_as_the_tendon() {
+    let mut dice = Dice(5);
+    for speeds in [Speeds::MuJoCo, Speeds::Hill] {
+        for damping in [0.01, 0.1] {
+            let traits = Traits {
+                speeds,
+                damping,
+                slower: 1.5,
+                passive: 0.5,
+                same_at: 0.15,
+            };
+            for Known { shape, muscle, .. } in muscles(&walker()) {
+                let shape = shape.with(traits).unwrap();
+                let mut length = at(&shape, 0.9);
+                let mut fiber = Fiber::new(shape, Tendon::of(muscle), length, 0.2);
+                for _ in 0..200 {
+                    length += dice.between(-1.0, 1.0) * STEP;
+                    let activation = fiber.activation();
+                    let force = fiber.step(dice.between(0.0, 1.0), length, 0.0, STEP);
+                    let own = shape.tendon_length() + fiber.fiber_length();
+                    let speed = fiber.fiber_speed();
+                    let mut alone = Fiber::new(shape, Tendon::Stiff, own, activation);
+                    let pull = alone.step(0.0, own, speed, STEP)
+                        + damping * shape.strongest() * speed / (10.0 * shape.usual_length());
+                    assert!(
+                        (force - pull).abs() < 1e-6 * shape.strongest(),
+                        "{muscle:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn both_tendons_are_equally_long_where_the_traits_say_so() {
+    for same_at in [0.1, 0.5] {
+        let shape = soleus()
+            .with(Traits {
+                same_at,
+                ..Traits::default()
+            })
+            .unwrap();
+        let fiber = Fiber::new(shape, Tendon::of(Muscle::Sol), at(&shape, 1.0), same_at);
+        assert!((fiber.force() - same_at * shape.strongest()).abs() < 1e-9 * shape.strongest());
+        assert!((fiber.fiber_length() - shape.usual_length()).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn slower_muscles_take_so_many_times_as_long() {
+    let traits = Traits {
+        slower: 2.0,
+        ..Traits::default()
+    };
+    let (usual, slow) = (soleus(), soleus().with(traits).unwrap());
+    let run = |shape: Shape, steps: usize, seconds: f64| {
+        let length = at(&shape, 1.0);
+        let mut fiber = Fiber::new(shape, Tendon::Stiff, length, 0.1);
+        for _ in 0..steps {
+            fiber.step(0.7, length, 0.0, seconds);
+        }
+        fiber.activation()
+    };
+    // The same in steps that are twice as long.
+    assert!((run(usual, 10, 0.001) - run(slow, 10, 0.002)).abs() < 1e-12);
+    assert!(run(slow, 10, 0.001) < run(usual, 10, 0.001) - 0.05);
+}
+
+#[test]
+fn traits_that_make_no_sense_are_refused() {
+    let first = Traits::default();
+    assert_eq!(soleus().with(first).unwrap(), soleus());
+    for traits in [
+        Traits {
+            damping: 0.0,
+            ..first
+        },
+        Traits {
+            damping: f64::NAN,
+            ..first
+        },
+        Traits {
+            same_at: 0.0,
+            ..first
+        },
+        Traits {
+            same_at: 1.0,
+            ..first
+        },
+        Traits {
+            slower: 0.0,
+            ..first
+        },
+        Traits {
+            slower: f64::INFINITY,
+            ..first
+        },
+        Traits {
+            passive: -1.0,
+            ..first
+        },
+        Traits {
+            passive: f64::NAN,
+            ..first
+        },
+    ] {
+        assert!(soleus().with(traits).is_err(), "{traits:?}");
     }
 }
