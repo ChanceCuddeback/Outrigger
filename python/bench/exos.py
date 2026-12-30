@@ -79,10 +79,10 @@ def put_on(walker, fits, kind, amount):
         both, walker.devices = course.rolling([walker.weight(), 0.53 * HEIGHT, amount, course.SNUG], sole, {side: fits[side][0] for side in SIDES}, distances=walker.distances if kind == "seeing" else None)
         start_standing(walker, both)
         return
-    if kind in ("smooth", "lifting", "clearing") and amount:
+    if kind in ("smooth", "lifting", "clearing", "needing") and amount:
         heel, ball, _, height = SOLE
         settings = [walker.weight(), 0.53 * HEIGHT, amount, course.SNUG]
-        both, walker.devices = course.smooth(settings, [heel, ball, height], {side: fits[side][0] for side in SIDES}, walker.distances, lift=None if kind == "smooth" else lift_for(walker), clearance=course.CLEARANCE if kind == "clearing" else None)
+        both, walker.devices = course.smooth(settings, [heel, ball, height], {side: fits[side][0] for side in SIDES}, walker.distances, lift=None if kind == "smooth" else lift_for(walker), clearance=course.CLEARANCE if kind in ("clearing", "needing") else None, need=[*course.NEED[:2], float(walker.shin < 1)] if kind == "needing" else None)
         start_standing(walker, both)
         return
 

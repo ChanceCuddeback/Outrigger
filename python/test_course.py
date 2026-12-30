@@ -4,9 +4,9 @@ import unittest
 
 import numpy as np
 
-from checks.draws import RANGES, Draw, put_on
+from checks.draws import RANGES, Draw, nominal, put_on
 from course import drop, terrain
-from course.exos import CLEARANCE, SHARE, reactive, rolling_for, smooth_for
+from course.exos import CLEARANCE, NEED, SHARE, reactive, rolling_for, smooth_for
 from course.fit import check
 from course.people import PEOPLE, fit, run
 from course.person import GRAVITY, SIDES, Exo
@@ -140,6 +140,16 @@ class Walks(unittest.TestCase):
         self.assertIsNotNone(falls[True])
         self.assertIsNone(falls[False])
         self.assertGreater(devices["r"].raised, 0.02)
+
+    def test_the_lift_leaves_a_healthy_shin_alone(self):
+        needed = {}
+        for weak in (False, True):
+            walk, devices = put_on(nominal("level", 0, weak), self.known, need=NEED)
+            _, fell = walk.go()
+            self.assertIsNone(fell)
+            needed[weak] = devices["r"].needed
+        self.assertLess(needed[False], 0.1)
+        self.assertGreater(needed[True], 0.9)
 
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)

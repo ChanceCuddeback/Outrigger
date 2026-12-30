@@ -58,6 +58,7 @@ use crate::{
     ankle::{Ankle, Hinge, JointAngle},
     clearance::Clearance,
     limits::{Guard, Limits},
+    need::{Need, Needed},
     swing::Lift,
 };
 
@@ -124,6 +125,8 @@ pub struct Smooth {
     clearance: Clearance,
     /// How much higher than neutral it holds the toes, in rad. It outlives a gap in time, because the stairs do.
     raised: f32,
+    need: Option<Need>,
+    needed: Needed,
 }
 
 /// What changes from moment to moment. None of it is a decision.
@@ -317,6 +320,29 @@ impl Smooth {
             state: State::START,
             clearance: Clearance::NONE,
             raised: 0.0,
+            need: None,
+            needed: Needed {
+                angle: 0.0,
+                share: 0.0,
+            },
+        }
+    }
+
+    /// The same, but it only lifts the toes as far as they hang without that. See [`need`](crate::need). Without this, it always lifts them.
+    #[must_use]
+    pub fn as_needed(mut self, need: Need) -> Self {
+        self.need = Some(need);
+        self.needed = need.start();
+        self
+    }
+
+    /// How much of the lift the person needs, from 0 to 1. Always 1 without [`as_needed`](Self::as_needed).
+    #[must_use]
+    pub const fn needed(&self) -> f32 {
+        if self.need.is_some() {
+            self.needed.share
+        } else {
+            1.0
         }
     }
 
@@ -358,15 +384,29 @@ impl Smooth {
     ///
     /// Before this, it does not push. After it, it begins softly within a second or so.
     pub fn stand(&mut self) -> bool {
+        self.last
+            .0
+            .is_some_and(|encoder| self.stand_square(encoder))
+    }
+
+    /// The same, but the person may stand with bent knees. `square` is what the encoder reads when the shank is at a right angle to the foot, in
+    /// rad. The builder of the device can measure that once, if the encoder keeps its 0 without power. The feet have to be flat on level ground.
+    ///
+    /// Prefer this. People rarely stand straight on request. With [`stand`](Self::stand), an ankle that is bent by 19° at that moment moves every
+    /// angle by 19°: the lift holds the toes too high, and the push stays too far back.
+    pub fn stand_square(&mut self, square: f32) -> bool {
         let (Some(encoder), Some(distance)) = self.last else {
             return false;
         };
-        if !self.ankle.stand() {
+        if !self.ankle.stand_with(encoder - square) {
             return false;
         }
-        self.zero = Some((encoder, distance));
+        self.zero = Some((square, distance));
         self.shift = 0.0;
         self.raised = 0.0;
+        if let Some(need) = self.need {
+            self.needed = need.start();
+        }
         self.state = State::START;
         true
     }
@@ -484,7 +524,15 @@ impl Smooth {
             neutral: self.lift.neutral + self.raised,
             ..self.lift
         };
-        let lift = state.air * lift.torque(tilt, bend, ankle.rate, state.pushed);
+        if let Some(need) = self.need {
+            self.needed = need.step(self.needed, bend, swings * state.air, seconds);
+        }
+        let needed = if self.need.is_some() {
+            self.needed.share
+        } else {
+            1.0
+        };
+        let lift = needed * state.air * lift.torque(tilt, bend, ankle.rate, state.pushed);
         let wanted = trust
             * (help * ((share * needs).max(snug * state.load) - lift) + state.air * self.test);
         state.torque = self.guard.step(&Some(wanted), time)?;

@@ -462,3 +462,30 @@ People 0 to 2 with drop foot, on stairs up that were not used to choose anything
 - A distance sensor that is stuck, blind or off by 1 cm made as many people fall as without this.
 - **MyoAssist:** it never lifted the toes higher before a fall. But the lift itself, without this, made healthy walkers fall in 4 of 18 walks of 40 s, and a push alone in none. They
   had learned to walk with a push only. An earlier check with 3 walks had missed that.
+
+### The lift leaves a healthy shin alone
+
+In MyoAssist, healthy walkers fell in 4 of 18 walks of 40 s with the lift, and in none of 18 with a push only. A healthy shin already brakes the foot after the heel has landed,
+with about 20 N·m, and the lift added up to 10 N·m to that. It also held the toes about 5° higher before the heel landed. No single part of it was to blame:
+
+| Lift, healthy walkers | Falls |
+| --- | --- |
+| None, push only | 0 of 18 |
+| All of it | 4 of 18 |
+| Not in the first 0.25 s in the air | 2 of 18 |
+| Not after that, until the foot lands | 3 of 18 |
+| Not once the foot has landed | 10 of 18 |
+| **Only as far as the toes hang (`need`)** | **0 of 18** |
+
+`need` looks at the angle of the ankle while the leg swings forward, on average over a swing. Below 10° down, it takes all of the lift, and above 2° down none. December 30, 2026.
+
+| Average angle while the leg swings | Level | Uphill | Stairs up | Stairs down | MyoAssist |
+| --- | --- | --- | --- | --- | --- |
+| Healthy, no lift | 4° | 26° | 27° | 0° | 6 to 7° |
+| Weak shin, no lift | -21° | -29° | -20° | 0° | – |
+
+- **Drop foot is as safe as before:** 1 of 24 walks ended in a fall with errors drawn by chance on all grounds, with `need` and without it. It began without any lift.
+- **It needs one swing to notice.** In MyoAssist, the shin gets weak all of a sudden at 5 s, and all 9 walkers fell in that swing. For somebody who is known to have drop foot, the last
+  number of `NEED` has to be 1. Then 5 of 9 fell, and 6 of 9 without `need`. So a shin with a tenth of its strength is still not solved there.
+- The motor could also feel what the shin does itself, from how the foot speeds up (correlation 0.87 in MyoAssist). With 0.75 N·m of friction in the motor, that did not work any more.
+- After some minutes without hanging toes, the lift is gone, and the toes hang once more before it comes back. No walk here was long enough to show that.

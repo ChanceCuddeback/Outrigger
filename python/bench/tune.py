@@ -96,7 +96,7 @@ def main():
     parser.add_argument("--start", help="a file of this program, for level ground at 1.25 m/s with our device")
     parser.add_argument("--speed", type=float, default=1.25)
     parser.add_argument("--slope", type=float, default=0.0)
-    parser.add_argument("--help-from", default="", help="timed, shaping, insole, pjmc, reactive, rolling, seeing, smooth, lifting or clearing")
+    parser.add_argument("--help-from", default="", help="timed, shaping, insole, pjmc, reactive, rolling, seeing, smooth, lifting, clearing or needing")
     parser.add_argument("--amount", type=float, default=0.0)
     parser.add_argument("--shin", type=float, default=1.0, help="how strong the right leg lifts the toes. 0.1 is drop foot")
     parser.add_argument("--rounds", type=int, default=10)

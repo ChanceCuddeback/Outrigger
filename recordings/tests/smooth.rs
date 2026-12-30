@@ -5,6 +5,7 @@ use outrigger::{
     clearance::Clearance,
     footing::arc,
     limits::Limits,
+    need::Need,
     smooth::{Answer, Senses, Settings, Smooth, push_point},
     swing::Lift,
 };
@@ -1122,4 +1123,97 @@ fn standing_again_forgets_the_stairs() {
     assert!(device.raised() > 0.05);
     assert!(device.stand());
     assert_eq!(device.raised(), 0.0);
+}
+
+const NEED: Need = Need {
+    hangs: -0.17,
+    fine: -0.035,
+    starts: 0.0,
+};
+
+/// The most that it lifted in the last seconds of a walk in N·m, if the ankle is this much higher than usual while the leg swings, in rad.
+fn lifts_as_needed(higher: f32) -> (f32, f32) {
+    let needed = core::cell::Cell::new(0.0);
+    let answers = walk_and_look(
+        &lifting(1.0).as_needed(NEED),
+        &LEG,
+        12.0,
+        |pair, time| {
+            // The person holds the foot like this: foot and encoder agree, and the gyroscope sees nothing of it, because it changes slowly.
+            pair[0].encoder += higher * ((time - 3.0) / 6.0).clamp(0.0, 1.0) as f32;
+        },
+        |device| needed.set(device.needed()),
+    );
+    let most = answers[5500..]
+        .iter()
+        .fold(0.0_f32, |most, [answer, _]| most.max(-answer.torque));
+    (most, needed.get())
+}
+
+#[test]
+fn lifts_only_toes_that_hang() {
+    let (hanging, much) = lifts_as_needed(-0.25);
+    let (healthy, little) = lifts_as_needed(0.25);
+    assert!(much > 0.9 && hanging > 1.0, "{much} {hanging}");
+    assert!(little < 0.1 && healthy < 0.3, "{little} {healthy}");
+}
+
+#[test]
+fn standing_again_forgets_the_need() {
+    let mut device = lifting(1.0).as_needed(NEED);
+    assert_eq!(device.needed(), 0.0);
+    assert_eq!(lifting(1.0).needed(), 1.0);
+    let known = Need {
+        starts: 1.0,
+        ..NEED
+    };
+    assert_eq!(lifting(1.0).as_needed(known).needed(), 1.0);
+    let mut dice = Dice(6);
+    for i in 0..4500 {
+        let [mut mine, _] = senses(&LEG, f64::from(i) * DT, &mut dice);
+        mine.other = Some(0.0);
+        mine.encoder -= 0.25 * ((f64::from(i) * DT - 3.0) / 4.0).clamp(0.0, 1.0) as f32;
+        let _ = device.step(&mine, Elapsed::seconds(DT as f32));
+        if i == 500 {
+            assert!(device.stand());
+        }
+    }
+    assert!(device.needed() > 0.5, "{}", device.needed());
+    assert!(device.stand());
+    assert_eq!(device.needed(), 0.0);
+}
+
+/// How far the shank leans over a foot that stands flat, in rad, before somebody walks. The knees are bent.
+const CROUCH: f32 = 0.33;
+
+#[test]
+fn it_does_not_matter_how_the_person_stands_if_the_encoder_knows_its_zero() {
+    let run = |bent: bool| {
+        let (mut device, mut dice) = (lifting(1.0), Dice(6));
+        (0..7000)
+            .map(|i| {
+                let time = f64::from(i) * DT;
+                let [mut mine, _] = senses(&LEG, time, &mut dice);
+                mine.other = Some(0.0);
+                if bent && time < STAND {
+                    // The shank leans forward, and its IMU feels that.
+                    let (sin, cos) = CROUCH.sin_cos();
+                    mine.imus[1].accel = Vector3::new(-9.81 * sin, 0.0, 9.81 * cos);
+                    mine.encoder += CROUCH;
+                }
+                let answer = device.step(&mine, Elapsed::seconds(DT as f32)).unwrap();
+                if i == 990 {
+                    assert!(device.stand_square(1.3));
+                }
+                (answer.torque, answer.trust)
+            })
+            .collect::<Vec<_>>()
+    };
+    let (straight, bent) = (run(false), run(true));
+    for ((straight, _), (bent, trust)) in straight.iter().zip(&bent).skip(5000) {
+        assert!((straight - bent).abs() < 0.5, "{straight} {bent}");
+        assert!(*trust > 0.95, "{trust}");
+    }
+    // A bad number is refused.
+    assert!(!lifting(1.0).stand_square(f32::NAN));
 }

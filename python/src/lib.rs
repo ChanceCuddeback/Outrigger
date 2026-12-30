@@ -13,6 +13,7 @@ use outrigger::{
     insole::{Amplified, FLOOR_TERMS, FitInsole, Insole, Load},
     limits::Limits,
     moment::{Correction, features, floor_moment},
+    need::Need,
     prefer,
     reactive::{Answer, Senses, Settings},
     rolling,
@@ -424,8 +425,9 @@ impl Smooth {
     #[new]
     ///
     /// `clearance` lifts the toes higher for the next steps if they came too close to the floor: the least gap in m, the highest angle of the ankle
-    /// in rad, and how long it keeps that in s.
-    #[pyo3(signature = (hinge, settings, foot, limits, lift=None, clearance=None))]
+    /// in rad, and how long it keeps that in s. `need` lifts them only if they hang while the leg swings: the angles in rad from which on it takes all
+    /// of the lift, and none, and how much there is at the start, from 0 to 1.
+    #[pyo3(signature = (hinge, settings, foot, limits, lift=None, clearance=None, need=None))]
     fn new(
         hinge: [[f32; 3]; 4],
         settings: [f32; 4],
@@ -433,52 +435,72 @@ impl Smooth {
         limits: [f32; 4],
         lift: Option<[f32; 8]>,
         clearance: Option<[f32; 3]>,
+        need: Option<[f32; 3]>,
     ) -> Self {
         let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
         let [strongest, average, seconds, rate] = limits;
         let [kg, leg, share, snug] = settings;
         let [heel, ball, height] = foot;
         let lift = lift.map_or(Lift::NONE, lift_from);
+        let device = smooth::Smooth::new(
+            Hinge {
+                on_foot,
+                on_shank,
+                foot_up,
+                shank_up,
+            },
+            smooth::Settings {
+                kg,
+                leg,
+                heel,
+                ball,
+                height,
+                share,
+                snug,
+            },
+            Limits {
+                strongest,
+                average,
+                seconds,
+                rate,
+            },
+        )
+        .lifting(lift)
+        .clearing(
+            clearance.map_or(Clearance::NONE, |[least, highest, keeps]| Clearance {
+                least,
+                highest,
+                keeps,
+            }),
+        );
         Self {
-            device: smooth::Smooth::new(
-                Hinge {
-                    on_foot,
-                    on_shank,
-                    foot_up,
-                    shank_up,
-                },
-                smooth::Settings {
-                    kg,
-                    leg,
-                    heel,
-                    ball,
-                    height,
-                    share,
-                    snug,
-                },
-                Limits {
-                    strongest,
-                    average,
-                    seconds,
-                    rate,
-                },
-            )
-            .lifting(lift)
-            .clearing(
-                clearance.map_or(Clearance::NONE, |[least, highest, keeps]| Clearance {
-                    least,
-                    highest,
-                    keeps,
+            device: match need {
+                Some([hangs, fine, starts]) => device.as_needed(Need {
+                    hangs,
+                    fine,
+                    starts,
                 }),
-            ),
+                None => device,
+            },
             last: None,
         }
+    }
+
+    /// How much of the lift the person needs, from 0 to 1.
+    #[getter]
+    fn needed(&self) -> f32 {
+        self.device.needed()
     }
 
     /// How much higher than neutral it holds the toes now, in rad.
     #[getter]
     fn raised(&self) -> f32 {
         self.device.raised()
+    }
+
+    /// The same, but the person may stand with bent knees. `square` is what the encoder reads with a right angle between shank and foot, in rad.
+    fn stand_square(&mut self, square: f32) -> bool {
+        self.device.stand_square(square)
     }
 
     /// Changes how it holds up the toes. Do that while the foot is on the floor.
