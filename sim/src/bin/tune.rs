@@ -7,10 +7,10 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use outrigger_sim::exo::Fit;
+use outrigger_sim::look::Look;
 use outrigger_sim::setup::{Kind, OPTIONS, Setup};
 use outrigger_sim::tune::{Way, towards};
-use outrigger_sim::walker::{Device, Muscles, Numbers, Person, Walk};
+use outrigger_sim::walker::{Device, Muscles, Numbers, Person, Walk, Walker};
 use outrigger_sim::world::Error;
 
 const MINE: &str = "\
@@ -18,6 +18,12 @@ const MINE: &str = "\
                 the start
   --speed V     how fast the person should walk, in m/s. 1.25 at first
   --from-speed  how fast the start walks, if it is not the same
+  --look HOW    whether it learns to look where to step: no, too (with the reflexes) or only (without them). no at first
+  --run-ups N   each try walks N times, with other run-ups, and a proof 2 N times. Without it, there is one walk after 5 m
+  --spread S    how widely the search begins. 0.008 at first
+  --search N    so many rounds it searches at most for each step. 25 at first, and 40 for the last one
+  --tries N     how many tries each round has. 16 at first
+  --minutes M   after that, it stops. What came closest to the goal is in <file for the new ones>.closest.txt all the time
   --rounds N    how long it goes on at the end to get used to it. 10 at first
   --enough C    a walk that costs less is good enough. 25 at first";
 
@@ -39,6 +45,51 @@ struct Goal {
     grow: Vec<String>,
     speed: f64,
     from_speed: f64,
+    /// So many run-ups for each try. 0 is a single walk after the usual one.
+    run_ups: usize,
+}
+
+/// How much of a number of [`Look`] one of the search is. Those are for the reflexes, and `Look` needs larger steps.
+const LOOK: f64 = 7.5;
+
+/// Which numbers are searched.
+#[derive(Clone, Copy, PartialEq)]
+enum Learns {
+    Reflexes,
+    Look,
+    Both,
+}
+
+impl Learns {
+    fn pick(self, numbers: &Numbers) -> Vec<f64> {
+        let look = numbers.1.numbers().map(|number| number / LOOK);
+        match self {
+            Self::Reflexes => numbers.0.to_vec(),
+            Self::Look => look.to_vec(),
+            Self::Both => [&numbers.0[..], &look].concat(),
+        }
+    }
+
+    /// The other way round. What is not searched stays as in `start`.
+    fn put(self, found: &[f64], start: &Numbers) -> Numbers {
+        let mut numbers = *start;
+        let look = match self {
+            Self::Reflexes => {
+                numbers.0.copy_from_slice(found);
+                return numbers;
+            }
+            Self::Look => found,
+            Self::Both => {
+                let (reflexes, look) = found.split_at(numbers.0.len());
+                numbers.0.copy_from_slice(reflexes);
+                look
+            }
+        };
+        let mut all = [0.0; Look::COUNT];
+        all.copy_from_slice(look);
+        numbers.1 = Look::from_numbers(&all.map(|number| number * LOOK));
+        numbers
+    }
 }
 
 impl Goal {
@@ -67,6 +118,31 @@ impl Goal {
         self.from_speed + (self.speed - self.from_speed) * share
     }
 
+    /// Each walk that a try has to do.
+    fn walks(&self, share: f64, long: bool) -> Vec<Setup> {
+        let mut setup = self.at(share);
+        if self.run_ups == 0 {
+            // Long walks have to prove that it was no luck.
+            setup.seconds = if long { 30.0 } else { 10.0 };
+            return vec![setup];
+        }
+        // Until 3 m behind the last edge, or 8 m for a proof.
+        let more = if long { 8.0 } else { 3.0 };
+        setup.seconds = (setup.last_edge() + more) / 1.1;
+        setup.with_run_ups(if long { 2 * self.run_ups } else { self.run_ups })
+    }
+
+    /// The cost of a walk that has to get over something. The further a fall is behind the first edge, the less it costs.
+    fn cost_over(&self, setup: &Setup, walk: &Walk, walker: &Walker, share: f64) -> f64 {
+        if walk.fell.is_some() {
+            let far = walker.senses().pelvis - setup.run_up;
+            return 1000.0 - 50.0 * (far + 2.0).clamp(0.0, 14.0);
+        }
+        // People are slower on stairs, but nobody may just stand there.
+        let slow = (self.speed_at(share) - 0.6 - walk.speed).max(0.0);
+        100.0 * walk.effort / walk.speed.max(0.1) + 200.0 * slow
+    }
+
     /// Low for a walk that does not fall, is as fast as it should be, and needs little effort. The same as in `python/bench/tune.py`.
     fn cost(&self, walk: &Walk, share: f64) -> f64 {
         if let Some(time) = walk.fell {
@@ -88,12 +164,32 @@ fn number(name: &str, value: &str) -> Result<f64, Error> {
 
 fn run() -> Result<(), Error> {
     let (mut grow, mut speed, mut from_speed) = (Vec::new(), 1.25, None);
-    let mut way = Way::default();
+    let (mut learns, mut run_ups, mut minutes) = (Learns::Reflexes, 0, f64::INFINITY);
+    let mut way = Way {
+        last_rounds: 40,
+        ..Way::default()
+    };
     let setup = Setup::read(std::env::args().skip(1), |name, value| {
         match name {
             "grow" => grow = value.split(',').map(str::to_owned).collect(),
             "speed" => speed = number(name, value)?,
             "from-speed" => from_speed = Some(number(name, value)?),
+            "look" => {
+                learns = match value {
+                    "no" => Learns::Reflexes,
+                    "too" => Learns::Both,
+                    "only" => Learns::Look,
+                    _ => return Err(Error::Input(format!("--look cannot be {value:?}"))),
+                }
+            }
+            "tries" => way.tries = number(name, value)? as usize,
+            "minutes" => minutes = number(name, value)?,
+            "run-ups" => run_ups = number(name, value)? as usize,
+            "spread" => way.spread = number(name, value)?,
+            "search" => {
+                way.rounds = number(name, value)? as usize;
+                way.last_rounds = way.rounds;
+            }
             "rounds" => way.used = number(name, value)? as usize,
             "enough" => way.enough = number(name, value)?,
             _ => return Ok(false),
@@ -109,7 +205,11 @@ fn run() -> Result<(), Error> {
     let [start, end] = &setup.files.clone()[..] else {
         return Err(Error::Input("it needs two files".to_owned()));
     };
-    (way.seed, way.last_rounds) = (setup.settings.seed + 1, 40);
+    if grow.is_empty() && run_ups > 0 {
+        // There is nothing in between.
+        way.step = 1.0;
+    }
+    way.seed = setup.settings.seed + 1;
     let start = Numbers::read(start)?;
     let fit = if setup.kind == Kind::Off {
         None
@@ -121,29 +221,50 @@ fn run() -> Result<(), Error> {
         speed,
         grow,
         setup,
+        run_ups,
     };
     let people = People::default();
-    let cost = |numbers: &[f64], share: f64, long: bool| {
-        let Ok(numbers) = numbers.try_into().map(Numbers) else {
-            return f64::INFINITY;
-        };
-        let (mut setup, person) = people.at(&goal, share);
-        // Long walks have to prove that it was no luck.
-        setup.seconds = if long { 30.0 } else { 10.0 };
-        walk(&setup, &person, &numbers, fit.as_ref())
-            .map_or(f64::INFINITY, |walk| goal.cost(&walk, share))
-    };
     let began = Instant::now();
+    let late = || began.elapsed().as_secs_f64() > 60.0 * minutes;
+    let closest = Mutex::new((0.0, f64::INFINITY));
+    let file = end.with_extension("closest.txt");
+    let cost = |numbers: &[f64], share: f64, long: bool| {
+        if late() {
+            return f64::INFINITY;
+        }
+        let numbers = learns.put(numbers, &start);
+        let walks = people.at(&goal, share, long);
+        let mut sum = 0.0;
+        for (setup, person) in walks.iter() {
+            let Ok((walk, walker)) = setup.walk(person, &numbers, fit.as_ref()) else {
+                return f64::INFINITY;
+            };
+            sum += if goal.run_ups == 0 {
+                goal.cost(&walk, share)
+            } else {
+                goal.cost_over(setup, &walk, &walker, share)
+            };
+        }
+        let cost = sum / walks.len() as f64;
+        if long && goal.run_ups > 0 {
+            println!("{:4.0} s, {share:.2} of the way, a proof costs {cost:.0}", began.elapsed().as_secs_f64());
+            let mut closest = closest.lock().unwrap_or_else(PoisonError::into_inner);
+            if share > closest.0 || (share == closest.0 && cost < closest.1) {
+                *closest = (share, cost);
+                if let Err(error) = numbers.write(&file) {
+                    eprintln!("{}: {error}", file.display());
+                }
+            }
+        }
+        cost
+    };
     let say = |text: &str| println!("{:4.0} s, {text}", began.elapsed().as_secs_f64());
-    let (numbers, result) = match towards(&start.0, &way, cost, say) {
+    let (numbers, result) = match towards(&learns.pick(&start), &way, cost, say) {
         Ok(numbers) => (numbers, Ok(())),
         // What it learned until there is worth keeping, but under another name.
         Err(stuck) => (stuck.numbers.clone(), Err(Error::Input(stuck.to_string()))),
     };
-    let numbers = numbers
-        .try_into()
-        .map(Numbers)
-        .map_err(|_| Error::Input("a number got lost".to_owned()))?;
+    let numbers = learns.put(&numbers, &start);
     let file = if result.is_ok() {
         end.clone()
     } else {
@@ -154,30 +275,25 @@ fn run() -> Result<(), Error> {
     result
 }
 
-fn walk(
-    setup: &Setup,
-    person: &Person,
-    numbers: &Numbers,
-    fit: Option<&Fit>,
-) -> Result<Walk, Error> {
-    Ok(setup.walk(person, numbers, fit)?.0)
-}
+type Walks = Arc<Vec<(Setup, Person)>>;
 
 /// The bodies and grounds that were needed so far. Reading the model takes as long as walking for a second.
 #[derive(Default)]
-struct People(Mutex<HashMap<u64, (Setup, Arc<Person>)>>);
+struct People(Mutex<HashMap<(u64, bool), Walks>>);
 
 impl People {
-    fn at(&self, goal: &Goal, share: f64) -> (Setup, Arc<Person>) {
+    fn at(&self, goal: &Goal, share: f64, long: bool) -> Walks {
         let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         known
-            .entry(share.to_bits())
+            .entry((share.to_bits(), long))
             .or_insert_with(|| {
-                let setup = goal.at(share);
-                let person = setup
-                    .person()
-                    .expect("a goal that was read is one that can be made");
-                (setup, Arc::new(person))
+                let made = goal.walks(share, long).into_iter().map(|setup| {
+                    let person = setup
+                        .person()
+                        .expect("a goal that was read is one that can be made");
+                    (setup, person)
+                });
+                Arc::new(made.collect())
             })
             .clone()
     }

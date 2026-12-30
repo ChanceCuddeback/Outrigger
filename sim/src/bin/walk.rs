@@ -12,7 +12,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!(
-                "{error}\n\nUsage: walk <numbers of a walker>... [options]\n{OPTIONS}\n  --rows FILE   writes each step of the physics"
+                "{error}\n\nUsage: walk <numbers of a walker>... [options]\n{OPTIONS}\n  --rows FILE   writes each step of the physics\n  --run-ups N   only says how many of N run-ups between 4.5 and 5.5 m it manages"
             );
             ExitCode::FAILURE
         }
@@ -20,15 +20,22 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Error> {
-    let mut rows = None;
+    let (mut rows, mut run_ups) = (None, None);
     let setup = Setup::read(std::env::args().skip(1), |name, value| {
         if name == "rows" {
             rows = Some(value.to_owned());
         }
-        Ok(name == "rows")
+        if name == "run-ups" {
+            let count = value.parse::<usize>();
+            run_ups = Some(count.map_err(|_| Error::Input("--run-ups needs a number".to_owned()))?);
+        }
+        Ok(name == "rows" || name == "run-ups")
     })?;
     if setup.files.is_empty() {
         return Err(Error::Input("which walker?".to_owned()));
+    }
+    if let Some(count) = run_ups {
+        return prove(&setup, count);
     }
     let person = setup.person()?;
     println!(
@@ -57,6 +64,26 @@ fn run() -> Result<(), Error> {
         if let Some(path) = &rows {
             write(path, &walk.rows)?;
         }
+    }
+    Ok(())
+}
+
+/// Says how many of these run-ups each walker manages, and how far behind the first edge it fell in the others.
+fn prove(setup: &Setup, count: usize) -> Result<(), Error> {
+    println!("| Walker | Manages | Falls after |\n| --- | --- | --- |");
+    for file in &setup.files {
+        let numbers = Numbers::read(file)?;
+        let (mut managed, mut falls) = (0, String::new());
+        for setup in setup.with_run_ups(count) {
+            let (walk, walker) = setup.walk(&setup.person()?, &numbers, None)?;
+            if setup.manages(&walk, &walker) {
+                managed += 1;
+            } else {
+                falls += &format!("{:.1} ", walker.senses().pelvis - setup.run_up);
+            }
+        }
+        let name = file.file_stem().unwrap_or_default().display();
+        println!("| {name} | {managed} of {count} | {falls}m |");
     }
     Ok(())
 }
