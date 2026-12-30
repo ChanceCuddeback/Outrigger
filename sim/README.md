@@ -6,7 +6,7 @@ bones, joints and the floor. For computers.
 The person is the walker of [MyoAssist](https://github.com/neumovelab/myoassist) with 22 muscles, written again in Rust. New are tendons that
 stretch, flesh under the cuff, other grounds, and somebody who gets used to the motors while walking.
 
-> **It is a model, and a wobbly one.** It says whether a controller makes this person stumble. It does not say how much a real person gains.
+> **It is a model.** It says whether a controller makes this person stumble. It does not say how much a real person gains.
 
 ```rust,no_run
 use outrigger_sim::{exo::Off, ground::Ground, walker::{Muscles, Numbers, Person, Settings, Walker}};
@@ -38,6 +38,9 @@ Or use the feature `download`, which takes a build of the people who make the bi
 | `walk -- walkers/level.txt --exo shaping:0.15 --after 5` | Walks, and says how it went |
 | `tune -- walkers/level.txt new.txt --tilt 2 --grow tilt` | Learns to walk under other conditions, in small steps |
 | `walk -- walkers/looks.txt --ground step:0.05 --run-ups 40` | Says how many of 40 run-ups manage that step |
+| `sturdy -- walkers/sturdy.txt --like sturdy --shake 0.01 --exam 3000` | Says how many of 80 trials a walker passes, with four kinds of tendons |
+| `harden -- walkers/sturdy.txt new.txt --like sturdy --shake 0.01 --minutes 20` | Makes a walker sturdier, with new trials in each round |
+| `tendon -- senses walkers/level.txt` | Says what tendons that stretch do to the reflexes |
 | `adapt -- walkers/tutorial.txt --device tutorial --exo reactive:0.15 --after 20 --ramp 40 --learn 10 --seconds 120` | Compares getting used to a motor with not doing so |
 
 Each one prints its options if it gets a wrong one.
@@ -53,6 +56,8 @@ Each one prints its options if it gets a wrong one.
 | `cuff.rs` | Slack, flesh and drag between the motor and the leg |
 | `ground.rs` | Slopes, stairs, single steps, logs and uneven ground |
 | `look.rs` | Where to put the feet |
+| `nerves.rs` | How often the reflexes answer, and how late they feel |
+| `trial.rs` | Pushes, slopes, bumps and long walks to judge walkers by |
 | `sensors.rs`, `exo.rs` | IMUs, insole, encoder and distance sensor, and the controllers of `outrigger` |
 | `tune.rs` | The search for the numbers of a walker (CMA-ES) |
 | `stride.rs`, `adapt.rs` | Getting used to a motor from stride to stride |
@@ -86,6 +91,42 @@ In the walks without a fall, the total torque of the ankle came back to 0.98 to 
 went down to 0.56 to 0.77. Without learning, these were 1.07 to 1.14 and 0.93 to 0.96. The ten walks differ in the noise of the sensors and in when
 the motors start. They are not ten people. For `slow`, learning made it worse.
 
+### The sturdy walker
+
+On December 30, 2026. **Use this one,** with `--like sturdy`. The results above are from those before it.
+
+All walkers above walk on a narrow path. Four ideas were tried against that ([plan](../docs/plans/sim-balance.md)). Each walker gets 160 trials that no search has seen: pushes
+up to 30 N·s, slopes up to 3°, bumps up to 3 cm, and walks of 40 s. In each trial, all numbers of the walker are changed by up to 1 %, because
+single files can be lucky.
+
+| Walker | Tendons | Passed | Push | Slope | Bumps | Long |
+| --- | --- | --- | --- | --- | --- | --- |
+| `elastic`, before | 8, 10, 12 % | 3, 4, 5 % | 4, 4, 5 | 0, 0, 1 | 0, 2, 2 | 1, 0, 0 of 40 |
+| **`sturdy`** | 8, 10, 12 % | **62, 59, 62 %** | 34, 34, 33 | 19, 17, 18 | 6, 3, 8 | 40, 40, 40 of 40 |
+| `level`, before | stiff | 25 % | 18 | 4 | 3 | 15 of 40 |
+| `level --nerves 2:12 --plumb yes` | stiff | 44 % | 21 | 11 | 5 | 34 of 40 |
+
+What did it, for elastic tendons, on 80 other trials:
+
+| Step | 8, 10, 12 % |
+| --- | --- |
+| `elastic` as it was | 2, 5, 10 % |
+| The reflexes answer every 2 ms with a steady delay of 10 ms, and not every 20 ms | 41, 40, 39 % |
+| and half the passive pull of the muscles | 56, 55, 54 % |
+| and 25 minutes of `harden` | 62, 65, 56 % |
+
+**Getting used to a motor works now.** 10 walks of 120 s for each controller, with help that grows over 40 s: with learning, nobody fell with energy shaping, reactive,
+PJMC or the timed push, and without it, 1 of 40 did. The total torque of the ankle came back to 0.99 to 1.00 of what it was (1.09 to 1.12 without learning), and the effort of the calf
+went down to 0.71 to 0.75. Nobody fell either when the help stopped at once (24 walks), came without a slow start (8), or through a cuff (6).
+
+**It gets up a step of 5 cm without looking** in 25 of 40 run-ups, and `elastic` did in 2. Down 5 cm: 2. With the look of `looks.txt`, which was not tuned for it: 23 up and 23 down.
+Stairs of 5 cm: still none.
+
+**What is a choice, and not a finding:** half the passive pull was picked because it scored best. The curve that Thelen (2003) gives for young adults is weaker still for most
+muscles, so it goes the right way. The delay of 10 ms is the same for all senses. In people, it is longer for the ankle than for the hip.
+
+### Steps and stairs, before the sturdy walker
+
 **It gets over low steps, and falls on stairs.** `looks` is `level` with 19 more numbers, for somebody who looks where to step (`look.rs`). Of 40
 run-ups between 4.5 and 5.5 m, so many managed the ground and 2 m more:
 
@@ -102,15 +143,19 @@ perfectly, and nothing shows yet that real people step like that.
 
 ## What does not work
 
-- **All walkers walk on a narrow path.** In 16 walks of 30 s with small changes (0.5 to 1° of slope, steps of 2 to 3 cm, another device, a motor),
-  `level` stayed up in 6, `tutorial` in 4 and `elastic` in 2. This limits everything else in here most.
-- **Two ways to make them sturdier did not help.** Trying each walk with other tendons, slopes and drag in the search did not make
+- **Bumps and stairs.** `sturdy` passes 3 to 8 of 40 trials with bumps, and no stairs of 5 cm.
+- **Up to a push of 30 N·s and a slope of 3°.** That is what was tried. A real person takes much more.
+- **All walkers but `sturdy` walk on a narrow path.** In 16 walks of 30 s with small changes (0.5 to 1° of slope, steps of 2 to 3 cm, another device, a motor),
+  `level` stayed up in 6, `tutorial` in 4 and `elastic` in 2. 
+- **What did not make them sturdier:** the rule of the inverted pendulum for where the feet land (it makes them fall), reflexes that hold the trunk harder (the muscles of
+  the hip are too slow for that), and 20 minutes of `harden` for `level`.
+- **Two earlier ways did not help either.** Trying each walk with other tendons, slopes and drag in the search did not make
   an elastic walker stay up more often.
   `--balance yes` lets the nerves feel how fast the trunk leans over, which MyoAssist reads about the wrong axis and so never feels. The search
   hardly used it, and 5 of 16 stayed up.
-- **If the help stops at once,** a person who got used to energy shaping fell within 8 s in 4 of 5 walks.
+- **If the help stops at once,** `tutorial`, who had got used to energy shaping, fell within 8 s in 4 of 5 walks. `sturdy` does not.
 - **A cuff of more than 1000 N·m/rad** is an error, because the light foot would shake in the air.
-- It moves in a plane, has no arms, no fatigue and no delays of the nerves.
+- It moves in a plane, has no arms and no fatigue.
 - The walkers of `python/bench` for other speeds and slopes were found with MuJoCo 3.4, and fall with 3.17. Those in `walkers` were tuned again.
 
 ## Licenses

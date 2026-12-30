@@ -180,3 +180,39 @@ fn shaken_walkers_are_nearly_the_same() {
         .fold(0.0, f64::max);
     assert!(furthest > 0.005 && furthest <= 0.010_000_1, "{furthest}");
 }
+
+/// The short option is the same as the four long ones.
+#[test]
+fn like_sturdy_says_it_all() {
+    let all = "--muscles elastic --traits passive:0.5 --nerves 2:10 --plumb yes";
+    let (short, long) = (read("--like sturdy").unwrap(), read(all).unwrap());
+    assert_eq!(
+        (short.muscles, short.traits, short.settings),
+        (long.muscles, long.traits, long.settings)
+    );
+    assert!(read("--like nobody").is_err());
+}
+
+/// What the README claims about the sturdy walker, on trials that no search has seen. Those before it passed about 1 of 20.
+#[test]
+fn the_sturdy_walker_is_sturdy() {
+    use outrigger_sim::trial::{exam, shaken};
+    let setup = read("--like sturdy").unwrap();
+    let (numbers, level) = (numbers("sturdy.txt"), setup.person().unwrap());
+    let trials = exam(4000, 2);
+    let which: Vec<Vec<f64>> = (0..trials.len()).map(|i| vec![i as f64]).collect();
+    let passed: f64 = outrigger_sim::tune::in_parallel(&which, |i| {
+        let numbers = shaken(&numbers, 0.01, i[0] as u64 + 1);
+        let walk = trials[i[0] as usize]
+            .walk(&setup, &numbers, &level)
+            .unwrap();
+        f64::from(u8::from(walk.fell.is_none()))
+    })
+    .iter()
+    .sum();
+    assert!(
+        passed >= 0.4 * trials.len() as f64,
+        "{passed} of {}",
+        trials.len()
+    );
+}
