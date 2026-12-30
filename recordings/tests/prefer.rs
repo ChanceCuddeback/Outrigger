@@ -196,10 +196,10 @@ fn reading(time: f64, toes: f32, rate: f32) -> Reading {
     let air = phase > 0.6;
     let through = (phase - 0.6) / 0.4;
     // Lowest in the middle, and higher before and after it.
-    let gap = if !air {
-        0.0
-    } else {
+    let gap = if air {
         toes + 0.4 * (through - 0.5).powi(2)
+    } else {
+        0.0
     };
     Reading {
         // The heel lands 0.1 s earlier, harder and with a faster turn. Once the ball has landed, the foot does not turn, but it takes the
@@ -222,7 +222,7 @@ fn reading(time: f64, toes: f32, rate: f32) -> Reading {
                 _ => 9.81,
             },
         // One reading for every 5 of the others, and some are missing.
-        distance: ((time * 100.0) as u32 % 7 != 0).then_some(floor + gap),
+        distance: (!((time * 100.0) as u32).is_multiple_of(7)).then_some(floor + gap),
         hold: Some(if air { 0.0 } else { 1.0 }),
         trust: 1.0,
         torque: if air { -3.0 } else { 9.0 },
@@ -262,34 +262,34 @@ fn leaves_out_steps_that_it_has_not_seen() {
     // Without good readings for a moment.
     assert_eq!(
         count(|r, t| if (2.1..2.11).contains(&t) {
-            r.hold = None
+            r.hold = None;
         }),
         whole - 1
     );
     assert_eq!(
         count(|r, t| if (2.1..2.11).contains(&t) {
-            r.gyro.y = f32::NAN
+            r.gyro.y = f32::NAN;
         }),
         whole - 1
     );
     // A foot that hangs in the air for 1.4 s, as somebody who waits. That joins two swings.
     assert_eq!(
         count(|r, t| if (2.0..2.7).contains(&t) {
-            r.hold = Some(0.0)
+            r.hold = Some(0.0);
         }),
         whole - 2
     );
     // A distance sensor that sees nothing in the middle of all swings.
     assert_eq!(
         count(|r, _| if r.hold == Some(0.0) {
-            r.distance = None
+            r.distance = None;
         }),
         0
     );
     // Less trust for a moment is not left out, but it shows.
     let doubts = measure(|r, t| {
         if (2.8..2.81).contains(&t) {
-            r.trust = 0.3
+            r.trust = 0.3;
         }
     });
     assert_eq!(

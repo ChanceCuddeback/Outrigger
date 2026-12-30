@@ -13,10 +13,11 @@ import unittest
 
 import numpy as np
 
-from checks import control, observe, robust
+from checks import control, observe, prefer, robust
 from checks.draws import RANGES, draw, nominal, share_of
 from checks.online import Board, dither
 from checks.run import many, seen
+from course.people import fit
 from course.walk import DT
 
 DRAWS = int(os.environ.get("DRAWS", 0))
@@ -115,6 +116,28 @@ class OnPaper(unittest.TestCase):
         with self.assertRaises(ValueError):
             board.motor[0] = 1
         self.assertEqual(set(Board.__dataclass_fields__), {"foot", "shank", "encoder", "distance", "motor", "tried", "hold", "trust", "hinge"})
+
+
+class Tuning(unittest.TestCase):
+    def test_the_board_sees_how_hard_the_foot_lands(self):
+        ground, person, value, fell, rows = prefer.walk(("downhill short", 0, 0.15, 1, fit(0)))
+        self.assertIsNone(fell)
+        self.assertGreater(len(rows), 6)
+        # In m/s, by gyroscope and accelerometer, and by the simulation.
+        self.assertLess(np.abs(rows[:, 1] - rows[:, 5]).mean(), 0.4)
+        self.assertGreater(np.corrcoef(rows[:, 1], rows[:, 5])[0, 1], 0.6)
+
+    def test_keeps_only_what_is_better(self):
+        # A foot that lands with 1 m/s for 0.15 s, and softer or harder for longer times.
+        for slope, keeps in ((-4.0, True), (4.0, True), (0.0, False)):
+            walked = [("level", 0, x, None, np.tile([0.09, 1 + slope * (x - 0.15), 0, 1, 0.05, 1 + slope * (x - 0.15)], (50, 1))) for x in (0.12, 0.16, 0.20)]
+            for number, one in enumerate(walked):
+                one[4][:, 1] += np.random.default_rng(number).normal(0, 0.05, 50)
+            found = [prefer.tune(prefer.Strides(walked, "level", 0, seed)) for seed in range(30)]
+            kept = np.mean([one[1] for one in found])
+            self.assertTrue(kept > 0.8 if keeps else kept < 0.2, (slope, kept))
+            if keeps:
+                self.assertTrue(all((one[0] > 0.15) == (slope < 0) for one in found if one[1]))
 
 
 @unittest.skipUnless(DRAWS, "takes some minutes. Set DRAWS=24 to run it")

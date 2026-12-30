@@ -23,6 +23,7 @@ python -m unittest test_module test_course test_checks
 | `python -m course.learn` | Learns the correction of the torque from three other people | 10 minutes |
 | `DRAWS=24 python -m unittest -v test_checks` | Optional tests of observability, controllability and robustness, with walks drawn by chance | 6 minutes |
 | `python -m checks 48` | The same, and prints the numbers | 12 minutes |
+| `python -m checks.prefer strides.pkl`, and again with ` 400` | Lets the board tune the lift, and grades it | 1 hour on one core, 2 minutes |
 | `MUJOCO_GL=egl python -m course.film walk.mp4` | A video. It also needs FFmpeg, Pillow and Matplotlib | 5 minutes |
 
 ### What came out so far
@@ -274,3 +275,47 @@ device = outrigger.Reactive(fit.hinge(), places, fit.scale(), settings, [0] * 8,
 torque = device.step(foot, shank, cells, encoder, 0.002, force_of_the_other_foot)
 # Call device.stand() once, while the person stands upright. Until then, it does not push.
 ```
+
+### Tuning the lift while somebody walks
+
+How quickly the toes come back up (`returns`) has no true value, so [`prefer`](../crates/outrigger/src/prefer.rs) can look for the best one while
+somebody walks. **It works as it should, but it is not worth switching on.** Nothing uses it by default.
+
+- **The price of a stride** is 1 for each m/s with which the ball lands, 0.01 for each (N·m)²·s that the motor lifts with, and 20 for each m that the
+  toes come closer than 6 cm. That is a wish and not a fact. All of it comes from the IMU on the foot, the distance sensor and the motor.
+- **The search** tries 9 values in 10 blocks of 6 strides, with a small Gaussian process that also expects the ground to change. Then old and new
+  take turns, A B B A, six times, on new strides. The new value only stays if it was cheaper with less than 1 in 40 for luck.
+
+**Does the board see the truth?** For drop foot, 27 to 30 strides for each value, three people:
+
+| Ground | Landing speed: by the board, true | They go together | Price differs from stride to stride by |
+| --- | --- | --- | --- |
+| Level | 0.63 to 0.99, 0.65 to 0.95 m/s | 0.65 to 0.99, but not for person 2 | 0.12 to 0.29 |
+| 6° up | 0.92 to 1.15, 0.88 to 1.11 m/s | 0.72 to 0.99 | 0.06 to 0.23 |
+| 6° down | 1.54 to 1.93, 1.29 to 1.75 m/s | 0.85 to 0.97 | 0.16 to 0.43 |
+| Stairs down | 2.4 to 4.2, 2.2 to 4.6 m/s | 0.28 to 0.99 | 0.8 to 2.0 |
+| **Stairs up** | the slap is small | | **the toes seem to be 12 to 36 cm away, and are 6 to 19 mm from the next edge** |
+
+"They go together" is the correlation, and 1 is perfect. On stairs up, the board sees the worst values as the best ones: with 0.20 s, all three people
+fell, and with 0.16 s, one of them did.
+
+**What the board decides, and what the truth says to that.** 400 times for each person and ground, with strides drawn from those walks
+(`python -m checks.prefer`). The price is that of the truth.
+
+| Ground | Kept something, 0.12 to 0.15 s | Price before, after | Kept something, 0.12 to 0.20 s | Price before, after |
+| --- | --- | --- | --- | --- |
+| Level | 0 % | the same | 28 to 88 %, 0.19 to 0.20 s | 0.86, 0.85 to 0.97, 0.76 |
+| 6° up | 54 to 78 %, 0.12 s | 1.00, 0.98 to 1.26, 1.23 | 70 to 93 %, 0.12 s | 1.00, 0.97 to 1.26, 1.21 |
+| 6° down | 3 to 4 % | the same | 4 to 5 % | the same |
+| Stairs down | 1 to 6 % | the same, or 0.05 dearer for person 2 | 5 to 49 % | 2.43, 2.39 for person 0 |
+
+- **When the board keeps something, the truth agrees in 96 % of the cases** with the small range, and in 98 % with the large one.
+- **The large range is a trap.** On level ground, the board is right that 0.20 s is gentler, by up to a fifth of the price. Then the person comes to
+  stairs, and falls. The board cannot learn that on level ground, and does not see it on the stairs.
+- **The small range is safe, and gains 2 to 4 %,** only uphill. The best value downhill is also 0.12 s, but too little better to be proved.
+- It takes 200 to 270 strides of one leg on the same ground, or about 4 minutes. LIVE
+- In MyoAssist, a healthy walker went on for 240 s while the device tuned in the large range. After 234 strides, it left the value at 0.15 s, because
+  0.19 s was no better. The walker with a weak shin fell after 19 s, long before anything could be tuned.
+- The share of the push-off cannot be tuned like this. No sensor of the device shows how much that helps the person.
+- On level ground, the controller itself stops to trust its sensors for some seconds of a long walk (17 to 23 % of the strides of two people). The
+  tuning waits then. In short walks, that does not show.

@@ -18,8 +18,15 @@
 //! - While the controller does not trust its sensors, it uses the old value and learns nothing.
 //! - A step that does not count for some reason, such as a stop, is left out.
 //!
+//! # Leave it off for now
+//!
+//! In simulation, this works as it should, and is not worth it. Bringing the toes back more slowly than in 0.15 s is gentler on level ground, and
+//! makes people with drop foot fall on stairs. The sensors do not see that coming, so the range must not go there. Within 0.12 to 0.15 s, it
+//! only finds something better uphill, and that is 2 to 4 % of the price. It takes about 220 strides, so 4 minutes on the same ground.
+//!
 //! # What does not work
 //!
+//! - The best value for one ground is not that for another one. It does not know which ground it is on.
 //! - **It only finds what the price asks for.** It cannot feel if the person likes it.
 //! - **It must not tune the push-off.** None of the sensors shows how much that helps the person.
 //! - The distance sensor looks straight down beside the ball. It does not see the edge of the next stair, and there the toes catch first.
@@ -366,7 +373,7 @@ impl Prefer {
     }
 
     /// How much cheaper the new value was than the old one for each step while it was proved, and t: how many times that is larger than its
-    /// error. From [`SURE`] on, it stays. `None` before that is done.
+    /// error. From 2.57 on, it stays. `None` before that is done.
     #[must_use]
     pub fn sure(&self) -> Option<(f32, f32)> {
         (self.blocks as usize >= TRIES as usize + 4 * PAIRS).then(|| {

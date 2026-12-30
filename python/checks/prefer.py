@@ -9,6 +9,7 @@ The board gets the numbers of `Meter`, which come from its own sensors. The trut
 """
 
 import dataclasses
+import pathlib
 import pickle
 import sys
 from multiprocessing import Pool
@@ -24,14 +25,19 @@ from course.people import PEOPLE, TESTED, fit
 from course.walk import DT, Run
 
 GROUNDS = {
-    "level": lambda random: terrain.level(random, 60),
-    "uphill": lambda random: terrain.slope(random, 6, 48),
-    "downhill": lambda random: terrain.slope(random, -6, 48),
-    "stairs up": lambda random: terrain.stairs(random, True, 48),
-    "stairs down": lambda random: terrain.stairs(random, False, 48),
+    "level": lambda random, count=48: terrain.level(random, count + 12),
+    "uphill": lambda random, count=48: terrain.slope(random, 6, count),
+    "downhill": lambda random, count=48: terrain.slope(random, -6, count),
+    "stairs down": lambda random, count=48: terrain.stairs(random, False, count),
+    "stairs up": lambda random, count=48: terrain.stairs(random, True, count),
 }
-VALUES = (0.12, 0.14, 0.16, 0.18, 0.20)  # s to bring the toes back
-RANGE = [0.12, 0.20, 0.15, 0.02, 0.5]
+# For a quick test.
+SHORT = {"downhill short": terrain.COURSES["downhill"]}
+VALUES = (0.12, 0.16, 0.20)  # s to bring the toes back
+# The least, the most and the first value, how close the toes may come in m, and the least trust. On stairs up, people with drop foot fall with
+# 0.16 s or more, and the distance sensor does not see that coming. So only the first one is safe. The second one shows what tuning would do.
+RANGES = {"safe": [0.12, 0.15, 0.15, 0.02, 0.5], "wide": [0.12, 0.20, 0.15, 0.02, 0.5]}
+RANGE = RANGES["wide"]
 # What a slap costs for each m/s, the warmth for each (N·m)²·s, and toes that are too close for each m, with how far they should stay away in m,
 # as the distance sensor sees them. This is a wish, not a fact: 1 m/s of slap is as bad as 100 (N·m)²·s of warmth, or toes that are 5 cm too close.
 PRICE = [1.0, 0.01, 20.0, 0.06]
@@ -78,9 +84,9 @@ def paired(strides, true):
     return np.array(rows).reshape(-1, 6)
 
 
-def person_on(ground, person, seed):
+def person_on(ground, person, seed, **length):
     body = dataclasses.replace(PEOPLE[person], shin=WEAK)
-    return Run(GROUNDS[ground](np.random.default_rng(100 * seed + person)), body, seed=person)
+    return Run({**GROUNDS, **SHORT}[ground](np.random.default_rng(100 * seed + person), **length), body, seed=person)
 
 
 def walk(job):
@@ -95,14 +101,46 @@ def walk(job):
 def collect(name, people=TESTED, grounds=GROUNDS, values=VALUES, seed=7, cores=1):
     with Pool(cores) as pool:
         known = {person: fit(person) for person in people}
-        jobs = [(ground, person, value, seed, known[person]) for ground in grounds for person in people for value in values]
-        found = []
+        # It goes on where it stopped.
+        found = pickle.loads(pathlib.Path(name).read_bytes()) if pathlib.Path(name).exists() else []
+        done = {one[:3] for one in found}
+        jobs = [(ground, person, value, seed, known[person]) for ground in grounds for person in people for value in values if (ground, person, value) not in done]
         for one in pool.imap(walk, jobs):
             found.append(one)
             print(*one[:3], "fell" if one[3] else "", len(one[4]), "strides", flush=True)
             with open(name, "wb") as file:
                 pickle.dump(found, file)
     return found
+
+
+def tunes(run, device, side, hinge, lift, long):
+    """Puts the tuning on one leg of a walk. It only gets what the device has. Gives what happens: the tuner, and a list with every stride."""
+    meter, prefer, happened = Meter(hinge[0], long), Prefer(RANGE, PRICE), []
+    inner = run.controllers[side]
+
+    def step(foot, *senses):
+        torque = inner(foot, *senses)
+        stride = meter.step(foot, run.distances[side], device.hold, device.trust, torque, DT)
+        if stride:
+            used = prefer.value
+            value = prefer.step(stride)
+            device.set_lift([*lift[:6], value, lift[7]])
+            happened.append((used, prefer.phase, *stride))
+        return torque
+
+    run.controllers[side] = step
+    return prefer, happened
+
+
+def live(job):
+    """A person who walks on and on, while the device tunes."""
+    ground, person, seed, count, known = job
+    run = person_on(ground, person, seed, count=count)
+    lift = lift_for(run, returns=RANGE[2])
+    run.controllers, devices = smooth_for(run, known, lift=lift)
+    prefer, happened = tunes(run, devices["r"], "r", known["r"][0], lift, run.body.ball - run.body.heel)
+    log, fell = run.go()
+    return ground, person, fell, prefer.value, prefer.phase, prefer.sure, happened
 
 
 class Strides:
@@ -128,9 +166,9 @@ class Strides:
         return (1 - share) * means[0] + share * means[1]
 
 
-def tune(strides, most=600):
+def tune(strides, limits=RANGE, most=600):
     """Lets the board tune. Gives what it says about itself: the value, if it was sure, the gain and t, and the number of strides."""
-    prefer, count = Prefer(RANGE, PRICE), 0
+    prefer, count = Prefer(limits, PRICE), 0
     while prefer.phase in ("tries", "proves") and count < most:
         prefer.step(strides.at(prefer.value)[:4].tolist())
         count += 1
@@ -140,16 +178,16 @@ def tune(strides, most=600):
     return settled, kept, prefer.sure, count
 
 
-def grade(found, times):
+def grade(found, times, limits):
     """One row for each ground and person: how often it kept something new, how often that was truly better, and the costs."""
     for ground in GROUNDS:
         for person in TESTED:
             strides = Strides(found, ground, person, 0)
             if len(strides.values) < 2:
                 continue
-            start, grid = strides.true_cost(RANGE[2]), np.linspace(RANGE[0], RANGE[1], 9)
+            start, grid = strides.true_cost(limits[2]), np.linspace(*limits[:2], 9)
             costs = np.array([strides.true_cost(value) for value in grid])
-            runs = [tune(Strides(found, ground, person, seed)) for seed in range(times)]
+            runs = [tune(Strides(found, ground, person, seed), limits) for seed in range(times)]
             kept = [run for run in runs if run[1]]
             truly = [strides.true_cost(run[0]) < start for run in kept]
             yield {
@@ -174,15 +212,17 @@ def main():
         return
     with open(name, "rb") as file:
         found = pickle.load(file)
-    print("| Ground | Person | Kept a new value | Truly better then | New value, best value | Cost: before, tuned, best | Strides |")
-    print("| --- | --- | --- | --- | --- | --- | --- |")
-    for row in grade(found, int(sys.argv[2])):
-        better = "–" if np.isnan(row["truly better"]) else f"{row['truly better']:.0%}"
-        value = "–" if np.isnan(row["value"]) else f"{row['value']:.2f}"
-        print(
-            f"| {row['ground']} | {row['person']} | {row['kept']:.0%} | {better} | {value}, {row['best value']:.2f} s | "
-            f"{row['start']:.2f}, {row['tuned']:.2f}, {row['best']:.2f} | {row['strides']:.0f} |"
-        )
+    for name, limits in RANGES.items():
+        print(f"\n{name}: {limits[0]} to {limits[1]} s\n")
+        print("| Ground | Person | Kept a new value | Truly better then | New value, best value | Cost: before, tuned, best | Strides |")
+        print("| --- | --- | --- | --- | --- | --- | --- |")
+        for row in grade(found, int(sys.argv[2]), limits):
+            better = "–" if np.isnan(row["truly better"]) else f"{row['truly better']:.0%}"
+            value = "–" if np.isnan(row["value"]) else f"{row['value']:.2f}"
+            print(
+                f"| {row['ground']} | {row['person']} | {row['kept']:.0%} | {better} | {value}, {row['best value']:.2f} s | "
+                f"{row['start']:.2f}, {row['tuned']:.2f}, {row['best']:.2f} | {row['strides']:.0f} |"
+            )
 
 
 if __name__ == "__main__":
