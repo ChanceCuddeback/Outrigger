@@ -144,7 +144,7 @@ fn distances_are_the_same_and_come_late() {
     for i in 0..states.rows.len() {
         let row = states.rows[i][0] as usize;
         // The recording has every second reading.
-        if row % 10 != 0 {
+        if !row.is_multiple_of(10) {
             continue;
         }
         put(&mut world, &states, i);
