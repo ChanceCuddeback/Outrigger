@@ -100,6 +100,34 @@ def states(name, person, seconds):
     write(f"states_{name}.csv", columns, rows[: round(seconds * 100) + 1])
 
 
+def sensor_states(person):
+    """The state right before the sensors read it, at the first ten steps of the physics and at each fifth one after that. `row` counts the
+    rows of `sensors_level.csv` from 0. Gives something to call after the walk.
+
+    MuJoCo looks for the forces from `warm` on, and what it finds depends on that in the last digits.
+    """
+    model, data = person.physics()
+    rows = []
+    look = mujoco.mj_rnePostConstraint
+
+    def looking(m, d):
+        # The walker calls this once before each reading, and nothing else in here does.
+        row = len(person.log)
+        if row < 10 or (row < 250 and row % 5 == 0):
+            if np.any(d.qfrc_applied) or np.any(d.xfrc_applied):
+                raise RuntimeError("something else pushes, too")
+            rows.append([row, *d.qpos, *d.qvel, *d.act, *d.ctrl, *d.qacc_warmstart])
+        look(m, d)
+
+    def taken():
+        mujoco.mj_rnePostConstraint = look
+        columns = ["row", *(f"q{i}" for i in range(model.nq)), *(f"v{i}" for i in range(model.nv)), *(f"act{i}" for i in range(model.na))]
+        return columns + [f"ctrl{i}" for i in range(model.nu)] + [f"warm{i}" for i in range(model.nv)], rows
+
+    mujoco.mj_rnePostConstraint = looking
+    return taken
+
+
 WALKS = {"tutorial": (None, TUTORIAL, 0.0), "level": ("level", Device(), 0.0), "slow": ("slow", Device(), 0.0), "up": ("up", Device(), 2.0)}
 
 
@@ -142,8 +170,10 @@ if __name__ == "__main__":
         rows.append([person.distances[side] if person.distances[side] is not None else float("nan") for side in SIDES])
 
     person._step_env = step
+    taken = sensor_states(person)
     log, _ = person.walk()
     write("sensors_level.csv", walker.COLUMNS, log[:250])
+    write("sensor_states_level.csv", *taken())
     write("distances_level.csv", ["r", "l"], rows[:50])
     still = person.standing("r")
     write("standing_level.csv", [f"foot{i}" for i in range(6)] + [f"shank{i}" for i in range(6)] + [f"cell{i}" for i in range(8)] + ["ankle", "ankle_height"], [[*still[0], *still[1], *still[2], still[3], person.ankle_height()]])
