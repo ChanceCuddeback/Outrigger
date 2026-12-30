@@ -854,3 +854,40 @@ fn an_old_reading_is_no_floor() {
     );
     assert!(shift.get() < 0.0007, "{}", shift.get());
 }
+
+#[test]
+fn does_not_lift_while_the_distance_sensor_is_blind() {
+    // It goes blind after the push-off, while the foot is in the air.
+    let begin = 8.3;
+    let answers = walk_with(lifting(1.0), &LEG, 10.0, |pair, time| {
+        if time >= begin {
+            pair[0].distance = None;
+        }
+    });
+    let torque = |later: f64| answers[((begin + later) / DT).round() as usize][0].torque;
+    assert!(
+        torque(0.0) < -0.5 && torque(0.2).abs() < 0.1,
+        "{} {}",
+        torque(0.0),
+        torque(0.2)
+    );
+}
+
+#[test]
+fn notices_a_distance_sensor_that_never_sees_the_floor() {
+    let far = |moved: f32| {
+        walk_with(lifting(1.0), &LEG, 20.0, |pair, time| {
+            if time >= 8.0 {
+                pair[0].distance = pair[0].distance.map(|distance| distance + moved);
+            }
+        })
+    };
+    // After 10 strides, it has let go for good.
+    let answers = far(0.05);
+    assert!(
+        answers[9500..]
+            .iter()
+            .all(|[answer, _]| answer.torque.abs() < 0.05)
+    );
+    assert!(answers[4100][0].trust > 0.95);
+}

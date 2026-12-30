@@ -37,8 +37,8 @@
 //!
 //! # What does not work
 //!
-//! - It does not notice a distance sensor that suddenly moves by more than 3 cm away from the floor. Then the foot always seems to be in the
-//!   air, and gets no help. Let the person stand again to learn 0 anew.
+//! - If the distance sensor suddenly moves by more than 3 cm away from the floor, it takes some steps to notice. Until then, the foot always
+//!   seems to be in the air. Let the person stand again to learn 0 anew.
 //! - **It only believes that the feet carry the person.** If hands on a railing or a chair do, it pushes too hard for the ankle.
 //! - It does not notice a foot that is only on its heel. The ankle has little to do then, but the other device also learns it late.
 //! - It takes the force to be the weight. If somebody lands hard or pushes off, the real force is larger.
@@ -140,6 +140,8 @@ struct State {
     apart: f32,
     /// How much of the time the foot seemed to be on the floor while the leg swung forward, lately.
     stuck: f32,
+    /// How much of the time the foot seemed to be in the air while it stood by the IMUs, lately.
+    lost: f32,
     /// The worst contradiction lately: 1 is as much as it may be. See [`Smooth::doubt`].
     doubt: f32,
     torque: f32,
@@ -198,6 +200,10 @@ const APART: f32 = 0.55;
 const STEEP: f32 = 0.35;
 /// For which share of the time the foot may seem to be on the floor while the leg swings, on average.
 const STUCK: f32 = 0.08;
+/// For which share of the time the foot may stand by the IMUs while the distance sensor sees it in the air, on average over so long, in s.
+/// Somebody who tips forward with one foot held in the air looks like that for about half a second, and that has to be fine.
+const LOST_FLOOR: f32 = 0.1;
+const WATCHES: f32 = 8.0;
 /// So long the other device may be silent, in s.
 const SILENT: f32 = 0.5;
 /// With this much doubt, it begins to trust less, and with the second, it does not trust at all.
@@ -223,6 +229,7 @@ impl State {
         drift: 0.0,
         apart: 0.0,
         stuck: 0.0,
+        lost: 0.0,
         doubt: DOUBTS.1,
         torque: 0.0,
     };
@@ -237,6 +244,12 @@ fn fades(x: f32, (from, to): (f32, f32)) -> f32 {
 /// The share of a new value in an average over the last `memory` s.
 fn new(seconds: f32, memory: f32) -> f32 {
     seconds / (seconds + memory)
+}
+
+/// How surely the foot stands, from 0 to 1, by the IMUs alone: it lies still while the shank tips forward over it.
+fn stands(ankle: &Ankle) -> f32 {
+    let [foot, shank] = ankle.turning;
+    fades(foot.abs(), LIES) * (1.0 - fades(-shank, TIPS))
 }
 
 /// Where the floor pushes, in m in front of the ankle, if the shank leans forward by `lean` and the heel is up by `up`, in rad. If the toes
@@ -415,7 +428,9 @@ impl Smooth {
         for (pushed, push) in state.pushed.iter_mut().zip(push) {
             *pushed += (push - *pushed) * new(seconds, JOLTS);
         }
-        state.air += (1.0 - contact - state.air) * new(seconds, SHIFTS);
+        // While the sensor is blind, the foot may stand, and a lift would work against the push-off.
+        let sees = fades(state.blind, BLIND);
+        state.air += (sees - contact - state.air) * new(seconds, SHIFTS);
         let lift = state.air * self.lift.torque(tilt, bend, ankle.rate, state.pushed);
         let wanted = trust * help * ((share * needs).max(snug * state.load) - lift);
         state.torque = self.guard.step(&Some(wanted), time)?;
@@ -431,8 +446,7 @@ impl Smooth {
     ///
     /// If the foot lies still while the shank tips forward over it, the foot is on the floor. The IMUs know that on their own.
     fn find_floor(&mut self, ankle: &Ankle, gap: f32, seconds: f32) {
-        let [foot, shank] = ankle.turning;
-        let stands = fades(foot.abs(), LIES) * (1.0 - fades(-shank, TIPS));
+        let stands = stands(ankle);
         let error = gap - self.shift;
         let fresh = if self.state.blind > 0.0 { 0.0 } else { 1.0 };
         self.shift += error * fresh * stands * fades(error.abs(), STRAYS) * new(seconds, MOUNTS);
@@ -457,12 +471,14 @@ impl Smooth {
         state.apart += (bend - ankle.angle - state.apart) * share;
         let odd = near * (1.0 - fades(ankle.turning[1], SWINGS));
         state.stuck += (odd - state.stuck) * share;
+        state.lost += (stands(ankle) * (1.0 - near) - state.lost) * new(seconds, WATCHES);
         let most = BEND.0 + BEND.1 * state.torque.abs();
         let now = (state.drift / most)
             .abs()
             .max((state.apart / APART).abs())
             .max((state.ground / STEEP).abs())
             .max(state.stuck / STUCK)
+            .max(state.lost / LOST_FLOOR)
             .max(self.shift.abs() / FAR);
         let silent = if other.is_some_and(f32::is_finite) {
             0.0
