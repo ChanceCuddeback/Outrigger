@@ -17,6 +17,8 @@ const PLAIN: Rates = Rates {
     most: 1.3,
     change: 1.0,
     irregular: 0.15,
+    answers: 1.0,
+    together: false,
     to_learn: 10,
 };
 
@@ -258,6 +260,8 @@ fn rates_that_make_no_sense_are_replaced() {
         most: 0.5,
         change: nan,
         irregular: nan,
+        answers: nan,
+        together: false,
         to_learn: 10,
     };
     let (mut odd, mut normal) = (Adapting::new(nonsense), Adapting::new(Rates::default()));
@@ -410,4 +414,65 @@ fn help_at_the_hip_or_the_knee_changes_the_reflexes_there() {
         assert!((factors.vasti - expected(helped.knee)).abs() < 1e-4);
         assert!((factors.calf - expected(helped.ankle)).abs() < 1e-4);
     }
+}
+
+#[test]
+fn a_calf_that_answers_five_times_as_much_comes_back_as_fast() {
+    // As in the walker: 1 % more of the factor is 5 % more torque.
+    let calf = |factor: f64| CALF * (1.0 + 5.0 * (factor - 1.0));
+    let mut person = Adapting::new(Rates {
+        answers: 5.0,
+        ..PLAIN
+    });
+    for stride in 0..120 {
+        let own = calf(person.factors(Side::Right).calf);
+        let motor = if stride < 13 { 0.0 } else { 24.0 };
+        if stride >= 13 {
+            let left = 0.2 * (-f64::from(stride - 13) / 15.0).exp();
+            assert!(((own + motor) / CALF - 1.0 - left).abs() < 1e-9, "{stride}");
+        }
+        person.stride(Side::Right, &ankle(own, motor));
+    }
+    assert!((person.factors(Side::Right).calf - 0.96).abs() < 1e-3);
+}
+
+#[test]
+fn legs_that_learn_together_do_not_become_lame() {
+    let end = |together: bool| {
+        let mut person = Adapting::new(Rates { together, ..PLAIN });
+        for stride in 0..200 {
+            // The motors do the same, but one leg always seems to push harder than usual, and the other one less.
+            for (side, odd) in [(Side::Right, 6.0), (Side::Left, -6.0)] {
+                let own = CALF * person.factors(side).calf;
+                let (motor, odd) = if stride < 13 { (0.0, 0.0) } else { (24.0, odd) };
+                person.stride(side, &ankle(own + odd, motor));
+            }
+        }
+        PerSide::new(|side| person.factors(side).calf)
+    };
+    let apart = end(false);
+    assert!((apart.right - 0.75).abs() < 1e-3 && (apart.left - 0.85).abs() < 1e-3);
+    let together = end(true);
+    assert_eq!(together.right, together.left);
+    // Within the step of a single stride.
+    assert!((together.right - 0.8).abs() < 5e-3, "{together:?}");
+}
+
+#[test]
+fn without_help_it_never_leaves_the_first_reflexes() {
+    let mut person = ready(Rates::REFLEXES);
+    let mut state = 1;
+    for _ in 0..500 {
+        let own = CALF * (1.0 + 0.1 * noise(&mut state));
+        person.stride(Side::Right, &ankle(own, 0.0));
+        assert_eq!(person.factors(Side::Right), Factors::default());
+    }
+    // And after help, it goes back to them and not beyond, even if the calf is still too weak then.
+    walk(&mut person, 100, |_| 24.0);
+    assert!(person.factors(Side::Right).calf < 0.95);
+    for _ in 0..500 {
+        person.stride(Side::Right, &ankle(0.9 * CALF, 0.0));
+        assert!(person.factors(Side::Right).calf <= 1.0);
+    }
+    assert_eq!(person.factors(Side::Right), Factors::default());
 }

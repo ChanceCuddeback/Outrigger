@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 
 use outrigger_sim::setup::{OPTIONS, Setup};
-use outrigger_sim::walker::{Numbers, Row, STEP};
+use outrigger_sim::walker::{Numbers, Row, STEP, Strode};
 use outrigger_sim::world::Error;
 use outrigger_sim::{PerSide, Side};
 
@@ -12,7 +12,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!(
-                "{error}\n\nUsage: walk <numbers of a walker>... [options]\n{OPTIONS}\n  --rows FILE   writes each step of the physics"
+                "{error}\n\nUsage: walk <numbers of a walker>... [options]\n{OPTIONS}\n  --rows FILE   writes each step of the physics\n  --strides F   writes each stride of each leg"
             );
             ExitCode::FAILURE
         }
@@ -20,12 +20,14 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Error> {
-    let mut rows = None;
+    let (mut rows, mut strides) = (None, None);
     let setup = Setup::read(std::env::args().skip(1), |name, value| {
-        if name == "rows" {
-            rows = Some(value.to_owned());
+        match name {
+            "rows" => rows = Some(value.to_owned()),
+            "strides" => strides = Some(value.to_owned()),
+            _ => return Ok(false),
         }
-        Ok(name == "rows")
+        Ok(true)
     })?;
     if setup.files.is_empty() {
         return Err(Error::Input("which walker?".to_owned()));
@@ -56,6 +58,9 @@ fn run() -> Result<(), Error> {
         );
         if let Some(path) = &rows {
             write(path, &walk.rows)?;
+        }
+        if let Some(path) = &strides {
+            write_strides(path, &walk.strides)?;
         }
     }
     Ok(())
@@ -115,5 +120,30 @@ fn write(path: &str, rows: &[Row]) -> Result<(), Error> {
         }
     }
     text.push('\n');
+    Ok(std::fs::write(path, text)?)
+}
+
+fn write_strides(path: &str, strides: &PerSide<Vec<Strode>>) -> Result<(), Error> {
+    use std::fmt::Write;
+    let mut text = "side,time,seconds,load,own,helped,effort,calf,factor\n".to_owned();
+    for side in Side::BOTH {
+        for one in &strides[side] {
+            let stride = &one.stride;
+            writeln!(
+                text,
+                "{},{:.2},{:.3},{:.4},{:.3},{:.3},{:.5},{:.5},{:.4}",
+                side.letter(),
+                one.time,
+                stride.seconds,
+                stride.load,
+                stride.own.ankle,
+                stride.helped.ankle,
+                stride.effort,
+                one.calf,
+                one.factors.calf
+            )
+            .expect("a text takes everything");
+        }
+    }
     Ok(std::fs::write(path, text)?)
 }

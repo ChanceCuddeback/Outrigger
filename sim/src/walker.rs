@@ -11,13 +11,14 @@ use std::collections::VecDeque;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, PI};
 use std::path::{Path, PathBuf};
 
-use crate::adapt::{Adapting, Factors, Moments, Rates, Stride};
+use crate::adapt::{Adapting, Factors, Rates, Stride};
 use crate::cuff::{Cuff, Worn};
 use crate::exo::{Exo, Readings};
 use crate::ground::Ground;
 use crate::muscle::{Fiber, Shape, Tendon, pullers, reach};
 use crate::reflex::{Aim, Drive, Gains, LegSenses, Muscle, Reflexes, Senses};
 use crate::sensors::Sensors;
+use crate::stride::Meter;
 use crate::world::{Actuator, Blueprint, Body, Error, Joint, Sensor, World};
 use crate::{GRAVITY, PerSide, Side};
 
@@ -380,6 +381,8 @@ pub struct Moment {
     pub calf: f64,
     /// Whether each heel came down.
     pub heels: PerSide<bool>,
+    /// The stride of each leg that ended here, if one did. See [`crate::stride`].
+    pub strides: PerSide<Option<Stride>>,
     /// Whether the person is on the floor, or leans by more than 60°.
     pub fell: bool,
 }
@@ -401,6 +404,21 @@ pub struct Walk {
     pub calf: f64,
     /// How fast it went on average, in m/s.
     pub speed: f64,
+    /// Every stride of each leg, the first one from its first landing to the second.
+    pub strides: PerSide<Vec<Strode>>,
+}
+
+/// A stride of a [`Walk`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Strode {
+    /// When it ended, in s since the start.
+    pub time: f64,
+    /// What the leg did.
+    pub stride: Stride,
+    /// The average in this time of the squares of how active the soleus and gastrocnemius of both legs were, from 0 to 1.
+    pub calf: f64,
+    /// By how much the reflexes of the leg were multiplied in it. 1 for somebody who does not learn.
+    pub factors: Factors,
 }
 
 /// An average that is empty at first.
@@ -476,54 +494,25 @@ fn muscles(world: &World, side: Side) -> Result<[Actuator; 11], Error> {
     Ok(found)
 }
 
-/// What a leg did since its heel came down last.
-#[derive(Clone, Copy, Debug, Default)]
-struct Since {
-    own: Average,
-    helped: Average,
-    load: Average,
-    effort: Average,
-}
-
 /// Someone who gets used to the motors while walking.
 #[derive(Debug)]
 struct Learner {
     adapting: Adapting,
     /// The reflexes at first. The factors go onto these.
     first: PerSide<Gains>,
-    /// Empty until the first heel came down.
-    since: PerSide<Option<Since>>,
 }
 
 impl Learner {
-    /// Notes 20 ms. When a heel comes down, it looks back at the stride, and changes the reflexes of that leg for the next one.
-    fn note(&mut self, moment: &Moment, weight: f64, reflexes: &mut Reflexes) {
+    /// After a stride, it changes the reflexes of that leg for the next one.
+    fn note(&mut self, strides: &PerSide<Option<Stride>>, reflexes: &mut Reflexes) {
         for side in Side::BOTH {
-            if moment.heels[side]
-                && let Some(since) = self.since[side].replace(Since::default())
-            {
-                let stride = Stride {
-                    own: Moments::at_ankle(since.own.or(since.own)),
-                    helped: Moments::at_ankle(since.helped.or(since.helped)),
-                    load: since.load.or(since.load) / weight,
-                    seconds: since.effort.count as f64 * STEP,
-                    effort: since.effort.or(since.effort),
-                };
-                let factors = self.adapting.stride(side, &stride);
+            if let Some(stride) = &strides[side] {
+                let factors = self.adapting.stride(side, stride);
                 let (first, gains) = (&self.first[side], &mut reflexes.gains_mut()[side]);
                 gains.sol_force = first.sol_force * factors.calf;
                 gains.gas_force = first.gas_force * factors.calf;
                 gains.glu_force = first.glu_force * factors.glutes;
                 gains.vas_force = first.vas_force * factors.vasti;
-            }
-            if let Some(since) = &mut self.since[side] {
-                for row in &moment.rows {
-                    let leg = &row.legs[side];
-                    since.own.add(leg.own);
-                    since.helped.add(leg.helped);
-                    since.load.add(leg.load);
-                }
-                since.effort.add(moment.effort);
             }
         }
     }
@@ -542,6 +531,7 @@ pub struct Walker {
     excited: Drive,
     cuffs: Option<PerSide<Worn>>,
     learner: Option<Learner>,
+    meters: PerSide<Meter>,
     pelvis: Body,
     forward: Joint,
     reflexes: Reflexes,
@@ -650,6 +640,7 @@ impl Walker {
             excited: Drive::default(),
             cuffs,
             learner: None,
+            meters: PerSide::new(|_| Meter::new(world.mass() * GRAVITY)),
             waiting: PerSide::new(|_| VecDeque::from(vec![0.0; late])),
             strongest: settings.device.strongest,
             on_floor: PerSide::default(),
@@ -668,7 +659,6 @@ impl Walker {
         self.learner = Some(Learner {
             adapting,
             first: *self.reflexes.gains(),
-            since: PerSide::default(),
         });
     }
 
@@ -861,7 +851,7 @@ impl Walker {
         let drive = self.reflexes.step(&self.senses(), &self.aim);
         let moment = self.step_with(&drive, exo)?;
         if let Some(learner) = &mut self.learner {
-            learner.note(&moment, self.mass * GRAVITY, &mut self.reflexes);
+            learner.note(&moment.strides, &mut self.reflexes);
         }
         Ok(moment)
     }
@@ -893,6 +883,13 @@ impl Walker {
         });
         let before = std::mem::replace(&mut self.on_floor, on_floor);
         let heels = PerSide::new(|side| on_floor[side] && !before[side]);
+        let mut strides = PerSide::default();
+        for side in Side::BOTH {
+            for row in &rows {
+                let over = self.meters[side].note(&row.legs[side], all.or(all), TURN);
+                strides[side] = over.or(strides[side]);
+            }
+        }
         let [x, _, height] = self.world.place(self.pelvis);
         Ok(Moment {
             time: self.world.time(),
@@ -900,6 +897,7 @@ impl Walker {
             effort: all.or(all),
             calf: calf.or(calf),
             heels,
+            strides,
             fell: height - self.ground.height(x) < FALLEN || self.lean().abs() > FRAC_PI_3,
         })
     }
@@ -959,7 +957,10 @@ impl Walker {
         let (mut fell, mut footsteps) = (None, 0);
         // Each one for all of the walk, and for what comes after the start.
         let [mut effort, mut calf, mut speed] = [[Average::default(); 2]; 3];
+        let mut strides = PerSide::<Vec<Strode>>::default();
+        let mut calves = PerSide::<Average>::default();
         for _ in 0..steps {
+            let factors = self.learned();
             let moment = match self.step(exo) {
                 Ok(moment) => moment,
                 Err(Error::BrokeDown { time }) => {
@@ -981,6 +982,18 @@ impl Walker {
                 effort[1].add(moment.effort);
                 calf[1].add(moment.calf);
             }
+            for side in Side::BOTH {
+                if let Some(stride) = moment.strides[side] {
+                    let calf = std::mem::take(&mut calves[side]);
+                    strides[side].push(Strode {
+                        time: moment.time,
+                        stride,
+                        calf: calf.or(calf),
+                        factors: factors[side],
+                    });
+                }
+                calves[side].add(moment.calf);
+            }
             rows.extend(moment.rows);
             footsteps += usize::from(moment.heels.right || moment.heels.left);
             if moment.fell {
@@ -995,6 +1008,7 @@ impl Walker {
             effort: effort[1].or(effort[0]),
             calf: calf[1].or(calf[0]),
             speed: speed[1].or(speed[0]),
+            strides,
         })
     }
 }
