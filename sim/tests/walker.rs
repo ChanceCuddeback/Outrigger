@@ -52,12 +52,7 @@ fn walker(name: &str) -> Walker {
         ),
     };
     let blueprint = Blueprint::from_file(model()).unwrap();
-    Walker::new(
-        &blueprint.clone().into(),
-        &Numbers::read(file).unwrap(),
-        &settings,
-    )
-    .unwrap()
+    Walker::new(&blueprint.into(), &Numbers::read(file).unwrap(), &settings).unwrap()
 }
 
 /// A recording: the names of its columns, and its rows.
@@ -421,7 +416,7 @@ fn a_device_weighs_what_it_should() {
             device,
             ..Settings::default()
         };
-        Walker::new(&blueprint.clone().into(), &numbers, &settings)
+        Walker::new(&blueprint.into(), &numbers, &settings)
             .unwrap()
             .weight()
     };
@@ -445,7 +440,7 @@ fn a_seed_makes_a_walk_that_can_be_repeated() {
             ..Settings::default()
         };
         let mut exo = Sine::default();
-        let mut one = Walker::new(&blueprint.clone().into(), &numbers, &settings).unwrap();
+        let mut one = Walker::new(&blueprint.into(), &numbers, &settings).unwrap();
         one.step(&mut exo).unwrap();
         exo.0
     };
@@ -510,7 +505,7 @@ fn nonsense_is_an_error() {
         (&numbers, with(|s| s.device.motor = -1.0)),
         (&numbers, with(|s| s.device.delay = f64::INFINITY)),
     ] {
-        let made = Walker::new(&blueprint.clone().into(), numbers, &settings);
+        let made = Walker::new(&blueprint.into(), numbers, &settings);
         assert!(matches!(made, Err(Error::Input(_))), "{settings:?}");
     }
     let mut one = walker("level");
@@ -527,7 +522,7 @@ fn breaking_down_is_a_fall() {
     // Joints that push themselves on, faster and faster.
     blueprint.model_mut().dof_damping_mut().fill(-1e6);
     let numbers = Numbers::read(home().join("walkers/tutorial.txt")).unwrap();
-    let make = || Walker::new(&blueprint.clone().into(), &numbers, &Settings::default()).unwrap();
+    let make = || Walker::new(&blueprint.into(), &numbers, &Settings::default()).unwrap();
     let walk = make().walk(&mut Off, 1.0).unwrap();
     assert!(walk.fell.is_some());
     assert!(walk.speed.is_finite() && walk.effort.is_finite() && walk.calf.is_finite());

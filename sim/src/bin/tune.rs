@@ -19,6 +19,7 @@ const MINE: &str = "\
   --speed V     how fast the person should walk, in m/s. 1.25 at first
   --from-speed  how fast the start walks, if it is not the same
   --rounds N    how long it goes on at the end to get used to it. 10 at first
+  --sure yes    tries each walk with other tendons, slopes and drag as well, so that the person does not depend on exact numbers
   --enough C    a walk that costs less is good enough. 25 at first";
 
 fn main() -> ExitCode {
@@ -39,6 +40,8 @@ struct Goal {
     grow: Vec<String>,
     speed: f64,
     from_speed: f64,
+    /// Whether it has to work if a few things are a bit different.
+    sure: bool,
 }
 
 impl Goal {
@@ -88,6 +91,7 @@ fn number(name: &str, value: &str) -> Result<f64, Error> {
 
 fn run() -> Result<(), Error> {
     let (mut grow, mut speed, mut from_speed) = (Vec::new(), 1.25, None);
+    let mut sure = false;
     let mut way = Way::default();
     let setup = Setup::read(std::env::args().skip(1), |name, value| {
         match name {
@@ -95,6 +99,7 @@ fn run() -> Result<(), Error> {
             "speed" => speed = number(name, value)?,
             "from-speed" => from_speed = Some(number(name, value)?),
             "rounds" => way.used = number(name, value)? as usize,
+            "sure" => sure = value == "yes",
             "enough" => way.enough = number(name, value)?,
             _ => return Ok(false),
         }
@@ -110,6 +115,9 @@ fn run() -> Result<(), Error> {
         return Err(Error::Input("it needs two files".to_owned()));
     };
     (way.seed, way.last_rounds) = (setup.settings.seed + 1, 40);
+    if grow.is_empty() {
+        way.step = 1.0;
+    }
     let start = Numbers::read(start)?;
     let fit = if setup.kind == Kind::Off {
         None
@@ -119,6 +127,7 @@ fn run() -> Result<(), Error> {
     let goal = Goal {
         from_speed: from_speed.unwrap_or(speed),
         speed,
+        sure,
         grow,
         setup,
     };
@@ -130,8 +139,27 @@ fn run() -> Result<(), Error> {
         let (mut setup, person) = people.at(&goal, share);
         // Long walks have to prove that it was no luck.
         setup.seconds = if long { 30.0 } else { 10.0 };
-        walk(&setup, &person, &numbers, fit.as_ref())
-            .map_or(f64::INFINITY, |walk| goal.cost(&walk, share))
+        let one = |setup: &Setup, person: &Person| {
+            walk(setup, person, &numbers, fit.as_ref())
+                .map_or(1000.0, |walk| goal.cost(&walk, share))
+        };
+        if !goal.sure {
+            return one(&setup, &person);
+        }
+        // Tendons, slope and drag. If the middle has to prove itself, all of them count, and otherwise their average.
+        let others = [(0.9, 0.3, 0.0), (1.1, -0.3, 1.5)].map(|(tendon, slope, drag)| {
+            let (mut other, person) = people.with(&goal, share, tendon);
+            other.seconds = setup.seconds;
+            other.settings.slope += f64::to_radians(slope);
+            other.settings.device.drag *= drag;
+            one(&other, &person)
+        });
+        let costs = [one(&setup, &person), others[0], others[1]];
+        if long {
+            costs.into_iter().fold(0.0, f64::max)
+        } else {
+            costs.iter().sum::<f64>() / 3.0
+        }
     };
     let began = Instant::now();
     let say = |text: &str| println!("{:4.0} s, {text}", began.elapsed().as_secs_f64());
@@ -165,15 +193,25 @@ fn walk(
 
 /// The bodies and grounds that were needed so far. Reading the model takes as long as walking for a second.
 #[derive(Default)]
-struct People(Mutex<HashMap<u64, (Setup, Arc<Person>)>>);
+struct People(Mutex<HashMap<(u64, u64), Known>>);
+
+type Known = (Setup, Arc<Person>);
 
 impl People {
-    fn at(&self, goal: &Goal, share: f64) -> (Setup, Arc<Person>) {
+    fn at(&self, goal: &Goal, share: f64) -> Known {
+        self.with(goal, share, 1.0)
+    }
+
+    /// The same with an Achilles tendon that stretches so many times as much.
+    fn with(&self, goal: &Goal, share: f64, tendon: f64) -> Known {
         let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         known
-            .entry(share.to_bits())
+            .entry((share.to_bits(), tendon.to_bits()))
             .or_insert_with(|| {
-                let setup = goal.at(share);
+                let mut setup = goal.at(share);
+                if let Muscles::Elastic { achilles } = &mut setup.muscles {
+                    *achilles *= tendon;
+                }
                 let person = setup
                     .person()
                     .expect("a goal that was read is one that can be made");
