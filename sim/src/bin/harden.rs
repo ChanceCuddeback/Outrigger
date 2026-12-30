@@ -179,7 +179,8 @@ fn run() -> Result<(), Error> {
         // About half of them should pass: then a round says most.
         hard = (hard * f64::exp(0.15 * (passed - 0.5))).clamp(0.02, 1.0);
         round += 1;
-        if round % 10 == 0 {
+        // On a busy computer, there may be less than 10 rounds.
+        if round % 10 == 0 || began.elapsed().as_secs_f64() >= 60.0 * minutes {
             let now = judge(search.middle());
             println!(
                 "{:4.0} s, round {round}: {:.0} % passed, trials are {hard:.2} hard, spread {:.4}, passes {:.0} % of the check",

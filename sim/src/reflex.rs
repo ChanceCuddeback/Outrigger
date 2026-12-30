@@ -26,8 +26,8 @@
 //!
 //! # What does not work
 //!
-//! - The nerves have no delay here. In people, it takes up to 20 ms from the ankle to the spine and back.
-//! - It is meant for 100 calls per second. The only thing that depends on it is that a leg gets ready to swing one call late.
+//! - The nerves have no delay here. In people, it takes up to 20 ms from the ankle to the spine and back. See [`crate::nerves`].
+//! - The only thing that depends on how often it is called is that a leg gets ready to swing one call late. See [`Reflexes::with_lag`].
 //! - While both legs are in the air, the right one gets asked first, as in MyoAssist. So a walk and its mirror image differ a little there.
 //! - It moves in a plane. There are no muscles that keep the person from falling to the side.
 //! - If a sense, an [`Aim`] or a gain that matters is no number, the last drive is kept and nothing is remembered, as if that call never was.
@@ -442,14 +442,19 @@ pub struct Reflexes {
     gains: PerSide<Gains>,
     memory: Memory,
     drive: Drive,
+    /// After so many calls, the leg that was chosen to swing next begins to leave.
+    lag: usize,
 }
+
+/// The highest [`Reflexes::with_lag`].
+const LONGEST_LAG: usize = 16;
 
 /// What is kept from one step to the next.
 #[derive(Clone, Copy, Debug)]
 struct Memory {
     phases: PerSide<Phase>,
-    /// The leg that was the next one to swing.
-    next: Option<Side>,
+    /// The leg that was the next one to swing, in the last calls. The newest is the first.
+    next: [Option<Side>; LONGEST_LAG],
     told: PerSide<Told>,
 }
 
@@ -472,14 +477,23 @@ impl Reflexes {
                         Phase::Stance { leaving: false }
                     }
                 }),
-                next: Some(swings_first),
+                next: [Some(swings_first); LONGEST_LAG],
                 told: PerSide::new(|_| told),
             },
             drive: PerSide::new(|_| [LEAST; 11]),
+            lag: 1,
         }
     }
 
-    /// Feels, and says how strongly to excite the muscles. Call it 100 times per second.
+    /// A leg that is chosen to swing next begins to leave after so many calls, from 1 to 16. It is 1 at first, which is right for a call every
+    /// 20 ms. Who calls more often needs more, because it should take as long.
+    #[must_use]
+    pub fn with_lag(mut self, calls: usize) -> Self {
+        self.lag = calls.clamp(1, LONGEST_LAG);
+        self
+    }
+
+    /// Feels, and says how strongly to excite the muscles. Call it at even times.
     ///
     /// If something is no number, it gives the last drive again and remembers nothing.
     pub fn step(&mut self, senses: &Senses, aim: &PerSide<Aim>) -> Drive {
@@ -526,7 +540,7 @@ impl Reflexes {
             return None;
         }
 
-        // Only a leg that was already the next one last time begins to leave.
+        // Only a leg that was already the next one some calls ago begins to leave.
         let both = Side::BOTH.iter().all(|&side| stands(&senses.legs[side]));
         let next = both.then(|| {
             if legs.right.off() > legs.left.off() {
@@ -535,7 +549,8 @@ impl Reflexes {
                 Side::Left
             }
         });
-        let leaving = |side| self.memory.next == Some(side) && next.is_none_or(|next| next == side);
+        let chosen = self.memory.next[self.lag - 1];
+        let leaving = |side| chosen == Some(side) && next.is_none_or(|next| next == side);
         let phases = PerSide::new(|side| {
             self.memory.phases[side].next(
                 leaving(side),
@@ -551,9 +566,12 @@ impl Reflexes {
         } else {
             Side::Left
         };
+        let mut choices = self.memory.next;
+        choices.rotate_right(1);
+        choices[0] = next;
         let mut memory = Memory {
             phases,
-            next,
+            next: choices,
             told: self.memory.told,
         };
         let mut drive = self.drive;
