@@ -30,11 +30,17 @@
 //! together with whatever the muscle does, and that makes values that are too low look good. [`Feel::turns`] is the table until then, and later the careful end of what it found: a
 //! foot that is taken for harder to turn than it is gets a spring that is too stiff, and begins to shake.
 //!
+//! # Is it worth it?
+//!
+//! **Not for the lift, so far.** In simulation, the board found the value and knew when to believe it, but nobody fell less with it. The lift hardly
+//! cares: anything from the table to twice as much works about as well. It is of use to find out that a table is far too low, such as with
+//! heavy boots. So nothing uses this unless you put it in.
+//!
 //! # What does not work
 //!
 //! - **It finds what the motor feels, and not the foot alone.** Friction, and a muscle that holds against the motor, look like a heavier foot. In
-//!   simulation, that was about 1.6 times the foot with a weak shin, and 2 times with a healthy one. It cannot notice that itself.
-//! - So it cannot tell that a table is somewhat too high. It can tell that it is too low.
+//!   the simulation with a motor that rubs, that was 1.5 times the foot. It cannot notice that itself.
+//! - It takes 20 to 40 swings. Somebody may stumble before that.
 //! - The wearer feels the test.
 //! - It believes one value until [`Feel::new`]. If somebody puts on other shoes, begin again.
 

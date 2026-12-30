@@ -21,6 +21,7 @@ python -m unittest test_module test_course test_checks
 | `python -m course.drop` | Healthy people and drop foot, with and without a motor that lifts the toes | 10 minutes |
 | `python -m course.broken` | Breaks one sensor after another | 5 minutes |
 | `python -m course.learn` | Learns the correction of the torque from three other people | 10 minutes |
+| `python -m checks.foot` | Lets the devices find out how hard the foot is to turn, and compares that with the table | 20 minutes |
 | `DRAWS=24 python -m unittest -v test_checks` | Optional tests of observability, controllability and robustness, with walks drawn by chance | 6 minutes |
 | `python -m checks 48` | The same, and prints the numbers | 12 minutes |
 | `MUJOCO_GL=egl python -m course.film walk.mp4` | A video. It also needs FFmpeg, Pillow and Matplotlib | 5 minutes |
@@ -274,3 +275,39 @@ device = outrigger.Reactive(fit.hinge(), places, fit.scale(), settings, [0] * 8,
 torque = device.step(foot, shank, cells, encoder, 0.002, force_of_the_other_foot)
 # Call device.stand() once, while the person stands upright. Until then, it does not push.
 ```
+
+#### Learning how hard the foot is to turn
+
+The spring of the lift needs to know how hard the foot is to turn. That number comes from a table. With [`feel`](../crates/outrigger/src/feel.rs), the board
+finds it out itself: it adds ±2 N·m by chance while the foot is in the air, and looks how the foot follows. **It works, but the lift gets no better, so nothing uses it.**
+
+What the boards said about themselves, only from their own sensors. Three people over all grounds, 96 walks that learn. In kg·m²:
+
+| Table | Believed itself | After swings | Value, and how sure it thinks it is |
+| --- | --- | --- | --- |
+| Weak shin, 0.010 (much too low) | 3 of 3 | 32 to 47 | 0.033 ± 0.004 |
+| Weak shin, 0.017 | 3 of 3 | 32 to 43 | 0.034 ± 0.004 |
+| Weak shin, 0.026 | 0 of 3, so it kept the table | | |
+| Healthy shin, 0.017 (left legs, too) | 6 of 6 | 18 to 32 | 0.033 ± 0.004 |
+
+What only the simulation knows:
+
+- The foot alone has 0.022. **So the board finds 1.5 times that, and does not notice.** The motor rubs with 0.75 N·m, which feels like a heavier foot. In MyoAssist, where the motor
+  does not rub, all boards with 15 swings or more found 0.012 to 0.017, and the foot has 0.012 by the masses of the model.
+- When does its own check fail? With the recorded swings in random order, it believed a value that was wrong by more than a quarter in 1 to 2 of 100 cases, compared to all swings
+  together. It threw away a table that was right in 1 of 100, and missed that a table was too low by half in 4 of 100.
+
+| Weak shin, steps of the right leg | Falls | Steps that trip | Ankle in mid-swing | Toes | Ball lands |
+| --- | --- | --- | --- | --- | --- |
+| Table x 0.6, not learning | 2 of 24 | 2.3 % | 12° | 53 mm | 1.26 m/s |
+| Table x 0.6, learning | 2 of 24 | 1.7 % | 14° | 55 mm | 1.76 m/s |
+| Table, not learning | 0 of 24 | 0.5 % | 15° | 54 mm | 1.46 m/s |
+| Table, learning | 0 of 24 | 2.7 % | 16° | 55 mm | 1.51 m/s |
+| Table x 1.5, not learning | 0 of 24 | 0.5 % | 17° | 55 mm | 1.47 m/s |
+| Table x 1.5, learning | 0 of 24 | 2.2 % | 17° | 56 mm | 1.33 m/s |
+
+- With a table that is too low, both falls came on the stairs up, before the board was sure. Learning was too slow to prevent them.
+- The test torque caused no fall here, and the toes did not come closer to the ground. Perhaps more steps touch, by 1 to 3 of 100, but that is not sure.
+- Healthy people: 0 of 24 fell with and without it, and nothing changed by more than 1 mm or 1°.
+- MyoAssist, weak shin, 9 walks each: 6 fell without learning, and 6 with it. Two of those fell about 2 s after the shin got weak, with the table x 0.6 and the test
+  on. Healthy: 0 of 3 with and without.

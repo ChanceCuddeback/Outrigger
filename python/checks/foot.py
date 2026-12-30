@@ -1,6 +1,6 @@
 """Lets the devices find out themselves how hard the foot is to turn, and shows what that brings. See `outrigger::feel`.
 
-Run it with `python -m checks.foot`. It takes about 30 minutes on one core. Each person walks over all grounds with the same device, which keeps what it has
+Run it with `python -m checks.foot`. It takes about 20 minutes on one core. Each person walks over all grounds with the same device, which keeps what it has
 learned from one ground to the next.
 
 `Feel` only gets what a device has. The simulation is only asked afterwards, and what it says is printed apart.
@@ -10,6 +10,7 @@ import dataclasses
 import sys
 
 import numpy as np
+from outrigger_python import Feel
 
 from checks.observe import true_inertia
 from course import drop
@@ -26,8 +27,6 @@ LIMITS = (0.5, 4.0)
 
 def feels(table, seed, size=SIZE):
     """One `Feel` for each leg, for a foot that is this hard to turn by a table, in kg·m²."""
-    from outrigger_python import Feel
-
     return {side: Feel(size, table, LIMITS[0] * table, LIMITS[1] * table, 2 * seed + s) for s, side in enumerate(SIDES)}
 
 

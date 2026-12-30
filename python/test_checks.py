@@ -12,6 +12,7 @@ import os
 import unittest
 
 import numpy as np
+from outrigger_python import Feel
 
 from checks import control, observe, robust
 from checks.draws import RANGES, draw, nominal, share_of
@@ -54,6 +55,19 @@ class OnPaper(unittest.TestCase):
                 self.assertLess(sure, 0.15 * turns)
         # Without a test torque, there is no answer.
         self.assertTrue(np.isnan(observe.inertia(observe.pieces(made_up_board(0.02, size=0.0)))[0]))
+
+    def test_the_board_finds_it_on_its_own(self):
+        feel, angle, rate, test, muscle = Feel(2.0, 0.015, 0.005, 0.08, 3), 0.0, 0.0, 0.0, dither(1.5, 4, hold=0.03)
+        for n in range(round(40 / DT)):
+            air = n * DT % 1.0 < 0.5
+            lift = -20 * angle - 1.3 * rate - test
+            test = feel.step(rate, -lift, 0.0 if air else 1.0, 1.0, DT)
+            rate = rate + (lift + muscle(n)) / 0.03 * DT if air else 0.9 * rate
+            angle = angle + rate * DT if air else 0.99 * angle
+        value, unsure, _, believed = feel.found
+        self.assertTrue(believed)
+        self.assertLess(abs(value - 0.03), 3 * unsure)
+        self.assertEqual(test, 0)
 
     def test_tells_apart_what_leaves_a_trace_and_nothing_else(self):
         random = np.random.default_rng(1)
