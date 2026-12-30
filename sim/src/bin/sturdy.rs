@@ -48,7 +48,7 @@ fn run() -> Result<(), Error> {
                 continue;
             }
             let setup = Setup {
-                muscles,
+                muscles: muscles.with(setup.traits),
                 ..setup.clone()
             };
             let level = setup.person()?;

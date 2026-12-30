@@ -28,6 +28,9 @@ fn nonsense_is_refused() {
         "--cuff maybe",
         "--balance 0.5",
         "--plumb 1",
+        "--traits wings",
+        "--traits damping:nan",
+        "--traits hill:2",
         "--exo shaping:nan",
         "--exo pjmc:-1",
         "--exo magic:1",
@@ -47,6 +50,18 @@ fn nonsense_is_refused() {
         read("--exo shaping:0.1 --until inf --ground step:-0.05 --tilt -2 --cuff no file.txt")
             .is_ok()
     );
+}
+
+/// The order of the options does not matter, and the muscles of MuJoCo stay what they are.
+#[test]
+fn traits_only_change_our_own_muscles() {
+    assert_eq!(read("--muscles elastic").unwrap().muscles, Muscles::ELASTIC);
+    let changed = read("--traits hill,damping:0.1 --muscles elastic").unwrap();
+    let made = changed.muscles.made().unwrap();
+    assert_eq!(made.traits, changed.traits);
+    assert!((made.traits.damping - 0.1).abs() < 1e-12);
+    assert_eq!(made.strain, Muscles::ELASTIC.made().unwrap().strain);
+    assert_eq!(read("--traits hill").unwrap().muscles, Muscles::MuJoCo);
 }
 
 /// A search makes grounds harder step by step, and every one of them has to exist.

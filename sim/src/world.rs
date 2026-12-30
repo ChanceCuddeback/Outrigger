@@ -432,6 +432,11 @@ impl World {
         self.data.ctrl_mut()[actuator.0] = value;
     }
 
+    /// What an actuator was last told with [`command`](Self::command).
+    pub fn commanded(&self, actuator: Actuator) -> f64 {
+        self.data.ctrl()[actuator.0]
+    }
+
     /// The force of a muscle or a motor, in N or N·m. Muscles pull, and that is negative.
     pub fn force(&self, actuator: Actuator) -> f64 {
         self.data.actuator_force()[actuator.0]
