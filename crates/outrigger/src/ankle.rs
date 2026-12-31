@@ -336,7 +336,7 @@ impl JointAngle {
 }
 
 /// How far something has turned around `axis` if it saw `before` as up, and now sees `now`. From -π to π.
-fn turned(axis: &Vector3<f32>, before: &Vector3<f32>, now: &Vector3<f32>) -> f32 {
+pub(crate) fn turned(axis: &Vector3<f32>, before: &Vector3<f32>, now: &Vector3<f32>) -> f32 {
     // If it turns one way, up seems to turn the other way.
     let sin = axis.dot(&now.cross(before));
     let cos = before.dot(now) - before.dot(axis) * now.dot(axis);
@@ -344,7 +344,7 @@ fn turned(axis: &Vector3<f32>, before: &Vector3<f32>, now: &Vector3<f32>) -> f32
 }
 
 /// The same angle from -π to π.
-fn wrap(angle: f32) -> f32 {
+pub(crate) fn wrap(angle: f32) -> f32 {
     let (sin, cos) = ComplexField::sin_cos(angle);
     RealField::atan2(sin, cos)
 }

@@ -73,6 +73,7 @@ It has more sensors than the controller needs, to find out what matters. The con
 | What the motor makes, and how warm it is | Current and temperature, from the motor's driver | motor |
 | Friction and inertia of the motor | Torque of the sensor against the current | joint, motor |
 | Angle of the ankle, how foot and shank move | Encoder, IMUs | axis, plate, bar |
+| Whether the encoder or an IMU has slipped, from 6° on | Both IMUs, by the push at the joint ([`joint`](../outrigger/src/joint.rs)) | plate, bar |
 | Floor below and ahead | Lidar | bar |
 
 **What it still does not measure:** how hard the cuff presses on the skin, how much weight is on the foot, and what the muscles do.

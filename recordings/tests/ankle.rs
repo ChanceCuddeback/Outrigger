@@ -3,10 +3,10 @@
 use outrigger::ankle::FindHinge;
 use outrigger_ankle::{
     BAR_IMU, BAR_LOAD, CUFF_IMU, CUFF_KG, HEIGHT, LIDAR, Mount, OUTSIDE, PLATE_IMU, Part, RANGES,
-    SENSOR, Side, VIEW, hinge, point, reach, shown, upright,
+    SENSOR, Side, VIEW, Wearer, controller, hinge, places, point, reach, shown, upright,
 };
 use recordings::made_up::Roller;
-use trimline::nalgebra::Vector3;
+use trimline::{imu::Imu, nalgebra::Vector3, skeg::Elapsed};
 
 const BOTH: [Side; 2] = [Side::Right, Side::Left];
 
@@ -47,13 +47,10 @@ fn a_walk_finds_the_same_hinge_as_the_drawing() {
     for side in BOTH {
         let mut find = FindHinge::new();
         for i in 0..10_000 {
-            find.add(
-                &leg.imus(f64::from(i) * 0.002)
-                    .map(|imu| trimline::imu::Imu {
-                        gyro: imu.gyro.map(|x| x as f32),
-                        accel: imu.accel.map(|x| x as f32),
-                    }),
-            );
+            find.add(&leg.imus(f64::from(i) * 0.002).map(|imu| Imu {
+                gyro: imu.gyro.map(|x| x as f32),
+                accel: imu.accel.map(|x| x as f32),
+            }));
         }
         let (found, drawn) = (find.hinge().unwrap(), hinge(side));
         for (found, drawn) in [
@@ -186,4 +183,45 @@ fn everything_on_the_bar_has_its_place() {
     // The IMU on the cuff moves with the leg, and not with the bar.
     assert_eq!(CUFF_IMU.part, Part::Cuff);
     assert_eq!(upright(0.3).imu, imu);
+}
+
+#[test]
+fn both_imus_know_where_the_same_axis_is() {
+    for side in BOTH {
+        let places = places(side);
+        // Both sit alike, so the way from one to the other is that of the drawing.
+        let apart = BAR_IMU.place(side) - PLATE_IMU.place(side);
+        assert!((places.shank - places.foot - apart).norm() < 1e-6);
+        assert!((places.foot - Vector3::new(0.06, places.foot.y, -0.06)).norm() < 1e-6);
+    }
+}
+
+#[test]
+fn the_device_checks_its_encoder() {
+    let wearer = Wearer {
+        kg: 80.0,
+        leg: 0.9,
+        sole: [-0.06, 0.13, 0.08],
+        foot: 1.8,
+        middle: [0.05, -0.04],
+        turns: 0.02,
+        drop_foot: false,
+    };
+    for side in BOTH {
+        let mut device = controller(side, &wearer, 0.15);
+        let hinge = hinge(side);
+        // Both stand still, with the shank 10° forward.
+        let feels = |up: Vector3<f32>| Imu {
+            gyro: Vector3::zeros(),
+            accel: up * 9.81,
+        };
+        let (sin, cos) = 10_f32.to_radians().sin_cos();
+        let shank = hinge.shank_up * cos - Vector3::x() * sin;
+        for _ in 0..500 {
+            let imus = [feels(hinge.foot_up), feels(shank)];
+            device.step(&imus, 0.0, Some(1.0), Elapsed::seconds(0.002));
+        }
+        let angle = device.smooth().checked().unwrap().to_degrees();
+        assert!((angle - 10.0).abs() < 0.1, "{angle}°");
+    }
 }

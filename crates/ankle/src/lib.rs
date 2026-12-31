@@ -40,6 +40,7 @@ use outrigger::{
     ankle::Hinge,
     bar::{Held, Load, Upright},
     floor::Foot,
+    joint::Places,
     limits::Limits,
     need::Need,
     seeing::Seeing,
@@ -136,7 +137,7 @@ pub const PLATE_IMU: Mount = Mount {
     turn: [0.0; 3],
 };
 /// The IMU on the bar, just below the lidar, on the part that does not slide with the cuff. It has the same attitude as the one on the plate, so both read
-/// the same while the ankle is at a right angle. How high it sits does not matter for how fast it turns, which is what the controller takes from it.
+/// the same while the ankle is at a right angle. How high it sits does not matter for how fast it turns, but the check of the encoder has to know it to about a cm.
 pub const BAR_IMU: Mount = Mount {
     part: Part::Bar,
     place: [0.0, -0.032, 0.19],
@@ -226,6 +227,16 @@ pub fn hinge(side: Side) -> Hinge {
         on_shank: seen(BAR_IMU, toes_up),
         foot_up: seen(PLATE_IMU, up),
         shank_up: seen(BAR_IMU, up),
+    }
+}
+
+/// Where both IMUs are from the middle of the actuator, as each of them sees that, for [`outrigger::joint`].
+#[must_use]
+pub fn places(side: Side) -> Places {
+    let seen = |mount: Mount| mount.turned(side).inverse() * mount.place(side);
+    Places {
+        foot: seen(PLATE_IMU),
+        shank: seen(BAR_IMU),
     }
 }
 
@@ -357,7 +368,10 @@ pub fn controller(side: Side, wearer: &Wearer, share: f32) -> Seeing {
     foot.ball[1] = -height;
     // The plate is never below the sole.
     foot.imu[1] = foot.imu[1].max(0.01 - height);
+    let mut places = places(side);
+    places.foot.z = foot.imu[1];
     let smooth = Smooth::new(hinge(side), settings, LIMITS)
+        .checking(places)
         .lifting(lift)
         .looking(LOOK)
         .as_needed(need);

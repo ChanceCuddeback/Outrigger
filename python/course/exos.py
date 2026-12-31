@@ -4,7 +4,7 @@ import numpy as np
 from outrigger_python import Exo as Timed
 from outrigger_python import Fitting, Reactive, Rolling, Smooth
 
-from course.person import CELLS, DEVICE, PLATE_IMU, SIDES
+from course.person import BAR_IMU, CELLS, DEVICE, PLATE_IMU, SIDES
 from course.walk import DT, PARTS, STAND, Run, column
 
 # N·m, N·m, s, N·m/s: the first two are those of the CubeMars AK80-8. A slower motor comes too late: with 500 N·m/s, the push looks less like
@@ -110,15 +110,21 @@ NEED = DEVICE["need"]
 LOOK = DEVICE["look"]
 
 
-def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=None, need=None, square=0.0, look=None, sight=None, tells=True):
+def places_on_device():
+    """Where the IMUs of each side are from the axis, along the axes of the device, in m. The right device is the mirror image of the left one."""
+    return {side: [[x, out * (-1 if side == "r" else 1), up] for x, out, up in (PLATE_IMU, BAR_IMU)] for side in SIDES}
+
+
+def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=None, need=None, square=0.0, look=None, sight=None, tells=True, places=None):
     """One device without states for each leg. They tell each other how much their foot is on the floor. See `Smooth`.
 
     `distances` has the last reading of the distance sensor of each side. `harm` may change the readings, and gets the distance as the last one.
     `lift` holds up the toes, `clearance` lifts them higher if they came too low, `need` leaves healthy ones
     alone, and `look` lifts them before a step up that a lidar sees, see `Smooth`.
+    `places` says where the IMUs of each side are from the axis of the ankle, to check the encoder with them, see `places_on_device`.
     `square` is what the encoder reads with a right angle at the ankle. With `None`, the pose at 1.6 s counts as that.
     """
-    devices = {side: Smooth(hinges[side], settings, foot, LIMITS, lift, clearance, need, look, sight) for side in SIDES}
+    devices = {side: Smooth(hinges[side], settings, foot, LIMITS, lift, clearance, need, look, sight, places and places[side]) for side in SIDES}
 
     def controller(side):
         device, other, count = devices[side], devices[SIDES[1 - SIDES.index(side)]], [0]

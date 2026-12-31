@@ -13,6 +13,7 @@ use outrigger::{
     floor::Foot,
     footing::{Contact, Sole},
     insole::{Amplified, FLOOR_TERMS, FitInsole, Insole, Load},
+    joint::Places,
     limits::Limits,
     moment::{Correction, features, floor_moment},
     need::Need,
@@ -458,7 +459,10 @@ impl Smooth {
     ///
     /// With `sight`, the gap comes from the pictures as well, and `distance` is not used: where the IMU on the foot is, forward and up from the ankle, and
     /// where the floor begins in front of the ankle, in m. See `outrigger::seeing`.
-    #[pyo3(signature = (hinge, settings, foot, limits, lift=None, clearance=None, need=None, look=None, sight=None))]
+    ///
+    /// `places` checks the encoder with both IMUs: where that of the foot and that of the shank are from the axis, along their own axes, in m. See
+    /// `outrigger::joint`.
+    #[pyo3(signature = (hinge, settings, foot, limits, lift=None, clearance=None, need=None, look=None, sight=None, places=None))]
     #[allow(clippy::too_many_arguments, reason = "Python names them")]
     fn new(
         hinge: [[f32; 3]; 4],
@@ -470,6 +474,7 @@ impl Smooth {
         need: Option<[f32; 3]>,
         look: Option<[f32; 5]>,
         sight: Option<[f32; 3]>,
+        places: Option<[[f32; 3]; 2]>,
     ) -> Self {
         let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
         let [strongest, average, seconds, rate] = limits;
@@ -515,6 +520,13 @@ impl Smooth {
                 from,
             }),
         );
+        let device = match places {
+            Some([foot, shank]) => device.checking(Places {
+                foot: foot.into(),
+                shank: shank.into(),
+            }),
+            None => device,
+        };
         let device = match need {
             Some([hangs, fine, starts]) => device.as_needed(Need {
                 hangs,
@@ -537,6 +549,12 @@ impl Smooth {
             },
             last: None,
         }
+    }
+
+    /// The angle of the ankle by both IMUs and without the encoder, in rad. `None` without `places`.
+    #[getter]
+    fn checked(&self) -> Option<f32> {
+        self.device.smooth().checked()
     }
 
     /// How much of the lift the person needs, from 0 to 1.

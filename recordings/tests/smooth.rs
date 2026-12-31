@@ -5,6 +5,7 @@ use outrigger::{
     ankle::Hinge,
     clearance::Clearance,
     footing::arc,
+    joint::Places,
     limits::Limits,
     need::Need,
     smooth::{Answer, Senses, Settings, Smooth, push_point},
@@ -1369,4 +1370,126 @@ fn no_ground_is_steeper_than_what_ends_the_trust() {
     }
     // It does learn that the foot is tilted, but no more than 22°.
     assert!(most > 0.35 && most < 0.39, "{most}");
+}
+
+/// Where the IMUs of [`Roller`] sit.
+const PLACES: Places = Places {
+    foot: Vector3::new(0.09, 0.0, -0.033),
+    shank: Vector3::new(0.03, 0.0, 0.18),
+};
+
+/// The torque and the trust of the first leg from 8 s on, if something happens to it then.
+fn checks(checked: bool, slope: f64, change: impl Fn(&mut Senses)) -> Vec<Answer> {
+    let device = Smooth::new(hinge(), SETTINGS, LIMITS);
+    let device = if checked {
+        device.checking(PLACES)
+    } else {
+        device
+    };
+    let leg = Roller { slope, ..LEG };
+    let answers = walk_with(&device, &leg, 14.0, |pair, time| {
+        if time >= 8.0 {
+            change(&mut pair[0]);
+        }
+    });
+    assert!(answers[3900][0].trust > 0.95, "{}", answers[3900][0].trust);
+    answers[4000..].iter().map(|pair| pair[0]).collect()
+}
+
+/// How long it takes until it does not trust at all, in s.
+fn stops(answers: &[Answer]) -> Option<f64> {
+    answers
+        .iter()
+        .position(|answer| answer.trust == 0.0)
+        .map(|at| at as f64 * DT)
+}
+
+#[test]
+fn an_encoder_that_slips_by_8_degrees_gets_noticed_at_once() {
+    for slip in [8_f32, -8.0] {
+        let slips = |senses: &mut Senses| senses.encoder += slip.to_radians();
+        let checked = checks(true, 0.0, slips);
+        assert!(
+            stops(&checked).is_some_and(|after| after < 0.1),
+            "{:?}",
+            stops(&checked)
+        );
+        // And it does not forget that, because it is still so.
+        assert!(checked[100..].iter().all(|answer| answer.trust == 0.0));
+        // Encoder and accelerometers alone cannot tell so little.
+        assert_eq!(stops(&checks(false, 0.0, slips)), None);
+    }
+}
+
+#[test]
+fn an_imu_that_slips_by_12_degrees_gets_noticed() {
+    let (sin, cos) = 12_f32.to_radians().sin_cos();
+    for part in 0..2 {
+        let checked = checks(true, 0.0, |senses| {
+            let accel = senses.imus[part].accel;
+            senses.imus[part].accel = Vector3::new(
+                cos * accel.x + sin * accel.z,
+                accel.y,
+                cos * accel.z - sin * accel.x,
+            );
+        });
+        assert!(
+            stops(&checked).is_some_and(|after| after < 3.0),
+            "{part}: {:?}",
+            stops(&checked)
+        );
+    }
+}
+
+#[test]
+fn an_accelerometer_that_fails_leaves_the_encoder_unchecked_so_it_lets_go() {
+    for part in 0..2 {
+        let checked = checks(true, 0.0, |senses| senses.imus[part].accel.x = f32::NAN);
+        assert!(
+            stops(&checked).is_some_and(|after| after < 0.8),
+            "{:?}",
+            stops(&checked)
+        );
+    }
+}
+
+#[test]
+fn the_check_does_not_mind_healthy_walks_or_small_slips() {
+    for slope in [0.0, 0.12, -0.12] {
+        for slip in [0.0_f32, 2.0, -2.0] {
+            let checked = checks(true, slope, |senses| senses.encoder += slip.to_radians());
+            assert!(
+                checked.iter().all(|answer| answer.trust > 0.95),
+                "{slip}° at {slope}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_check_knows_about_bent_knees() {
+    // Somebody stands with the shank 17° forward, and the builder has said where the encoder is square.
+    let lean = 0.3_f32;
+    let (sin, cos) = lean.sin_cos();
+    let mut device = Smooth::new(hinge(), SETTINGS, LIMITS).checking(PLACES);
+    let still = Senses {
+        imus: [
+            STILL,
+            Imu {
+                gyro: Vector3::zeros(),
+                accel: Vector3::new(-9.81 * sin, 0.0, 9.81 * cos),
+            },
+        ],
+        encoder: 1.3 + lean,
+        distance: Some(0.05),
+        other: Some(1.0),
+    };
+    let mut trust = 0.0;
+    for i in 0..5000 {
+        trust = device.step(&still, Elapsed::seconds(0.002)).unwrap().trust;
+        if i == 1000 {
+            assert!(device.stand_square(1.3));
+        }
+    }
+    assert!(trust > 0.95, "{trust}");
 }
