@@ -145,6 +145,8 @@ pub struct World {
     data: MjData<Box<MjModel>>,
     /// Whether everything that follows from angles and speeds is already worked out for the state as it is now.
     fresh: bool,
+    /// The speeds of all joints before and after the last step.
+    stepped: Option<[Vec<f64>; 2]>,
 }
 
 impl std::fmt::Debug for World {
@@ -161,7 +163,11 @@ impl From<Blueprint> for World {
         let mut data = MjData::new(Box::new(blueprint.0));
         data.set_const();
         data.reset();
-        Self { data, fresh: false }
+        Self {
+            data,
+            fresh: false,
+            stepped: None,
+        }
     }
 }
 
@@ -241,6 +247,7 @@ impl World {
     /// It is faster right after [`refresh`](Self::refresh) or [`peek`](Self::peek), and does the same.
     pub fn step(&mut self) -> Result<(), Error> {
         let time = self.time();
+        let before = self.data.qvel().to_vec();
         if std::mem::take(&mut self.fresh) {
             // Places, contacts and speeds of bodies are known. What is missing are forces, and the step itself.
             self.data.step2();
@@ -260,8 +267,10 @@ impl World {
             warning.number = 0;
         }
         if broken {
+            self.stepped = None;
             Err(Error::BrokeDown { time })
         } else {
+            self.stepped = Some([before, self.data.qvel().to_vec()]);
             Ok(())
         }
     }
@@ -285,10 +294,26 @@ impl World {
     }
 
     /// Like [`refresh`](Self::refresh), and also the accelerations of bodies. It does not change what the next step does.
+    ///
+    /// The accelerations are how the speeds really changed in the last step. MuJoCo works them out before it damps the joints, and for the light ankle, that
+    /// can be several times too much. If there was no step, or somebody has changed the speeds since, they are those of MuJoCo.
     pub fn peek(&mut self) {
         let start = self.data.qacc_warmstart().to_vec();
         self.data.forward();
         self.data.qacc_warmstart_mut().copy_from_slice(&start);
+        let seconds = self.time_step();
+        if let Some([before, after]) = &self.stepped
+            && after == self.data.qvel()
+        {
+            for (change, (after, before)) in self
+                .data
+                .qacc_mut()
+                .iter_mut()
+                .zip(after.iter().zip(before))
+            {
+                *change = (after - before) / seconds;
+            }
+        }
         self.data.rne_post_constraint();
         self.fresh = true;
     }
