@@ -1,9 +1,10 @@
 //! The whole controller of one leg, with a small lidar on the shank and no sensor below the foot.
 //!
-//! It is [`smooth`](crate::smooth) with the gap from the map of [`floor`](crate::floor). The lidar is **required**, and does two things:
+//! It is [`smooth`](crate::smooth) with the gap from the map of [`floor`](crate::floor). The lidar is **required**, and does three things:
 //!
 //! - It says where the floor is, so that the push begins and ends with the contact of the foot.
 //! - It sees a step up ahead, so that the toes go up before it, see [`ahead`](crate::ahead).
+//! - It says when the ball of the foot stands still, and that shows how the foot is tilted, see [`tilt`](crate::tilt).
 //!
 //! If no good picture comes for [`BLIND`] s, the foot counts as in the air soon, and half a second later the device lets go.
 
@@ -27,11 +28,11 @@ pub struct Seeing {
 }
 
 impl Seeing {
-    /// `smooth` has the settings, the lift, and what to do about steps ahead.
+    /// `smooth` has the settings, the lift, and what to do about steps ahead. It takes the [tilt of the foot](crate::tilt) from the floor.
     #[must_use]
-    pub const fn new(smooth: Smooth, foot: Foot) -> Self {
+    pub fn new(smooth: Smooth, foot: Foot) -> Self {
         Self {
-            smooth,
+            smooth: smooth.standing_on(foot.imu),
             floor: Floor::new(foot),
         }
     }

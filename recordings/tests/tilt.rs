@@ -4,7 +4,7 @@ use outrigger::{
     ankle::{Hinge, JointAngle},
     tilt::{FootTilt, Tilted},
 };
-use recordings::made_up::{Dice, ROLLS, Roller, Touch};
+use recordings::made_up::{Dice, ROLLS, Roller, Toes, Touch};
 use trimline::{
     imu::Imu,
     nalgebra::{UnitQuaternion, Vector3},
@@ -257,24 +257,21 @@ fn bad_readings_give_nothing_and_change_nothing() {
 }
 
 #[test]
-fn standing_says_where_0_is_and_after_a_gap_it_finds_up_again() {
-    let (mut tilt, mut dice) = (FootTilt::new(&hinge(&NONE), ARM), Dice(4));
-    assert!(!tilt.stand(), "it has seen nothing yet");
+fn an_imu_that_sits_crooked_is_fine_after_somebody_stood_and_after_a_gap_it_finds_up_again() {
+    let mut dice = Dice(4);
     // The IMU sits 3° off from the drawing.
     let off = Errors {
         crooked: Vector3::new(0.0, 0.05, 0.0),
         ..NONE
     };
+    let mut ankle = JointAngle::new(hinge(&NONE));
     for i in 0..450 {
-        tilt.step(
-            &feels(&LEG, &off, f64::from(i) / RATE, &mut dice),
-            1.0,
-            TICK,
-        );
+        let imu = feels(&LEG, &off, f64::from(i) / RATE, &mut dice);
+        ankle.step(&[imu; 2], TICK);
     }
-    assert!((tilt.angle().unwrap().abs() - 0.05).abs() < 0.01);
-    assert!(tilt.stand());
-    assert_eq!(tilt.angle(), Some(0.0));
+    assert!(ankle.stand());
+    let mut tilt = FootTilt::new(&ankle.hinge(), ARM);
+    assert_eq!(tilt.angle(), None);
     let mut worst = [0.0_f64; 2];
     for i in 450..15_000 {
         let time = f64::from(i) / RATE;
@@ -302,87 +299,41 @@ fn standing_says_where_0_is_and_after_a_gap_it_finds_up_again() {
     assert!(worst.iter().all(|worst| *worst < 0.7), "{worst:?}°");
 }
 
-/// Somebody who walks on the toes: the foot turns around its ball all the time while that stands, and is never flat or calm.
-struct Toes;
-
-impl Toes {
-    /// Where the ball is, forward and up in m, and the tilt in rad. It stands for 0.5 s, and flies for 0.5 s.
-    fn ball(time: f64) -> ([f64; 2], f64) {
-        let (count, t) = (time.div_euclid(1.0), time.rem_euclid(1.0));
-        let turns = |x: f64| 1.0 - (std::f64::consts::TAU * x).cos();
-        if t < 0.5 {
-            ([1.4 * count, 0.0], -0.1 - 0.3 * turns(2.0 * t))
-        } else {
-            let s = 2.0 * (t - 0.5);
-            let way = s * s * s * (10.0 + s * (6.0 * s - 15.0));
-            let up = 0.05 * turns(s);
-            ([1.4 * (count + way), up], -0.1 + 0.2 * turns(s))
-        }
-    }
-
-    fn stands(time: f64) -> f32 {
-        if time.rem_euclid(1.0) < 0.5 { 1.0 } else { 0.0 }
-    }
-
-    fn feels(time: f64, dice: &mut Dice) -> Imu<f32> {
-        let h = 1e-4;
-        let place = |time: f64| {
-            let ([x, z], tilt) = Self::ball(time);
-            let ((sin, cos), [ahead, up]) = (tilt.sin_cos(), ARM.map(f64::from));
-            [x + ahead * cos - up * sin, z + ahead * sin + up * cos]
+/// The largest error in ° after 10 s for somebody on the toes, if the ball seems to stand like this.
+fn worst_on_toes(says: impl Fn(f32) -> f32) -> f64 {
+    let toes = Toes {
+        arm: ARM.map(f64::from),
+    };
+    let (mut tilt, mut dice, mut worst) = (FootTilt::new(&hinge(&NONE), ARM), Dice(4), 0.0_f64);
+    for i in 0..20_000 {
+        let time = f64::from(i) / RATE;
+        let Imu { gyro, accel } = toes.imu(time);
+        let imu = Imu {
+            gyro: (gyro - Vector3::y() * 0.01).map(|x| (x + 0.002 * dice.noise()) as f32),
+            accel: accel.map(|x| (x + 0.03 * dice.noise()) as f32),
         };
-        let [before, now, after] = [-h, 0.0, h].map(|more| place(time + more));
-        let push = [0, 1].map(|i| (before[i] + after[i] - 2.0 * now[i]) / (h * h));
-        let rate = (Self::ball(time + h).1 - Self::ball(time - h).1) / (2.0 * h);
-        let (sin, cos) = Self::ball(time).1.sin_cos();
-        let up = push[1] + 9.80665;
-        let mut noisy = |x: f64, size: f64| (x + size * dice.noise()) as f32;
-        Imu {
-            gyro: Vector3::new(0.0, noisy(-rate - 0.01, 0.002), 0.0),
-            accel: Vector3::new(
-                noisy(push[0] * cos + up * sin, 0.03),
-                0.0,
-                noisy(up * cos - push[0] * sin, 0.03),
-            ),
+        let stands = if Toes::stands(time) { 1.0 } else { 0.0 };
+        let now = tilt.step(&imu, says(stands), TICK).unwrap();
+        if time > 10.0 {
+            let error = f64::from(now.angle) - Toes::ball(time).1;
+            worst = worst.max(error.to_degrees().abs());
         }
     }
-
-    /// The largest error in ° after 10 s, if the ball seems to stand like this.
-    fn worst(says: impl Fn(f32, f64) -> f32) -> f64 {
-        let (mut tilt, mut dice, mut worst) = (FootTilt::new(&hinge(&NONE), ARM), Dice(4), 0.0_f64);
-        for i in 0..20_000 {
-            let time = f64::from(i) / RATE;
-            let now = tilt
-                .step(
-                    &Self::feels(time, &mut dice),
-                    says(Self::stands(time), time),
-                    TICK,
-                )
-                .unwrap();
-            if time > 10.0 {
-                worst = worst.max(
-                    (f64::from(now.angle) - Self::ball(time).1)
-                        .to_degrees()
-                        .abs(),
-                );
-            }
-        }
-        worst
-    }
+    worst
 }
 
 #[test]
 fn a_foot_that_is_never_flat_shows_its_tilt_by_the_ball_that_stands() {
-    let exact = Toes::worst(|stands, _| stands);
+    let exact = worst_on_toes(|stands| stands);
     assert!(exact < 0.5, "{exact}°");
     // Without the floor, there is only gravity, and that is never alone here.
-    let never = Toes::worst(|_, _| 0.0);
+    let never = worst_on_toes(|_| 0.0);
     assert!(never > 3.0 * exact && never < 15.0, "{never}°");
 }
 
 #[test]
 fn the_less_surely_the_ball_stands_the_less_it_counts() {
-    let error = |sure: f32| Toes::worst(|stands, _| stands * sure);
+    let error = |sure: f32| worst_on_toes(|stands| stands * sure);
     let errors = [1.0, 0.1, 0.03, 0.0].map(error);
     assert!(errors.is_sorted(), "{errors:?}°");
     assert!(errors[2] > 1.3 * errors[0], "{errors:?}°");

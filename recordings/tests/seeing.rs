@@ -277,7 +277,12 @@ fn finds_its_way_after_a_gap_in_time() {
         // The ground is level all the time.
         let ground = device.smooth().ground();
         assert!(ground.abs() < 0.2, "{ground} at {time}");
-        if since > 1500 {
+        // Nobody knows how the foot is tilted until it is calm for the first time. It must not push by a wrong tilt.
+        let tilt = f64::from(device.smooth().tilts().map_or(0.0, |tilts| tilts[0]));
+        if since > 50 && (tilt - LEG.foot(at(time)).1).abs() > 0.2 {
+            assert!(answer.trust < 0.5, "{} at {time}", answer.trust);
+        }
+        if since > 3000 {
             assert!(answer.trust > 0.9, "{} at {time}", answer.trust);
         }
     }
@@ -367,4 +372,106 @@ fn a_late_picture_after_standing_with_bent_knees_shows_no_step() {
         last = last.max(seeing.smooth().rise());
     }
     assert!(last < 0.015, "{last}");
+}
+
+/// The largest error of the tilt of the foot, in °, from 10 s on: with the lidar, and with a perfect distance sensor but only calm moments.
+/// `change` breaks readings.
+fn worst_tilts(change: impl Fn(&mut [Imu<f32>; 2], f64)) -> [f64; 2] {
+    let (mut lidar, mut below, mut dice) = (seeing(), smooth(), Dice(9));
+    let mut worst = [0.0_f64; 2];
+    for i in 0..10_000 {
+        let time = f64::from(i) * DT;
+        let (mut imus, encoder) = senses(time, &mut dice);
+        // No gyroscope is without this, and nobody tells the controller.
+        imus[0].gyro.y += 0.01;
+        change(&mut imus, time);
+        let distance = Some((0.05 + LEG.gap(at(time), LEG.ball)) as f32);
+        let step = Elapsed::seconds(DT as f32);
+        lidar.step(&imus, encoder, Some(1.0), step).unwrap();
+        let senses = Senses {
+            imus,
+            encoder,
+            distance,
+            other: Some(1.0),
+        };
+        below.step(&senses, step).unwrap();
+        if i as usize > LATE && (i as usize).is_multiple_of(EVERY) {
+            lidar.see(&picture(time - LATE as f64 * DT, &mut dice), LATE);
+        }
+        if i == 500 {
+            assert!(lidar.stand_square(SQUARE) && below.stand_square(SQUARE));
+        }
+        if time > 10.0 {
+            let tilt = LEG.foot(at(time)).1;
+            for (worst, smooth) in worst.iter_mut().zip([lidar.smooth(), &below]) {
+                let error = f64::from(smooth.tilts().unwrap()[0]) - tilt;
+                *worst = worst.max(error.to_degrees().abs());
+            }
+        }
+    }
+    worst
+}
+
+#[test]
+fn the_floor_shows_how_the_foot_is_tilted() {
+    let [floor, calm] = worst_tilts(|_, _| {});
+    assert!(floor < 0.6 && floor < 0.75 * calm, "{floor}° and {calm}°");
+}
+
+#[test]
+fn knows_the_tilt_again_after_bad_readings_of_the_foot() {
+    // One reading in the middle of a swing, some, and then none for 0.3 s. Either only the accelerometer fails, or the whole IMU.
+    for missing in [0.002, 0.05, 0.3] {
+        for all in [false, true] {
+            let [floor, calm] = worst_tilts(|imus, time| {
+                if (6.95..6.95 + missing).contains(&time) {
+                    imus[0].accel.x = f32::NAN;
+                    if all {
+                        imus[0].gyro.y = f32::NAN;
+                    }
+                }
+            });
+            assert!(
+                floor < 0.6 && calm < 1.5,
+                "{floor}° and {calm}° after {missing} s, {all}"
+            );
+        }
+    }
+}
+
+#[test]
+fn lets_go_while_the_two_ways_to_know_the_tilt_contradict_each_other() {
+    let (mut device, mut dice) = (seeing(), Dice(9));
+    let (mut before, mut least, mut late) = (1.0_f32, 1.0_f32, 1.0_f32);
+    for i in 0..8000 {
+        let time = f64::from(i) * DT;
+        let (mut imus, encoder) = senses(time, &mut dice);
+        // The accelerometer fails until the middle of a swing. Then the filter starts anew from what it feels there, which is not gravity.
+        let fails = (3300..3500).contains(&i);
+        if fails {
+            imus[0].accel.x = f32::NAN;
+        }
+        let step = Elapsed::seconds(DT as f32);
+        let trust = device.step(&imus, encoder, Some(1.0), step).unwrap().trust;
+        if i as usize > LATE && (i as usize).is_multiple_of(EVERY) {
+            device.see(&picture(time - LATE as f64 * DT, &mut dice), LATE);
+        }
+        if i == 500 {
+            assert!(device.stand_square(SQUARE));
+        }
+        match i {
+            2500..3500 => before = before.min(trust),
+            3500..4000 => least = least.min(trust),
+            7000.. => late = late.min(trust),
+            _ => {}
+        }
+        if i > 3500 {
+            let error = f64::from(device.smooth().tilts().unwrap()[0]) - LEG.foot(at(time)).1;
+            assert!(error.abs() < 0.2, "{error} at {time}");
+        }
+    }
+    assert!(
+        before > 0.9 && least < 0.1 && late > 0.9,
+        "{before}, {least}, {late}"
+    );
 }

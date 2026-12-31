@@ -15,6 +15,9 @@
 //! - **Trust** goes from 0 to 1. It falls as the sensors begin to contradict each other, and comes back after some seconds without that.
 //!   With [`checking`](Smooth::checking), it also notices if the encoder or an IMU has slipped by 6°.
 //!
+//! With [`standing_on`](Smooth::standing_on), an error-state Kalman filter takes the tilt of the foot from the floor that its ball stands on, see [`tilt`](crate::tilt).
+//! The simpler filter of [`ankle`](crate::ankle) goes on beside it. If they are 10° apart, that one counts, and there is no trust.
+//!
 //! With [`lifting`](Smooth::lifting), it also holds up the toes, as far as the foot is in the air, with the same trust. That torque is negative.
 //! With [`clearing`](Smooth::clearing), it lifts them higher for the next steps if they came too close to the floor. With
 //! [`looking`](Smooth::looking) and a small lidar, it lifts them higher before a step up.
@@ -65,6 +68,7 @@ use crate::{
     limits::{Guard, Limits},
     need::{Need, Needed},
     swing::Lift,
+    tilt::{FootTilt, Tilted},
 };
 
 /// What belongs to the person and to what they want.
@@ -135,6 +139,11 @@ pub struct Smooth {
     needed: Needed,
     /// The angle of the ankle without the encoder, to check that.
     check: Option<SharedJoint>,
+    /// The tilt of the foot by the floor under it, and from the ball to its IMU, in m. Without that, it waits for calm moments.
+    foot: Option<(FootTilt, [f32; 2])>,
+    tilted: Option<Tilted>,
+    /// For how long the angles of the ankle, the check and the foot have had no good reading, in s. They turned in that time.
+    missed: [f32; 3],
 }
 
 /// What changes from moment to moment. None of it is a decision.
@@ -156,6 +165,8 @@ struct State {
     /// The last angle by the encoder, how far encoder and gyroscopes have moved apart lately, and how far encoder and IMUs are apart on
     /// average, in rad.
     motor: Option<f32>,
+    /// How far the two ways to know the tilt of the foot are apart, in rad.
+    astray: f32,
     drift: f32,
     apart: f32,
     /// How much of the time the foot seemed to be on the floor while the leg swung forward, lately.
@@ -220,6 +231,9 @@ const COMPARES: f32 = 1.0;
 /// How far the encoder may be off from what both IMUs feel at the joint, in rad. That is 6°, and it begins to trust less from 4° on. In simulated walks with
 /// the errors of real sensors, it was up to 2.9°.
 const SLIPPED: f32 = 0.105;
+/// How far the two ways to know the [tilt of the foot](Smooth::standing_on) may be apart, in rad. That is 10°. The one that waits for calm moments was up to
+/// 5.4° off in simulated walks. If they are further apart, that one counts, and there is no trust.
+const ASTRAY: f32 = 0.175;
 /// How steep the ground may seem, in rad.
 const STEEP: f32 = 0.35;
 /// For which share of the time the foot may seem to be on the floor while the leg swings, on average.
@@ -250,6 +264,7 @@ impl State {
         leaned: 0.0,
         moved: 0.0,
         motor: None,
+        astray: 0.0,
         drift: 0.0,
         apart: 0.0,
         stuck: 0.0,
@@ -338,6 +353,9 @@ impl Smooth {
                 share: 0.0,
             },
             check: None,
+            foot: None,
+            tilted: None,
+            missed: [0.0; 3],
         }
     }
 
@@ -349,6 +367,21 @@ impl Smooth {
     #[must_use]
     pub const fn checking(mut self, places: Places) -> Self {
         self.check = Some(SharedJoint::new(self.ankle.hinge(), places));
+        self
+    }
+
+    /// The same, but it takes the [tilt of the foot](crate::tilt) from the floor that the ball stands on. `imu` is where the IMU on the foot is, forward and up
+    /// from the ankle, in m.
+    ///
+    /// The distance then has to be right to some mm while the foot is on the floor. Without this, it waits for moments in which the foot is calm, and is
+    /// several times less exact.
+    #[must_use]
+    pub fn standing_on(mut self, imu: [f32; 2]) -> Self {
+        let arm = [imu[0] - self.settings.ball, imu[1] + self.settings.height];
+        self.foot = arm
+            .iter()
+            .all(ComplexField::is_finite)
+            .then(|| (FootTilt::new(&self.ankle.hinge(), arm), arm));
         self
     }
 
@@ -488,6 +521,10 @@ impl Smooth {
         if let Some(check) = &mut self.check {
             check.stand(encoder - square);
         }
+        if let Some((foot, arm)) = &mut self.foot {
+            *foot = FootTilt::new(&self.ankle.hinge(), *arm);
+        }
+        self.tilted = None;
         self.zero = Some((square, distance));
         self.shift = 0.0;
         self.raised = 0.0;
@@ -504,6 +541,7 @@ impl Smooth {
     #[must_use]
     pub fn tilts(&self) -> Option<[f32; 2]> {
         let [foot, shank] = self.ankle.tilts()?;
+        let foot = self.tilted.map_or(foot, |tilted| tilted.angle);
         let bend = self
             .last
             .0
@@ -515,7 +553,10 @@ impl Smooth {
     /// What the IMU on the foot feels, see [`JointAngle::foot_push`].
     #[must_use]
     pub fn foot_push(&self, foot: &Imu<f32>) -> Option<[f32; 2]> {
-        self.ankle.foot_push(foot)
+        match &self.tilted {
+            Some(tilted) => Some(tilted.push),
+            None => self.ankle.foot_push(foot),
+        }
     }
 
     /// How surely the foot does not move, the ball does not, and the person stands on it, from 0 to 1, if foot and shank turn like this, in rad/s.
@@ -541,11 +582,15 @@ impl Smooth {
             self.state = State::START;
             self.ahead.forget();
         }
-        let ankle = self.ankle.step(&senses.imus, time);
+        self.missed = self.missed.map(|missed| missed + seconds);
+        let [since, since_check, _] = self.missed.map(|since_last| Elapsed { since_last, ..time });
         let checked = self
             .check
             .as_mut()
-            .and_then(|check| check.step(&senses.imus, time));
+            .and_then(|check| check.step(&senses.imus, since_check));
+        if checked.is_some() {
+            self.missed[1] = 0.0;
+        }
         let encoder = Some(senses.encoder).filter(ComplexField::is_finite);
         let distance = senses
             .distance
@@ -556,6 +601,13 @@ impl Smooth {
         } else {
             self.state.blind + seconds
         };
+        let ankle = self
+            .ankle
+            .step(&senses.imus, since)
+            .map(|ankle| self.stands_on(ankle, &senses.imus[0], distance));
+        if ankle.is_some() {
+            self.missed[0] = 0.0;
+        }
         let known = ankle
             .zip(encoder)
             .zip(self.zero.zip(self.last.1))
@@ -589,7 +641,6 @@ impl Smooth {
             ..
         } = self.settings;
         let push = self
-            .ankle
             .foot_push(&senses.imus[0])
             .filter(|push| push.iter().all(ComplexField::is_finite));
         let state = &mut self.state;
@@ -666,6 +717,30 @@ impl Smooth {
         })
     }
 
+    /// Takes the tilt of the foot from the floor that its ball stands on, if it [may](Self::standing_on).
+    fn stands_on(&mut self, ankle: Ankle, foot: &Imu<f32>, distance: Option<f32>) -> Ankle {
+        let stands = distance
+            .zip(self.zero)
+            .map_or(0.0, |(distance, (_, floor))| {
+                fades(distance - floor - self.shift, NEAR)
+            });
+        let Some((filter, _)) = &mut self.foot else {
+            return ankle;
+        };
+        self.tilted = filter.step(foot, stands, Elapsed::seconds(self.missed[2]));
+        self.state.astray = 0.0;
+        if let Some(tilted) = &self.tilted {
+            self.missed[2] = 0.0;
+            self.state.astray = wrap(tilted.angle - ankle.angle - ankle.shank_tilt).abs();
+        }
+        // A wrong tilt makes a wrong map of the floor, and that keeps the tilt wrong. The other way to know it needs no floor, so it ends this.
+        self.tilted = self.tilted.filter(|_| self.state.astray < ASTRAY);
+        self.tilted.map_or(ankle, |tilted| Ankle {
+            angle: tilted.angle - ankle.shank_tilt,
+            ..ankle
+        })
+    }
+
     /// Learns where the floor is for the distance sensor, in case it has moved on the shoe. `gap` is what it reads more than while standing, in m.
     ///
     /// If the foot lies still while the shank tips forward over it, the foot is on the floor. The IMUs know that on their own.
@@ -711,6 +786,7 @@ impl Smooth {
         };
         let now = encoder
             .max((state.ground / STEEP).abs())
+            .max(state.astray / ASTRAY)
             .max(state.stuck / STUCK)
             .max(state.lost / LOST_FLOOR)
             .max(self.shift.abs() / FAR);

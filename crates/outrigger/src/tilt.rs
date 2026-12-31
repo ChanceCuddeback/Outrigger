@@ -31,7 +31,9 @@
 //!
 //! # How exact it is
 //!
-//! See `python/README.md` in the repository.
+//! In simulated walks with the errors of real sensors, on slopes, stairs and logs, inside the whole controller: 0.25° (RMS) and never more than 1°. A filter that
+//! waits for calm moments had 1.1° and 4°. If somebody says that the ball stands while it does not, it was up to 4° off, and up to 6° if the gyroscope suddenly
+//! reads 3°/s too much. `python/README.md` in the repository has all numbers. No real foot has worn it yet.
 //!
 //! # What does not work
 //!
@@ -42,8 +44,7 @@
 use trimline::{
     imu::{GRAVITY, Imu},
     nalgebra::{
-        ComplexField, Matrix1x4, Matrix2, Matrix2x4, Matrix4, UnitQuaternion, Vector1, Vector2,
-        Vector3, Vector4,
+        ComplexField, Matrix1x4, Matrix2, Matrix2x4, Matrix4, Vector1, Vector2, Vector3, Vector4,
     },
     skeg::{
         Elapsed,
@@ -56,7 +57,7 @@ use crate::ankle::{Hinge, turned, wrap};
 /// How the foot is tilted, and what moves it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tilted {
-    /// How far the toes are up against the floor on which somebody stood, in rad.
+    /// How far the toes are up against [`Hinge::foot_up`], in rad.
     pub angle: f32,
     /// How fast that changes, in rad/s, without the error of the gyroscope.
     pub rate: f32,
@@ -92,13 +93,20 @@ const PUSHED: f32 = 0.8;
 const PUSHED_ALIKE: f32 = 0.1;
 /// How little is known at the start: the tilt in rad, the offset in rad/s, and the speed in m/s.
 const START: [f32; 3] = [0.3, 0.02, 1.0];
-/// And how well while somebody stands: the tilt in rad and the speed in m/s.
-const STOOD: [f32; 2] = [0.01, 0.01];
 /// After a longer gap than this, in s, it starts anew, but it still knows the offset.
 const LONGEST_GAP: f32 = 0.1;
 
+/// The first estimate, for this tilt in rad, and offset in rad/s.
+fn started(angle: f32, offset: f32) -> RootEstimate<f32, 4> {
+    let [tilt, wanders, speed] = START.map(|sigma| sigma * sigma);
+    RootEstimate::new(Estimate::new(
+        Vector4::new(angle, offset, 0.0, 0.0),
+        Matrix4::from_diagonal(&Vector4::new(tilt, wanders, speed, speed)),
+    ))
+}
+
 impl FootTilt {
-    /// For an IMU that sits on the foot like this. `arm` goes from the ball of the foot to the IMU, forward and up while the foot is flat, in m.
+    /// For an IMU that sits on the foot like this. A [`hinge`](crate::ankle::JointAngle::hinge) from after somebody stood is best. `arm` goes from the ball of the foot to the IMU, forward and up while the foot is flat, in m.
     #[must_use]
     pub const fn new(hinge: &Hinge, arm: [f32; 2]) -> Self {
         Self {
@@ -113,26 +121,6 @@ impl FootTilt {
     #[must_use]
     pub fn angle(&self) -> Option<f32> {
         self.known.map(|known| wrap(known.estimate().mean[0]))
-    }
-
-    /// Forgets how the foot is tilted and moves, such as after bad readings. It still knows where 0 is.
-    pub const fn forget(&mut self) {
-        self.known = None;
-    }
-
-    /// Says that the foot is flat now, and does not move. `false` if there was no reading yet.
-    pub fn stand(&mut self) -> bool {
-        let Some(known) = &self.known else {
-            return false;
-        };
-        let Estimate { mean, covariance } = *known.estimate();
-        self.up = turn_around(&self.axis, &self.up, -mean[0]);
-        let [tilt, speed] = STOOD.map(|sigma| sigma * sigma);
-        self.known = Some(RootEstimate::new(Estimate::new(
-            Vector4::new(0.0, mean[1], 0.0, 0.0),
-            Matrix4::from_diagonal(&Vector4::new(tilt, covariance[(1, 1)], speed, speed)),
-        )));
-        true
     }
 
     /// Uses one reading. `stands` says from 0 to 1 how surely the ball of the foot stands on the floor.
@@ -152,14 +140,7 @@ impl FootTilt {
                 let step = self.moves(&known.estimate().mean, imu, seconds);
                 known.moved(&step)
             }
-            lost => {
-                let [tilt, offset, speed] = START.map(|sigma| sigma * sigma);
-                let mean = lost.map_or(0.0, |known| known.estimate().mean[1]);
-                RootEstimate::new(Estimate::new(
-                    Vector4::new(felt, mean, 0.0, 0.0),
-                    Matrix4::from_diagonal(&Vector4::new(tilt, offset, speed, speed)),
-                ))
-            }
+            lost => started(felt, lost.map_or(0.0, |known| known.estimate().mean[1])),
         };
 
         if seconds > 0.0 && !gap {
@@ -248,11 +229,6 @@ impl FootTilt {
 fn turn([x, z]: [f32; 2], tilt: f32) -> [f32; 2] {
     let (sin, cos) = ComplexField::sin_cos(tilt);
     [x * cos - z * sin, x * sin + z * cos]
-}
-
-/// Turns a direction around an axis.
-fn turn_around(axis: &Vector3<f32>, direction: &Vector3<f32>, angle: f32) -> Vector3<f32> {
-    UnitQuaternion::new(axis * angle) * direction
 }
 
 #[cfg(test)]

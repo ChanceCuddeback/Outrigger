@@ -293,3 +293,66 @@ impl Roller {
         })
     }
 }
+
+/// Somebody who walks on the toes: the foot turns around its ball all the time while that stands, and is never flat or calm.
+///
+/// Before the time 0, the person stands with a flat foot, and goes up on the toes within the last half second.
+#[derive(Clone, Copy, Debug)]
+pub struct Toes {
+    /// From the ball to the IMU on the foot, forward and up while the foot is flat, in m.
+    pub arm: [f64; 2],
+}
+
+impl Toes {
+    /// Where the ball is, forward and up in m, and how far the toes are up, in rad. The ball stands for 0.5 s, and flies for 0.5 s.
+    #[must_use]
+    pub fn ball(time: f64) -> ([f64; 2], f64) {
+        let turns = |x: f64| 1.0 - (2.0 * PI * x).cos();
+        if time < 0.0 {
+            return ([0.0; 2], -0.05 * turns((time + 0.5).max(0.0)));
+        }
+        let (count, t) = (time.div_euclid(1.0), time.rem_euclid(1.0));
+        if t < 0.5 {
+            return ([1.4 * count, 0.0], -0.1 - 0.3 * turns(2.0 * t));
+        }
+        let s = 2.0 * t - 1.0;
+        let way = s * s * s * (10.0 + s * (6.0 * s - 15.0));
+        (
+            [1.4 * (count + way), 0.05 * turns(s)],
+            -0.1 + 0.2 * turns(s),
+        )
+    }
+
+    /// Whether the ball stands on the floor.
+    #[must_use]
+    pub fn stands(time: f64) -> bool {
+        time < 0.0 || time.rem_euclid(1.0) < 0.5
+    }
+
+    /// How fast the toes go up, in rad/s, and how the IMU gets faster forward and up in the room, in m/s².
+    #[must_use]
+    pub fn moves(&self, time: f64) -> (f64, [f64; 2]) {
+        let h = 1e-4;
+        let place = |time: f64| {
+            let ([x, z], tilt) = Self::ball(time);
+            let ((sin, cos), [ahead, up]) = (tilt.sin_cos(), self.arm);
+            [x + ahead * cos - up * sin, z + ahead * sin + up * cos]
+        };
+        let [before, now, after] = [-h, 0.0, h].map(|more| place(time + more));
+        (
+            (Self::ball(time + h).1 - Self::ball(time - h).1) / (2.0 * h),
+            [0, 1].map(|i| (before[i] + after[i] - 2.0 * now[i]) / (h * h)),
+        )
+    }
+
+    /// What the IMU on the foot feels, without any error. x is forward, and z is up while the foot is flat.
+    #[must_use]
+    pub fn imu(&self, time: f64) -> Imu<f64> {
+        let (rate, [ahead, up]) = self.moves(time);
+        let ((sin, cos), up) = (Self::ball(time).1.sin_cos(), up + GRAVITY);
+        Imu {
+            gyro: Vector3::new(0.0, -rate, 0.0),
+            accel: Vector3::new(ahead * cos + up * sin, 0.0, up * cos - ahead * sin),
+        }
+    }
+}

@@ -749,18 +749,34 @@ the worst moment of all, in °. The time is for one step on a computer.
 
 | Foot against gravity | `course` | With muscles |
 | --- | --- | --- |
-| Waits for calm moments, as it is now | 1.2, 5.4 | 1.4, 4.5 |
+| Waits for calm moments, as `JointAngle` does | 1.2, 5.4 | 1.3, 4.6 |
 | The same with the best settings of this search | 0.58, 3.3 | 0.98, 4.3 |
 | Kalman filter with gravity | 0.66, 7.4 | 0.47, 1.9 |
-| Error-state filter, and the ball stands still on the floor. Contact is known exactly | 0.25, 2.3 | 0.26, 1.4 |
-| The same, with contact as late and wrong as the lidar may tell it | 1.6, **29** | 0.75, 8.6 |
-| The same with gravity as well | 0.40, 7.1 | 0.35, 1.9 |
+| **Error-state filter with gravity, and the ball stands still while the lidar says so. That is [`tilt`](../crates/outrigger/src/tilt.rs)** | 0.23, 1.3 | 0.35, 1.2 |
 
-- **An error-state filter knows the tilt of the foot about three times better,** if it uses both the standing foot and gravity. But it hangs on the contact. Without gravity to hold it, wrong contact
-  threw it off by 29°.
-- **The controller has no use for that now.** With the exact tilt, played back on 7 recorded walks, the torque changed by 0.12 N·m (RMS), and the gap to the floor was not known better. So the foot keeps its
-  simple filter. This would change if something needs the way of the foot over some seconds without the lidar.
+- **An error-state filter knows the tilt of the foot 4 to 5 times better,** if it uses both the standing foot and gravity. Its settings are round numbers. Three times more or less of any
+  of them hardly changes anything.
+- **Gravity is what keeps it safe.** If the lidar says that the foot stands all the time, or never, or stops in the middle, the worst error is 5°. Without gravity, it was up to 85°.
 - An error-state filter in 3D with both IMUs and gravity, but without the floor, did not settle within the walks with muscles (20° off). Nothing was tuned on those, so that is no last word.
+
+**In the controller, it is part of a circle:** the tilt makes the map of the floor, and the map says when the foot stands. A wrong tilt can make a wrong map, which keeps the tilt wrong. In the first
+version, 0.3 s without the accelerometer were enough for an error of 34° that stayed for seconds. So the filter that waits for calm moments still runs beside it, because it needs no floor. If both
+are more than 10° apart, that one counts, and the trust ends until they agree again.
+
+This is the error inside the whole controller, with its own map of the floor. There are 21 recorded walks of `course`, and 11 with muscles, of which one ended early with a fall:
+
+| RMS, worst, in ° | Only calm moments | With the floor |
+| --- | --- | --- |
+| `course`, with the errors of real sensors | 1.06, 4.3 | 0.25, 0.9 |
+| With muscles, without the constant part of up to 2°, because a heel bone has no exact 0 | 0.44, 3.1 | 0.09, 0.4 |
+| 3 s after 0.3 s without the accelerometer of the foot | 4.3 at worst | 1.9 at worst |
+| 3 s after 0.3 s without any reading of that IMU | 34 at worst, some of it with full trust | 1.8 at worst |
+| 3 s after 0.2 s in which the board stood still | 4.6 at worst | 0.9 at worst |
+| The gyroscope suddenly reads 3°/s too much | 13 at worst | 5.9 at worst |
+
+The 34° came from an old mistake: nobody counted the time without readings, so the angle missed what the foot turned in it. Now it counts.
+
+**What it changes for the person: little.** With the exact tilt, played back on 7 recorded walks, the torque changed by only 0.12 N·m (RMS). WALKS
 
 **The check.** The controller compares the encoder with the angle at the joint. It begins to trust less from 4° on, and lets go at 6°. Before, it only saw 19°. An encoder that slips by 8° is noticed within
 0.1 s, and an IMU that slips by 12° within 3 s. In healthy walks, the largest difference was 1.3° in `course` (14 walks with errors by chance) and 2.5° with muscles (10 walks, all cuffs, ramps and a step).
