@@ -601,31 +601,39 @@ December 30, 2026. **The lidar now sits outside of the bar, 28 cm above the axis
 [`crates/ankle`](../crates/ankle) says where everything is, and the simulation takes it from there. `FRONT` in `course/lidar.py` is the mount from before. The sections above
 used that one, with the IMUs on the leg.
 
-**Straight down is best for the gap, and useless for the first stair.** 21 recorded walks played back, and drop foot on stairs up with foot, slack and friction at their
-limits (people 3 to 5, 12 walks each):
+**Straight down is best for the gap, and useless for the first stair.** The gap comes from 21 recorded walks of the simulated people, played back. The falls are with drop foot on
+stairs up, with foot, slack and friction at their limits (people 3 to 5, 12 walks each):
 
-| Mount | Gap below the foot in the air is off by | Falls on stairs up |
-| --- | --- | --- |
-| In front, 45° down | 27 mm | 0 of 12 |
-| Side, 28 cm up, 90° down | 6 to 8 mm | 12 of 12 |
-| Side, 28 cm up, 70° down | | 12 of 12 |
-| **Side, 28 cm up, 55° down** | **14 to 16 mm** | **0 of 12** |
-| Side, 20 cm up, 55° down | | 12 of 12 |
-| Side, 20 cm up, 45° down | | 0 of 12 |
+| Mount | Half of the errors of the gap in the air are above | First stair seems | Falls on stairs up |
+| --- | --- | --- | --- |
+| In front, 45° down | 45 mm | 80 mm | 0 of 12 |
+| **Side, 28 cm up, 55° down** | **34 mm** | **53 mm** | **0 of 12** |
+| Side, 28 cm up, 65° down | | | 0 of 12 |
+| Side, 28 cm up, 70° down | | | 12 of 12 |
+| Side, 28 cm up, straight down | 6 mm | 4 mm | 12 of 12 |
+| Side, 20 cm up, 45° down | 33 mm | 62 mm | 0 of 12 |
+| Side, 20 cm up, 55° down | | | 12 of 12 |
 
-- The gap of the front mount was 45 mm before `floor` was tuned again. Straight down was measured before that.
-- **Each leg tells the other one which step it sees.** From the side, the first stair is often in view of one lidar only.
+*First stair seems* is how high the lidar of the same leg thinks that stair is when the toes leave the floor, on average. In truth it is higher. From the side, it was often in view of one
+leg only: one saw 109 mm and the other nothing. **So each leg now tells the other one which step it sees.** Then both know of 110 mm or more. The 12 walks above also went well without that.
 
 People 0 to 2, who were not used to choose anything:
 
-| Drop foot | Falls, front | Falls, side | Shape of the push | Size of the push |
+| Errors drawn by chance | Falls, front | Falls, side | Shape of the push | Size of the push |
 | --- | --- | --- | --- | --- |
-| Stairs up, errors at their limits | 0 of 12 | 0 of 12 | 0.96 → 0.96 | 0.90 → 0.90 |
-| Stairs up, errors drawn by chance | 0 of 48 | 0 of 48 | 0.95 → 0.95 | 0.94 → 0.94 |
-| All grounds, errors drawn by chance | 1 of 42 | 0 of 42 | 0.89 → 0.90 | 0.85 → 0.85 |
+| Healthy, all grounds | 0 of 42 | 0 of 42 | 0.89 → 0.89 | 0.82 → 0.82 |
+| Drop foot, all grounds | 1 of 42 | 0 of 42 | 0.89 → 0.88 | 0.85 → 0.83 |
+| Drop foot, stairs up | 0 of 48 | 0 of 48 | 0.95 → 0.95 | 0.93 → 0.93 |
+| Drop foot, stairs up, errors at their limits | 0 of 12 | 0 of 12 | 0.95 → 0.95 | 0.89 → 0.89 |
+| Stairs down without errors, healthy | 0 of 3 | 0 of 3 | 0.86 → 0.90 | 0.77 → 0.82 |
+| Stairs down without errors, drop foot | 0 of 3 | 0 of 3 | 0.84 → 0.88 | 0.72 → 0.78 |
 
-So the side is as good as the front here, and not better. It is worth it for what is not simulated: no trouser leg and no foot in view. Healthy people walked on level ground, down
-stairs and over logs with it, and none of 9 fell.
+So the side is about as good as the front, and better on stairs down. What speaks for it most is not simulated: neither a trouser leg nor the own foot is in view.
+
+**MyoAssist:** 5 of 27 walks with a weak shin fell, as many as with the front mount, and 0 of 18 healthy ones (2 with the front mount). The trust stayed at 0.98 or more.
+
+**What did not work: tuning the map for the new mount.** Other numbers in `floor.rs` brought the error of the gap from 34 down to 15 mm, and the stairs still went well. But then 11 of 18 walks in
+MyoAssist fell, and the trust sank to 0.85, with the front mount as well. So the numbers are those from before. A smaller gap error is no goal in itself.
 
 **What this cannot show:**
 

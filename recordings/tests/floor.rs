@@ -77,7 +77,7 @@ fn knows_the_gap_over_a_floor_that_it_saw_before() {
     for rise in [0.0, 0.1, 0.15] {
         for (time, gap, truth) in goes(rise, true, 0.1) {
             assert!(
-                (gap - truth).abs() < 0.02 || (0.55..0.88).contains(&time),
+                (gap - truth).abs() < 0.015 || (0.55..0.78).contains(&time),
                 "{gap} instead of {truth} at {time}, with a step of {rise}"
             );
         }

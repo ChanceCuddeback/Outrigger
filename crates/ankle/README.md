@@ -33,7 +33,7 @@ The lidar does not use the inner 35 % of its view, because the foot and the actu
 
 - **Outside of the bar,** it sees the floor beside the foot. In front of the shank, the own foot was in the way.
 - **55° down, and not 90°.** Straight down shows the gap below the foot best, but never the first stair.
-- **28 cm up.** From 20 cm, it saw the first stair too late.
+- **28 cm up.** From 20 cm with the same angle, it saw the first stair too late.
 
 The numbers are in [`python`](../../python/README.md#the-lidar-on-the-side-looking-down).
 

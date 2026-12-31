@@ -44,6 +44,7 @@ Or use the feature `download`, which takes a build of the people who make the bi
 | `harden -- walkers/sturdy.txt new.txt --like sturdy --shake 0.01 --minutes 20` | Makes a walker sturdier, with new trials in each round |
 | `flesh -- walkers/sturdy.txt --like sturdy --strap snug --exo pjmc:0.26 --after 20` | Says what the flesh under the cuff does to the help |
 | `tendon -- senses walkers/level.txt` | Says what tendons that stretch do to the reflexes |
+| `ankle -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.15 --after 20 --ramp 10 --seconds 60 --walks 6` | Runs the ankle device with its lidar, and says how well it knows the gap and how much it helps. `--drop 0.1` makes the right shin weak after 5 s |
 | `adapt -- walkers/tutorial.txt --device tutorial --exo reactive:0.15 --after 20 --ramp 40 --learn 10 --seconds 120` | Compares getting used to a motor with not doing so |
 
 Each one prints its options if it gets a wrong one.
@@ -61,7 +62,7 @@ Each one prints its options if it gets a wrong one.
 | `look.rs` | Where to put the feet, and how the gait shifts with the grade |
 | `nerves.rs` | How often the reflexes answer, and how late they feel |
 | `trial.rs` | Pushes, slopes, bumps, long walks, steps, stairs and ramps to judge walkers by |
-| `sensors.rs`, `exo.rs` | IMUs, insole, encoder and distance sensor, and the controllers of `outrigger` |
+| `sensors.rs`, `exo.rs` | IMUs, insole, encoder, distance sensor and lidar, and the controllers of `outrigger`. The ankle device has its sensors where [`crates/ankle`](../crates/ankle) says |
 | `tune.rs` | The search for the numbers of a walker (CMA-ES) |
 | `stride.rs`, `adapt.rs` | Getting used to a motor from stride to stride |
 
@@ -171,6 +172,36 @@ foot is on the floor. Nobody fell.
 | Loose | 77 % | 2.6 | 84 % | 2.8 |
 
 So most of what is missing is missing with a rigid cuff, too.
+
+### The ankle device with its lidar
+
+On December 30, 2026. The program `ankle`, with `--like sturdy --strap snug` and 15 % of the ankle's torque. Both IMUs sit on the device, and the lidar outside of the bar, 55° down.
+
+**The lidar does as well as a distance sensor, with flesh under the cuff, too.** The middle error of the gap is 3 to 5 mm, and 9 of 10 are below 13 to 21 mm. It is right about contact in 97 to 98 % of
+all moments. The shape of the push is 0.97 to 0.99, and 73 to 82 % of its size arrives, up to 14 N·m.
+
+**With drop foot, it keeps this person up.** `sturdy`, 12 walks of 40 s, where the right shin gets 10 % of its nerve signal from 5 s on:
+
+| Help | Fell | Most push and lift |
+| --- | --- | --- |
+| None | 10 of 12 | |
+| **Push and lift, finds out by itself** | **1 of 12** | 13.8 and 10.6 N·m |
+| Push and lift, knows it from the start | 1 of 12 | 13.8 and 11.4 N·m |
+| Lift only | 5 of 12 | 1.5 and 11.0 N·m |
+| Push and lift, healthy shin | 0 of 12 | 13.7 and 0 N·m |
+
+**On ramps and bumps, a person who has not got used to the motor falls more often with it.** `ground`, 12 walks for each number. *At once* starts the motors after 1 s, right before the ground
+changes. *Used to it* has 90 m of level ground first, with learning:
+
+| Ground | At once: no help, lidar, distance sensor | Used to it: no help, lidar, distance sensor |
+| --- | --- | --- |
+| Uphill 2.4° | 4, 10, 8 | 2, 2, 3 |
+| Downhill 2.4° | 0, 5, 2 | 2, 0, 2 |
+| Bumps of 1 cm | 4, 10, 8 | 8, 11, 6 |
+| Step of 5 cm | 0, 1, 2 | 3, 4, 3 |
+| **All, of 48** | **8, 26, 20** | **15, 17, 14** |
+
+So nobody should start on a ramp. Once used to it, no difference can be seen with so few walks. This walker falls on bumps without any help, too.
 
 ### Ramps, steps and stairs
 
