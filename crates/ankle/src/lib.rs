@@ -40,6 +40,7 @@ use outrigger::{
     ankle::Hinge,
     bar::{Held, Load, Upright},
     floor::Foot,
+    joint::Places,
     limits::Limits,
     need::Need,
     seeing::Seeing,
@@ -229,6 +230,16 @@ pub fn hinge(side: Side) -> Hinge {
     }
 }
 
+/// Where both IMUs are from the middle of the actuator, as each of them sees that, for [`outrigger::joint`].
+#[must_use]
+pub fn places(side: Side) -> Places {
+    let seen = |mount: Mount| mount.turned(side).inverse() * mount.place(side);
+    Places {
+        foot: seen(PLATE_IMU),
+        shank: seen(BAR_IMU),
+    }
+}
+
 /// Where things are for the map of the floor. `ball` is how far the ball of the foot is in front of the axis, in m.
 #[must_use]
 pub const fn foot(ball: f32) -> Foot {
@@ -357,7 +368,10 @@ pub fn controller(side: Side, wearer: &Wearer, share: f32) -> Seeing {
     foot.ball[1] = -height;
     // The plate is never below the sole.
     foot.imu[1] = foot.imu[1].max(0.01 - height);
+    let mut places = places(side);
+    places.foot.z = foot.imu[1];
     let smooth = Smooth::new(hinge(side), settings, LIMITS)
+        .checking(places)
         .lifting(lift)
         .looking(LOOK)
         .as_needed(need);

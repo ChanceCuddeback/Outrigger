@@ -3,7 +3,7 @@
 use outrigger::ankle::FindHinge;
 use outrigger_ankle::{
     BAR_IMU, BAR_LOAD, CUFF_IMU, CUFF_KG, HEIGHT, LIDAR, Mount, OUTSIDE, PLATE_IMU, Part, RANGES,
-    SENSOR, Side, VIEW, hinge, point, reach, shown, upright,
+    SENSOR, Side, VIEW, hinge, places, point, reach, shown, upright,
 };
 use recordings::made_up::Roller;
 use trimline::nalgebra::Vector3;
@@ -186,4 +186,15 @@ fn everything_on_the_bar_has_its_place() {
     // The IMU on the cuff moves with the leg, and not with the bar.
     assert_eq!(CUFF_IMU.part, Part::Cuff);
     assert_eq!(upright(0.3).imu, imu);
+}
+
+#[test]
+fn both_imus_know_where_the_same_axis_is() {
+    for side in BOTH {
+        let places = places(side);
+        // Both sit alike, so the way from one to the other is that of the drawing.
+        let apart = BAR_IMU.place(side) - PLATE_IMU.place(side);
+        assert!((places.shank - places.foot - apart).norm() < 1e-6);
+        assert!((places.foot - Vector3::new(0.06, places.foot.y, -0.06)).norm() < 1e-6);
+    }
 }

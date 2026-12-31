@@ -204,6 +204,17 @@ class Walker(myoLeg_reflex):
         model, data = self.env.sim.model.ptr, self.env.sim.data.ptr
         return getattr(model, "_model", model), getattr(data, "_data", data)
 
+    def imu_places(self):
+        """Where the IMUs on foot and shank of each side are from the axis of the ankle, along their own axes, in m."""
+        data, places = self.physics()[1], {}
+        for side in SIDES:
+            places[side] = []
+            for sensor, bone in zip(self.imus[side], ("calcn", "tibia")):
+                body = data.body(f"{bone}_{side}")
+                ankle = body.xmat.reshape(3, 3).T @ (data.joint(f"ankle_angle_{side}").xanchor - body.xpos)
+                places[side].append((sensor.matrix @ (np.array(sensor.place) - ankle)).tolist())
+        return places
+
     def look(self, side):
         """100 times per second, 10 ms late, with 2 mm of noise and 2 % of missing readings, as in `course`."""
         far = self.sees(self.physics()[1], side)

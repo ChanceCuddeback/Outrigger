@@ -9,7 +9,7 @@ import dataclasses
 import numpy as np
 
 from course.drop import WEAK
-from course.exos import LOOK, NEED, NEUTRAL, NEUTRAL_WITH_LIDAR, SHARE, SNUG, lift_for, smooth
+from course.exos import LOOK, NEED, NEUTRAL, NEUTRAL_WITH_LIDAR, SHARE, SNUG, lift_for, places_on_device, smooth
 from course.lidar import Lidar, wear
 from course.people import PEOPLE, TESTED
 from course.person import PLATE_IMU, SIDES, Exo
@@ -95,7 +95,7 @@ def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, n
         return foot, shank, encoder, distance and max(distance + value("moved") * (time > 2.5), 0.001)
 
     # The distance sensor sits beside the ball, wherever that is. Somebody typed in another place.
-    run.controllers, devices = smooth(settings, [body.heel, body.ball + value("ball"), body.ankle], hinges, run.distances, harm, lift if lifts else None, clearance, need, square, look, [PLATE_IMU[0], PLATE_IMU[2], lidar.begins] if sees else None, tells)
+    run.controllers, devices = smooth(settings, [body.heel, body.ball + value("ball"), body.ankle], hinges, run.distances, harm, lift if lifts else None, clearance, need, square, look, [PLATE_IMU[0], PLATE_IMU[2], lidar.begins] if sees else None, tells, places_on_device() if sees else None)
     if lidar and sees:
         # What the errors of the distance sensor are for a lidar: it slips by up to 2°, and comes later by up to 20 ms.
         lidar = dataclasses.replace(
