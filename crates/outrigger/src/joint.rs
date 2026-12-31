@@ -34,7 +34,8 @@
 //!
 //! # How exact it is
 //!
-//! See `python/README.md` in the repository, which also compares it with Kalman filters.
+//! On 126 simulated walks with the errors of real sensors, it was 0.5° to 0.6° off (RMS), and never more than 2.9°. `python/README.md` in the repository says
+//! more, and compares it with Kalman filters. With real sensors on a leg, Seel and others were 0.8° off on a prosthesis, and 1.6° on skin.
 //!
 //! # What does not work
 //!
@@ -144,7 +145,7 @@ impl SharedJoint {
         let seconds = time.since_last;
         let turned = imus.map(|imu| imu.gyro);
         let last = self.known.filter(|_| seconds <= LONGEST_GAP);
-        let mut now = last.unwrap_or(Known {
+        let mut now = last.unwrap_or_else(|| Known {
             angle: 0.0,
             offset: self.known.map_or(0.0, |known| known.offset),
             turned,
@@ -156,9 +157,11 @@ impl SharedJoint {
         let share = seconds / (seconds + SMOOTH);
         for (i, imu) in imus.iter().enumerate() {
             // It turns around the joint, faster and faster, and gets pulled inward.
-            let faster = (seconds > 0.0)
-                .then(|| (imu.gyro - now.turned[i]) / seconds)
-                .unwrap_or_default();
+            let faster = if seconds > 0.0 {
+                (imu.gyro - now.turned[i]) / seconds
+            } else {
+                Vector3::zeros()
+            };
             let arm = &self.places[i];
             let around = faster.cross(arm) + imu.gyro.cross(&imu.gyro.cross(arm));
             let [first, second] = &mut now.pushes[i];

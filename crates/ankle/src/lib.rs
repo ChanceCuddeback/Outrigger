@@ -137,7 +137,7 @@ pub const PLATE_IMU: Mount = Mount {
     turn: [0.0; 3],
 };
 /// The IMU on the bar, just below the lidar, on the part that does not slide with the cuff. It has the same attitude as the one on the plate, so both read
-/// the same while the ankle is at a right angle. How high it sits does not matter for how fast it turns, which is what the controller takes from it.
+/// the same while the ankle is at a right angle. How high it sits does not matter for how fast it turns, but the check of the encoder has to know it to about a cm.
 pub const BAR_IMU: Mount = Mount {
     part: Part::Bar,
     place: [0.0, -0.032, 0.19],

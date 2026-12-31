@@ -13,6 +13,7 @@
 //! - The **push point** is where the floor pushes, in m in front of the ankle. It rolls forward as the shank leans, like the
 //!   [`arc`](crate::footing::arc) of a wheel, and as the heel comes up. It levels off at the heel and at the ball.
 //! - **Trust** goes from 0 to 1. It falls as the sensors begin to contradict each other, and comes back after some seconds without that.
+//!   With [`checking`](Smooth::checking), it also notices if the encoder or an IMU has slipped by 6°.
 //!
 //! With [`lifting`](Smooth::lifting), it also holds up the toes, as far as the foot is in the air, with the same trust. That torque is negative.
 //! With [`clearing`](Smooth::clearing), it lifts them higher for the next steps if they came too close to the floor. With
@@ -544,7 +545,7 @@ impl Smooth {
         let checked = self
             .check
             .as_mut()
-            .map(|check| check.step(&senses.imus, time));
+            .and_then(|check| check.step(&senses.imus, time));
         let encoder = Some(senses.encoder).filter(ComplexField::is_finite);
         let distance = senses
             .distance
@@ -679,7 +680,7 @@ impl Smooth {
     fn doubt(
         &mut self,
         ankle: &Ankle,
-        (felt, checked): (Option<f32>, Option<Option<f32>>),
+        (felt, checked): (Option<f32>, Option<f32>),
         bend: f32,
         near: f32,
         other: Option<f32>,
@@ -704,8 +705,9 @@ impl Smooth {
         state.lost += (stands(ankle) * (1.0 - near) - state.lost) * new(seconds, WATCHES);
         let most = BEND.0 + BEND.1 * state.torque.abs();
         let encoder = match checked {
+            Some(angle) => (wrap(bend - angle) / SLIPPED).abs(),
+            None if self.check.is_some() => 0.0,
             None => (state.drift / most).abs().max((state.apart / APART).abs()),
-            Some(checked) => checked.map_or(0.0, |angle| (wrap(bend - angle) / SLIPPED).abs()),
         };
         let now = encoder
             .max((state.ground / STEEP).abs())
@@ -713,7 +715,7 @@ impl Smooth {
             .max(state.lost / LOST_FLOOR)
             .max(self.shift.abs() / FAR);
         // Nobody can tell whether the encoder is right without both accelerometers.
-        let unchecked = checked == Some(None);
+        let unchecked = self.check.is_some() && checked.is_none();
         let silent = if other.is_some_and(f32::is_finite) && !unchecked {
             0.0
         } else {

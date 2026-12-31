@@ -724,3 +724,47 @@ those that the rule calls bad. The 14 pairs that its limit was chosen on, with p
 | 21 cm, 60° | bad, 12 | bad, 12 |
 | 12 cm, 35° | bad, 9 | bad, 12 |
 | 12 cm, 40° | bad, 12 | bad, 12 |
+
+### Which filter is best for the angles, and the check of the encoder
+
+December 31, 2026. There are two different questions: how foot and shank are turned **against each other**, and how the foot is turned **against gravity**.
+
+**Every filter got the same chance.** 400 random settings for each (200 for the slow ones in 3D), chosen on 14 legs: one person of `course` on all grounds. The table is for 126 other
+ones, with other people and other errors of the sensors. The person with muscles had no part in the choice at all. The errors: gyroscopes off by 0.01 rad/s and 0.5 %, accelerometers off by 0.2 m/s², IMUs crooked by 1° and 5 mm from where they should be. Each number is the RMS, then
+the worst moment of all, in °. The time is for one step on a computer.
+
+| Between foot and shank | `course` | With muscles | Time |
+| --- | --- | --- | --- |
+| Two filters that wait for calm moments, as `JointAngle` does, with their best settings | 4.3, 17 | 5.4, 16 | 0.1 µs |
+| Same push at the joint, complementary filter | 0.70, 3.5 | 0.94, 3.9 | 0.6 µs |
+| **The same, and odd readings count less. That is [`joint`](../crates/outrigger/src/joint.rs)** | 0.64, 2.9 | 0.47, 2.4 | 0.6 µs |
+| Same push, Kalman filter for angle and offset | 0.48, 2.2 | 0.68, 3.3 | 0.7 µs |
+| The same, and odd readings count less | 0.38, 1.7 | 1.03, 5.2 | 0.6 µs |
+| Same push, error-state Kalman filter in 3D, 12 errors | 0.54, 2.6 | 0.81, 3.1 | 12 µs |
+| The same, and odd readings count less | 0.43, 1.8 | 0.44, 2.8 | 8 µs |
+
+- **What gets compared matters much more than the kind of filter.** The push at the joint makes it 7 to 11 times better. After that, all filters are within some tenths of a °.
+- **Kalman filters are not worth it here.** The best one is 0.2° better at most, and takes over ten times as long. For a single hinge, an error-state filter and a plain Kalman filter are
+  the same thing, because angles around one axis just add up. The difference only shows in 3D.
+
+| Foot against gravity | `course` | With muscles |
+| --- | --- | --- |
+| Waits for calm moments, as it is now | 1.2, 5.4 | 1.4, 4.5 |
+| The same with the best settings of this search | 0.58, 3.3 | 0.98, 4.3 |
+| Kalman filter with gravity | 0.66, 7.4 | 0.47, 1.9 |
+| Error-state filter, and the ball stands still on the floor. Contact is known exactly | 0.25, 2.3 | 0.26, 1.4 |
+| The same, with contact as late and wrong as the lidar may tell it | 1.6, **29** | 0.75, 8.6 |
+| The same with gravity as well | 0.40, 7.1 | 0.35, 1.9 |
+
+- **An error-state filter knows the tilt of the foot about three times better,** if it uses both the standing foot and gravity. But it hangs on the contact. Without gravity to hold it, wrong contact
+  threw it off by 29°.
+- **The controller has no use for that now.** With the exact tilt, played back on 7 recorded walks, the torque changed by 0.12 N·m (RMS), and the gap to the floor was not known better. So the foot keeps its
+  simple filter. This would change if something needs the way of the foot over some seconds without the lidar.
+- An error-state filter in 3D with both IMUs and gravity, but without the floor, did not settle within the walks with muscles (20° off). Nothing was tuned on those, so that is no last word.
+
+**The check.** The controller compares the encoder with the angle at the joint. It begins to trust less from 4° on, and lets go at 6°. Before, it only saw 19°. An encoder that slips by 8° is noticed within
+0.1 s, and an IMU that slips by 12° within 3 s. In healthy walks, the largest difference was 1.3° in `course` (14 walks with errors by chance) and 2.5° with muscles (10 walks, all cuffs, ramps and a step).
+
+**What it needs:** both IMUs on stiff parts, and their places to about a cm. In reality, the bar and the plate bend a little, which nobody has measured. Look at the difference on the bench before trusting
+the 6°.
+
