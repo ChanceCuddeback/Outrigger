@@ -25,20 +25,21 @@
 //!
 //! 1. **The IMU moves it on.** The gyroscope turns the tilt, and the accelerometer without gravity changes the speed. A hard push makes the speed less sure,
 //!    because a heel that lands is over before 500 readings per second have seen it well.
-//! 2. **The ball stands.** Then the speed has to be that of a foot that turns around it. How surely it stands goes from 0 to 1.
+//! 2. **The ball stands.** Then the speed has to be that of a foot that turns around it. How surely it stands goes from 0 to 1. If the speed is off by much more
+//!    than expected, the foot slides, and this counts less.
 //! 3. **Gravity.** What the accelerometer feels is up, more or less. This counts little, and even less while something pushes or turns. But it is always there,
 //!    so the filter cannot run away if nobody knows where the floor is.
 //!
 //! # How exact it is
 //!
 //! In simulated walks with the errors of real sensors, on slopes, stairs and logs, inside the whole controller: 0.25° (RMS) and never more than 1°. A filter that
-//! waits for calm moments had 1.1° and 4°. If somebody says that the ball stands while it does not, it was up to 4° off, and up to 6° if the gyroscope suddenly
-//! reads 3°/s too much. `python/README.md` in the repository has all numbers. No real foot has worn it yet.
+//! waits for calm moments had 1.1° and 4°. It was up to 7° off while a foot slid over the floor, and up to 4° after the gyroscope
+//! suddenly read 3°/s too much. `python/README.md` in the repository has all numbers. No real foot has worn it yet.
 //!
 //! # What does not work
 //!
 //! - It only knows the tilt around the hinge of the ankle. A foot that rolls to the side adds an error.
-//! - A ball that slides on ice looks like one that stands.
+//! - A ball that slides looks like one that stands. It notices most of that, but some degrees of error stay until the foot stands again.
 //! - On something that moves, such as an escalator that speeds up, the ball does not stand still.
 
 use trimline::{
@@ -79,26 +80,30 @@ pub struct FootTilt {
 
 /// How much the tilt drifts, in rad after 1 s, and the offset of the gyroscope, in rad/s after 1 s.
 const DRIFTS: f32 = 0.001;
-const WANDERS: f32 = 0.001;
+const WANDERS: f32 = 0.004;
 /// How much the speed drifts, in m/s after 1 s, and more for each m/s² by which the push differs from gravity.
 const SLIDES: f32 = 0.01;
 const SHAKES: f32 = 0.1;
 /// How well the ball stands, in m/s, and for how long an error of that stays the same, in s.
 const STANDS: f32 = 0.02;
 const STANDS_ALIKE: f32 = 0.02;
+/// If the ball is faster than expected by this many times the usual error, it counts half.
+const ODD: f32 = 1.0;
 /// If the ball stands less surely than this, from 0 to 1, that does not count.
 const UNSURE: f32 = 0.02;
 /// How far off gravity the push is in a calm moment, in m/s², and for how long it stays the same, in s.
 const PUSHED: f32 = 0.8;
 const PUSHED_ALIKE: f32 = 0.1;
 /// How little is known at the start: the tilt in rad, the offset in rad/s, and the speed in m/s.
-const START: [f32; 3] = [0.3, 0.02, 1.0];
+const START: [f32; 3] = [0.3, 0.02, 3.0];
+/// The same for a tilt that somebody else knew, in rad.
+const NEAR: f32 = 0.05;
 /// After a longer gap than this, in s, it starts anew, but it still knows the offset.
 const LONGEST_GAP: f32 = 0.1;
 
-/// The first estimate, for this tilt in rad, and offset in rad/s.
-fn started(angle: f32, offset: f32) -> RootEstimate<f32, 4> {
-    let [tilt, wanders, speed] = START.map(|sigma| sigma * sigma);
+/// The first estimate, for this tilt and how far off it may be, in rad, and this offset in rad/s.
+fn started([angle, off]: [f32; 2], offset: f32) -> RootEstimate<f32, 4> {
+    let [tilt, wanders, speed] = [off, START[1], START[2]].map(|sigma| sigma * sigma);
     RootEstimate::new(Estimate::new(
         Vector4::new(angle, offset, 0.0, 0.0),
         Matrix4::from_diagonal(&Vector4::new(tilt, wanders, speed, speed)),
@@ -123,6 +128,14 @@ impl FootTilt {
         self.known.map(|known| wrap(known.estimate().mean[0]))
     }
 
+    /// Starts anew with this tilt, in rad, which may be some degrees off. Without this, it starts with what the first reading feels, and that is far off
+    /// while the foot moves.
+    pub fn start(&mut self, angle: f32) {
+        if angle.is_finite() {
+            self.known = Some(started([angle, NEAR], 0.0));
+        }
+    }
+
     /// Uses one reading. `stands` says from 0 to 1 how surely the ball of the foot stands on the floor.
     ///
     /// `None` if a number or the time makes no sense, such as NaN. Then nothing is remembered.
@@ -140,18 +153,28 @@ impl FootTilt {
                 let step = self.moves(&known.estimate().mean, imu, seconds);
                 known.moved(&step)
             }
-            lost => started(felt, lost.map_or(0.0, |known| known.estimate().mean[1])),
+            lost => started(
+                [felt, START[0]],
+                lost.map_or(0.0, |known| known.estimate().mean[1]),
+            ),
         };
 
         if seconds > 0.0 && !gap {
             if stands > UNSURE {
                 let (off, slope) = self.rolls(&known.estimate().mean, rate);
                 let sigma = STANDS / stands.min(1.0);
+                let noise = Matrix2::identity() * (sigma * sigma * STANDS_ALIKE / seconds);
+                let expected = slope * known.estimate().covariance * slope.transpose() + noise;
+                // A foot that slides does not stand. Then the speed is off by much more than the filter thinks possible.
+                let odd = expected
+                    .try_inverse()
+                    .map_or(0.0, |inverse| off.dot(&(inverse * off)))
+                    / (ODD * ODD);
                 known = Prediction::from_root(&known)
                     .correct(
                         -off,
                         slope,
-                        Matrix2::identity() * (sigma * sigma * STANDS_ALIKE / seconds),
+                        noise * (1.0 + odd * odd),
                         &mut Offset::default(),
                     )
                     .known();

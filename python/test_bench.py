@@ -1,7 +1,8 @@
-"""The simulated insole and the estimate of the reactive controller against MuJoCo's own force sensors. Run: python -m unittest test_bench, with MYOASSIST set."""
+"""The simulated sensors and the estimate of the reactive controller against MuJoCo itself. Run: python -m unittest test_bench, with MYOASSIST set."""
 
 import unittest
 
+import mujoco
 import numpy as np
 
 from bench.exos import fitting, put_on
@@ -28,6 +29,29 @@ class Insole(unittest.TestCase):
         both = sum(readings(log, side)[2].sum(1) for side in SIDES)[1000:].mean()
         weight = 9.81 * walker.physics()[0].body_mass.sum()
         self.assertLess(abs(both / weight - 1), 0.15)
+
+
+class Imus(unittest.TestCase):
+    def test_feels_how_the_speed_really_changes(self):
+        # What it feels, without gravity, has to add up to the speed of the foot. The weak shin lets the ankle move fast.
+        walker = Walker(5, Device(), numbers=np.loadtxt(WALKERS / "level.txt"), shin=0.1, weak_from=1.0)
+        model, data = walker.physics()
+        bone, sensor = model.body("calcn_r").id, walker.imus["r"][0]
+        felt, speed = [], []
+
+        def look(foot, shank, insole, seconds):
+            turn, jacobian = data.xmat[bone].reshape(3, 3), np.zeros((3, model.nv))
+            mujoco.mj_jac(model, data, jacobian, None, data.xpos[bone] + turn @ sensor.place, bone)
+            felt.append((turn @ sensor.matrix.T @ foot[3:6] - [0, 0, 9.81]) * seconds)
+            speed.append(jacobian @ data.qvel)
+            return 0.0
+
+        walker.controllers = {"r": look}
+        walker.walk()
+        felt, speed = np.cumsum(felt, 0), np.array(speed)
+        # Over 0.4 s each, about as long as a swing.
+        errors = (felt[200:] - felt[:-200]) - (speed[200:] - speed[:-200])
+        self.assertLess(np.abs(errors[500:]).max(), 0.3)
 
 
 class Reactive(unittest.TestCase):

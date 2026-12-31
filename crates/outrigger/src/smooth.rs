@@ -16,7 +16,7 @@
 //!   With [`checking`](Smooth::checking), it also notices if the encoder or an IMU has slipped by 6°.
 //!
 //! With [`standing_on`](Smooth::standing_on), an error-state Kalman filter takes the tilt of the foot from the floor that its ball stands on, see [`tilt`](crate::tilt).
-//! The simpler filter of [`ankle`](crate::ankle) goes on beside it. If they are 10° apart, that one counts, and there is no trust.
+//! The simpler filter of [`ankle`](crate::ankle) goes on beside it. If they are 20° apart, there is no trust.
 //!
 //! With [`lifting`](Smooth::lifting), it also holds up the toes, as far as the foot is in the air, with the same trust. That torque is negative.
 //! With [`clearing`](Smooth::clearing), it lifts them higher for the next steps if they came too close to the floor. With
@@ -231,9 +231,11 @@ const COMPARES: f32 = 1.0;
 /// How far the encoder may be off from what both IMUs feel at the joint, in rad. That is 6°, and it begins to trust less from 4° on. In simulated walks with
 /// the errors of real sensors, it was up to 2.9°.
 const SLIPPED: f32 = 0.105;
-/// How far the two ways to know the [tilt of the foot](Smooth::standing_on) may be apart, in rad. That is 10°. The one that waits for calm moments was up to
-/// 5.4° off in simulated walks. If they are further apart, that one counts, and there is no trust.
-const ASTRAY: f32 = 0.175;
+/// How far the two ways to know the [tilt of the foot](Smooth::standing_on) may be apart, in rad. That is 20°, and it begins to trust less from 13° on. The one
+/// that waits for calm moments was up to 13° off in simulated walks with nothing broken, because hard steps push it.
+const ASTRAY: f32 = 0.35;
+/// A foot that swings turns a lot in a longer time than this, in s. If readings of its IMU are missing for so long, the filter of the tilt starts anew.
+const BRIDGES: f32 = 0.01;
 /// How steep the ground may seem, in rad.
 const STEEP: f32 = 0.35;
 /// For which share of the time the foot may seem to be on the floor while the leg swings, on average.
@@ -718,6 +720,9 @@ impl Smooth {
     }
 
     /// Takes the tilt of the foot from the floor that its ball stands on, if it [may](Self::standing_on).
+    ///
+    /// `ankle` waits for calm moments and needs no floor. It is where this starts, and it notices if this is far off: a wrong tilt makes a wrong map of the
+    /// floor, and that can keep the tilt wrong.
     fn stands_on(&mut self, ankle: Ankle, foot: &Imu<f32>, distance: Option<f32>) -> Ankle {
         let stands = distance
             .zip(self.zero)
@@ -727,14 +732,19 @@ impl Smooth {
         let Some((filter, _)) = &mut self.foot else {
             return ankle;
         };
-        self.tilted = filter.step(foot, stands, Elapsed::seconds(self.missed[2]));
+        let calm = ankle.angle + ankle.shank_tilt;
+        let [ankle_missed, _, missed] = self.missed;
         self.state.astray = 0.0;
+        // After a long gap, `ankle` has just started anew, too, and knows nothing better.
+        if filter.angle().is_none() || (missed > BRIDGES && ankle_missed <= LONGEST_GAP) {
+            filter.start(calm);
+            self.missed[2] = 0.0;
+        }
+        self.tilted = filter.step(foot, stands, Elapsed::seconds(self.missed[2]));
         if let Some(tilted) = &self.tilted {
             self.missed[2] = 0.0;
-            self.state.astray = wrap(tilted.angle - ankle.angle - ankle.shank_tilt).abs();
+            self.state.astray = wrap(tilted.angle - calm).abs();
         }
-        // A wrong tilt makes a wrong map of the floor, and that keeps the tilt wrong. The other way to know it needs no floor, so it ends this.
-        self.tilted = self.tilted.filter(|_| self.state.astray < ASTRAY);
         self.tilted.map_or(ankle, |tilted| Ankle {
             angle: tilted.angle - ankle.shank_tilt,
             ..ankle

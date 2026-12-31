@@ -274,13 +274,22 @@ fn finds_its_way_after_a_gap_in_time() {
             assert!(device.stand_square(SQUARE));
         }
         since += usize::from(lost);
-        // The ground is level all the time.
+        // The ground is level all the time. As long as nobody knows the tilt, it may look steep, but then there is no trust.
         let ground = device.smooth().ground();
-        assert!(ground.abs() < 0.2, "{ground} at {time}");
+        assert!(
+            ground.abs() < 0.2 || answer.trust < 0.1,
+            "{ground} at {time}"
+        );
         // Nobody knows how the foot is tilted until it is calm for the first time. It must not push by a wrong tilt.
         let tilt = f64::from(device.smooth().tilts().map_or(0.0, |tilts| tilts[0]));
         if since > 50 && (tilt - LEG.foot(at(time)).1).abs() > 0.2 {
             assert!(answer.trust < 0.5, "{} at {time}", answer.trust);
+        }
+        if since > 2000 {
+            assert!(
+                (tilt - LEG.foot(at(time)).1).abs() < 0.03,
+                "{tilt} at {time}"
+            );
         }
         if since > 3000 {
             assert!(answer.trust > 0.9, "{} at {time}", answer.trust);
@@ -431,8 +440,10 @@ fn knows_the_tilt_again_after_bad_readings_of_the_foot() {
                     }
                 }
             });
+            // Without a gyroscope for that long, nobody knows how far it turned.
+            let most = if all && missing > 0.1 { 2.0 } else { 0.6 };
             assert!(
-                floor < 0.6 && calm < 1.5,
+                floor < most && calm < 1.5,
                 "{floor}° and {calm}° after {missing} s, {all}"
             );
         }
@@ -440,38 +451,62 @@ fn knows_the_tilt_again_after_bad_readings_of_the_foot() {
 }
 
 #[test]
-fn lets_go_while_the_two_ways_to_know_the_tilt_contradict_each_other() {
+fn trusts_less_in_a_bus_that_brakes() {
+    // The accelerometer cannot tell that from a tilt of 19°, but the gyroscope and the floor say that nothing turned.
     let (mut device, mut dice) = (seeing(), Dice(9));
     let (mut before, mut least, mut late) = (1.0_f32, 1.0_f32, 1.0_f32);
-    for i in 0..8000 {
-        let time = f64::from(i) * DT;
-        let (mut imus, encoder) = senses(time, &mut dice);
-        // The accelerometer fails until the middle of a swing. Then the filter starts anew from what it feels there, which is not gravity.
-        let fails = (3300..3500).contains(&i);
-        if fails {
-            imus[0].accel.x = f32::NAN;
+    for i in 0..13_000 {
+        let (mut imus, encoder) = senses(0.0, &mut dice);
+        if (5000..6000).contains(&i) {
+            for imu in &mut imus {
+                imu.accel.x -= 3.3;
+            }
         }
         let step = Elapsed::seconds(DT as f32);
         let trust = device.step(&imus, encoder, Some(1.0), step).unwrap().trust;
-        if i as usize > LATE && (i as usize).is_multiple_of(EVERY) {
-            device.see(&picture(time - LATE as f64 * DT, &mut dice), LATE);
+        if i > LATE && i % EVERY == 0 {
+            device.see(&picture(0.0, &mut dice), LATE);
         }
         if i == 500 {
             assert!(device.stand_square(SQUARE));
         }
         match i {
-            2500..3500 => before = before.min(trust),
-            3500..4000 => least = least.min(trust),
-            7000.. => late = late.min(trust),
+            4000..5000 => before = before.min(trust),
+            5000..6500 => least = least.min(trust),
+            11_000.. => late = late.min(trust),
             _ => {}
-        }
-        if i > 3500 {
-            let error = f64::from(device.smooth().tilts().unwrap()[0]) - LEG.foot(at(time)).1;
-            assert!(error.abs() < 0.2, "{error} at {time}");
         }
     }
     assert!(
-        before > 0.9 && least < 0.1 && late > 0.9,
+        before > 0.9 && least < 0.8 && late > 0.9,
         "{before}, {least}, {late}"
     );
+}
+
+#[test]
+fn an_accelerometer_that_fails_in_a_swing_does_not_confuse_the_tilt() {
+    // The gyroscope goes on, so nothing is lost but how fast the foot flies.
+    for from in 0..8 {
+        let (mut device, mut dice) = (seeing(), Dice(9));
+        let start = 3300 + 25 * from;
+        for i in 0..4500 {
+            let time = f64::from(i) * DT;
+            let (mut imus, encoder) = senses(time, &mut dice);
+            if (start..start + 150).contains(&i) {
+                imus[0].accel.x = f32::NAN;
+            }
+            let step = Elapsed::seconds(DT as f32);
+            device.step(&imus, encoder, Some(1.0), step).unwrap();
+            if i as usize > LATE && (i as usize).is_multiple_of(EVERY) {
+                device.see(&picture(time - LATE as f64 * DT, &mut dice), LATE);
+            }
+            if i == 500 {
+                assert!(device.stand_square(SQUARE));
+            }
+            if i > start {
+                let error = f64::from(device.smooth().tilts().unwrap()[0]) - LEG.foot(at(time)).1;
+                assert!(error.abs() < 0.05, "{error} at {time}, from {start}");
+            }
+        }
+    }
 }

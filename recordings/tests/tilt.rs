@@ -338,3 +338,24 @@ fn the_less_surely_the_ball_stands_the_less_it_counts() {
     assert!(errors.is_sorted(), "{errors:?}°");
     assert!(errors[2] > 1.3 * errors[0], "{errors:?}°");
 }
+
+#[test]
+fn a_foot_that_slides_over_the_floor_does_not_look_tilted() {
+    let (mut tilt, mut dice) = (FootTilt::new(&hinge(&NONE), ARM), Dice(5));
+    let (mut worst, mut last) = (0.0_f64, 0.0_f64);
+    for i in 0..4000 {
+        let time = f64::from(i) / RATE;
+        // It stands for 0.2 s, slides 0.6 m forward within 1 s, and stands again. All of it flat on the floor, so the ball seems to stand.
+        let s = (time - 0.2).clamp(0.0, 1.0);
+        let push = 0.6 * (60.0 * s - 180.0 * s * s + 120.0 * s * s * s);
+        let imu = Imu {
+            gyro: Vector3::zeros().map(|x: f64| (x + 0.002 * dice.noise()) as f32),
+            accel: Vector3::new(push, 0.0, 9.80665).map(|x| (x + 0.03 * dice.noise()) as f32),
+        };
+        let now = tilt.step(&imu, 1.0, TICK).unwrap();
+        last = f64::from(now.angle).to_degrees().abs();
+        worst = worst.max(last);
+    }
+    // Without a doubt about the ball, that is 11°.
+    assert!(worst < 6.0 && last < 0.5, "{worst}°, at last {last}°");
+}
