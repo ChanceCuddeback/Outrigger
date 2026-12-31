@@ -1050,6 +1050,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "outrigger-ankle"
+version = "0.1.0"
+dependencies = [
+ "outrigger",
+ "trimline",
+]
+
+[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1367,6 +1375,7 @@ name = "recordings"
 version = "0.1.0"
 dependencies = [
  "outrigger",
+ "outrigger-ankle",
  "skeg-lab-optimal",
  "thiserror 2.0.27",
  "trimline",

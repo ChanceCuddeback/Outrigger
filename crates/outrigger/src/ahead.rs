@@ -71,6 +71,8 @@ pub struct Ahead {
     lean: f32,
     floor: f32,
     rise: f32,
+    /// What the lidar on the other leg sees, in m.
+    told: f32,
 }
 
 impl Ahead {
@@ -84,6 +86,7 @@ impl Ahead {
             lean: 0.0,
             floor: 0.0,
             rise: 0.0,
+            told: 0.0,
         }
     }
 
@@ -103,7 +106,7 @@ impl Ahead {
     #[must_use]
     pub fn raise(&self) -> f32 {
         let [from, to] = self.look.counts;
-        let share = ((self.rise - from) / (to - from)).clamp(0.0, 1.0);
+        let share = ((self.rise.max(self.told) - from) / (to - from)).clamp(0.0, 1.0);
         let raise = self.look.raise * share * share * (3.0 - 2.0 * share);
         if raise.is_finite() { raise } else { 0.0 }
     }
@@ -116,8 +119,15 @@ impl Ahead {
         (self.floor, self.rise) = (0.0, 0.0);
     }
 
+    /// Hears the [`rise`](Self::rise) of the other leg, in m. In front of the first stair, the foot that stands is one step nearer to it than the one that has to
+    /// get over it next, so its lidar sees it earlier. A number that makes no sense counts as no step.
+    pub fn hear(&mut self, rise: f32) {
+        self.told = if rise.is_finite() { rise } else { 0.0 };
+    }
+
     /// Forgets the steps that it has seen, but not how the lidar sits. After a gap in time, nobody knows where the foot is.
     pub const fn forget(&mut self) {
+        self.told = 0.0;
         self.rise = 0.0;
     }
 

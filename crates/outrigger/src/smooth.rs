@@ -373,7 +373,12 @@ impl Smooth {
         self.ahead.see(points, old);
     }
 
-    /// The highest step up that the lidar has seen lately, in m.
+    /// Hears what step the lidar on the other leg [sees](Self::rise), in m. Tell it in every moment, like how firmly the foot holds.
+    pub fn hear(&mut self, rise: f32) {
+        self.ahead.hear(rise);
+    }
+
+    /// The highest step up that the lidar has seen lately, in m. The other device needs that, too, see [`hear`](Self::hear).
     #[must_use]
     pub const fn rise(&self) -> f32 {
         self.ahead.rise()
@@ -400,6 +405,12 @@ impl Smooth {
     #[must_use]
     pub fn turning(&self) -> Option<[f32; 2]> {
         self.ankle.turning()
+    }
+
+    /// How much higher than neutral the toes should go because of a step ahead, in rad, with full trust.
+    #[must_use]
+    pub fn raise(&self) -> f32 {
+        self.ahead.raise()
     }
 
     /// How much higher than neutral it holds the toes now, in rad, because they came too low.

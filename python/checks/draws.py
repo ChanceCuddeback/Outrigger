@@ -12,7 +12,7 @@ from course.drop import WEAK
 from course.exos import LOOK, NEED, NEUTRAL, NEUTRAL_WITH_LIDAR, SHARE, SNUG, lift_for, smooth
 from course.lidar import Lidar, wear
 from course.people import PEOPLE, TESTED
-from course.person import SIDES, Exo
+from course.person import PLATE_IMU, SIDES, Exo
 from course.terrain import COURSES
 from course.walk import Run, Sensors
 
@@ -67,7 +67,7 @@ def with_lidar(weak):
     return {"need": [*NEED[:2], float(weak)], "look": LOOK, "lidar": Lidar(), "sees": True}
 
 
-def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, need=None, square=0.0, look=None, lidar=None, sees=False):
+def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, need=None, square=0.0, look=None, lidar=None, sees=False, tells=True):
     """The walk of a draw, and its devices. `known` is `fit` of the person.
 
     With `sees`, the lidar takes the place of the distance sensor, see `with_lidar`. Without it, the distance sensor is what the lidar gets compared to.
@@ -95,7 +95,7 @@ def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, n
         return foot, shank, encoder, distance and max(distance + value("moved") * (time > 2.5), 0.001)
 
     # The distance sensor sits beside the ball, wherever that is. Somebody typed in another place.
-    run.controllers, devices = smooth(settings, [body.heel, body.ball + value("ball"), body.ankle], hinges, run.distances, harm, lift if lifts else None, clearance, need, square, look, [0.09, 0.05 - body.ankle, LOOK[4]] if sees else None)
+    run.controllers, devices = smooth(settings, [body.heel, body.ball + value("ball"), body.ankle], hinges, run.distances, harm, lift if lifts else None, clearance, need, square, look, [PLATE_IMU[0], PLATE_IMU[2], lidar.begins] if sees else None, tells)
     if lidar and sees:
         # What the errors of the distance sensor are for a lidar: it slips by up to 2°, and comes later by up to 20 ms.
         lidar = dataclasses.replace(

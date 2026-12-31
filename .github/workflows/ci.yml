@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --target thumbv7em-none-eabihf && rustup default stable
-      - run: cargo build --locked --release -p outrigger --target thumbv7em-none-eabihf
+      - run: cargo build --locked --release -p outrigger -p outrigger-ankle --target thumbv7em-none-eabihf
 
   tools:
     name: tools

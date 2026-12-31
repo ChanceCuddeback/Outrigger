@@ -594,3 +594,41 @@ them. The distance sensor stays as the yardstick.
 MyoAssist begins in the middle of a step. The sensors used to jump there from standing, and the map could not know where the foot went. Now they see one second in which the body moves
 smoothly into that pose, and the motors begin softly within 1.7 s, for both sensors alike. MyoAssist itself was not changed. So the numbers for MyoAssist in the sections above
 differ a little from these.
+
+### The lidar on the side, looking down
+
+December 30, 2026. **The lidar now sits outside of the bar, 28 cm above the axis of the actuator, and looks 55° down.** The IMUs sit on the bar and on the plate, not on the leg.
+[`crates/ankle`](../crates/ankle) says where everything is, and the simulation takes it from there. `FRONT` in `course/lidar.py` is the mount from before. The sections above
+used that one, with the IMUs on the leg.
+
+**Straight down is best for the gap, and useless for the first stair.** 21 recorded walks played back, and drop foot on stairs up with foot, slack and friction at their
+limits (people 3 to 5, 12 walks each):
+
+| Mount | Gap below the foot in the air is off by | Falls on stairs up |
+| --- | --- | --- |
+| In front, 45° down | 27 mm | 0 of 12 |
+| Side, 28 cm up, 90° down | 6 to 8 mm | 12 of 12 |
+| Side, 28 cm up, 70° down | | 12 of 12 |
+| **Side, 28 cm up, 55° down** | **14 to 16 mm** | **0 of 12** |
+| Side, 20 cm up, 55° down | | 12 of 12 |
+| Side, 20 cm up, 45° down | | 0 of 12 |
+
+- The gap of the front mount was 45 mm before `floor` was tuned again. Straight down was measured before that.
+- **Each leg tells the other one which step it sees.** From the side, the first stair is often in view of one lidar only.
+
+People 0 to 2, who were not used to choose anything:
+
+| Drop foot | Falls, front | Falls, side | Shape of the push | Size of the push |
+| --- | --- | --- | --- | --- |
+| Stairs up, errors at their limits | 0 of 12 | 0 of 12 | 0.96 → 0.96 | 0.90 → 0.90 |
+| Stairs up, errors drawn by chance | 0 of 48 | 0 of 48 | 0.95 → 0.95 | 0.94 → 0.94 |
+| All grounds, errors drawn by chance | 1 of 42 | 0 of 42 | 0.89 → 0.90 | 0.85 → 0.85 |
+
+So the side is as good as the front here, and not better. It is worth it for what is not simulated: no trouser leg and no foot in view. Healthy people walked on level ground, down
+stairs and over logs with it, and none of 9 fell.
+
+**What this cannot show:**
+
+- **The floor beside the foot is not the floor below it.** Here both are the same. On a curb that runs along the way, or with the foot on an edge, they differ.
+- **The leg only moves in a plane.** A leg that leans sideways moves the lidar's view.
+- **Both IMUs and the encoder are on the device.** They cannot tell how far the leg moves in the cuff.

@@ -4,7 +4,7 @@ import numpy as np
 from outrigger_python import Exo as Timed
 from outrigger_python import Fitting, Reactive, Rolling, Smooth
 
-from course.person import CELLS, SIDES
+from course.person import CELLS, DEVICE, PLATE_IMU, SIDES
 from course.walk import DT, PARTS, STAND, Run, column
 
 # N·m, N·m, s, N·m/s: the first two are those of the CubeMars AK80-8. A slower motor comes too late: with 500 N·m/s, the push looks less like
@@ -12,7 +12,6 @@ from course.walk import DT, PARTS, STAND, Run, column
 LIMITS = [25.0, 10.0, 20.0, 1500.0]
 CUTOFF = 40.0  # Hz, as in the reactive controller
 SHARE = 0.15
-IMU = (0.09, 0.05)  # m, how far the IMU on the foot is in front of the ankle and above the sole, see `person.py`
 SNUG = 1.5  # N·m, twice the friction of the motor
 
 
@@ -93,7 +92,7 @@ def rolling(settings, sole, hinges, harm=None, distances=None):
 def rolling_for(run, fit, share=SHARE, harm=None, sees=False):
     """The same for a person of `course`. The shape of the foot is known here, but where the ball is gets learned from a wrong start."""
     body = run.body
-    sole = [body.heel, 0.8 * body.ball, 0.8 * body.ball, body.ankle, IMU[0], IMU[1] - body.ankle, body.ball]
+    sole = [body.heel, 0.8 * body.ball, 0.8 * body.ball, body.ankle, PLATE_IMU[0], PLATE_IMU[2], body.ball]
     settings = [run.weight, 0.53 * body.height, share, SNUG]
     return rolling(settings, sole, {side: fit[side][0] for side in SIDES}, harm, run.distances if sees else None)
 
@@ -104,14 +103,14 @@ CLEARANCE = [0.03, 0.5, 5.0]
 # The mean angle of the ankle in rad while the leg swings, from which on it takes all of the lift, and none: 12° and 4° down. Healthy people were at 0° or
 # more, but for 11° down once on stairs down, and people with drop foot at 20 to 30° down.
 # Nobody is thought to need it at first. For somebody with drop foot, take 1 as the last number.
-NEED = [-0.21, -0.07, 0.0]
+NEED = DEVICE["need"]
 # With a lidar on the shank: how much higher the toes go before a step up in rad, from which height on it counts and from which in full in m, how long it
 # keeps that in s, and where it begins to look in m in front of the ankle. The 34° were chosen on the people that are not in the tests. With 20°, a
 # weak lift did not get the toes over the first stair.
-LOOK = [0.6, 0.02, 0.05, 1.5, 0.12]
+LOOK = DEVICE["look"]
 
 
-def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=None, need=None, square=0.0, look=None, sight=None):
+def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=None, need=None, square=0.0, look=None, sight=None, tells=True):
     """One device without states for each leg. They tell each other how much their foot is on the floor. See `Smooth`.
 
     `distances` has the last reading of the distance sensor of each side. `harm` may change the readings, and gets the distance as the last one.
@@ -129,6 +128,7 @@ def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=No
             distance = distances[side]
             if harm:
                 foot, shank, encoder, distance = harm(side, count[0] * seconds, foot, shank, encoder, distance)
+            device.hear(other.rise if tells else 0.0)
             torque = device.step(foot, shank, encoder, seconds, other.hold if count[0] > 1 else 1.0, distance)
             if count[0] == round(1.6 / seconds):
                 device.stand() if square is None else device.stand_square(square)
@@ -142,7 +142,7 @@ def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=No
 # How far up the toes are held, in rad from a right angle on. Without a lidar, that has to do for stairs, too: 24°. People still fall going up stairs if the
 # lift is as weak as the errors allow. 34° would prevent that, but then the toes slap down on stairs down. With a lidar, 10° do, because it adds more
 # before a step up. All were chosen on the people that are not in the tests.
-NEUTRAL, NEUTRAL_WITH_LIDAR = 0.42, 0.175
+NEUTRAL, NEUTRAL_WITH_LIDAR = 0.42, DEVICE["neutral"]
 
 
 def lift_for(run, share=1.0, neutral=NEUTRAL, returns=0.15, most=12.0):

@@ -173,7 +173,7 @@ def put_on(walker, fits, kind, amount):
         heel, ball, _, height = SOLE
         settings, place = [walker.weight(), 0.53 * HEIGHT, amount, course.SNUG], walker.imus["r"][0].place
         hinges, need = {side: fits[side][0] for side in SIDES}, [*course.NEED[:2], float(walker.shin < 1)]
-        sight = [place[0] - ANKLE, place[1] - LIFT, course.LOOK[4]]
+        sight = [place[0] - ANKLE, place[1] - LIFT, Lidar().begins]
         lift = lift_for(walker, neutral=course.NEUTRAL_WITH_LIDAR)
         both, walker.devices = course.smooth(settings, [heel, ball, height], hinges, walker.distances, lift=lift, need=need, look=course.LOOK, sight=sight)
         start_standing(walker, wear(walker, both))

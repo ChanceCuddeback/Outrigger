@@ -198,6 +198,8 @@ fn wearer() -> Wearer {
                 seconds: STEP,
             }
         }),
+        foot: [1.5, 0.05, -0.03, 0.01],
+        view: Vec::new(),
     }
 }
 
@@ -460,7 +462,7 @@ fn settings_without_sense_never_push() {
     let (fit, wearer) = (fit(), wearer());
     let bad = Wearer {
         kg: f64::NAN,
-        ..wearer
+        ..wearer.clone()
     };
     let odd: [Box<dyn Exo>; 9] = [
         Box::new(Off),

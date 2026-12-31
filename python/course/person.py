@@ -10,6 +10,7 @@ import dataclasses
 
 import mujoco
 import numpy as np
+from outrigger_python import device
 
 GRAVITY = 9.81
 SIDES = "rl"
@@ -63,6 +64,19 @@ class Exo:
     delay: float = 0.004  # s from a reading until the motor pushes
 
 
+# Where everything sits on the device, see `crates/ankle`. Here in m from the middle of the ankle: forward, outward and up.
+DEVICE = device()
+
+
+def from_ankle(name):
+    forward, outward, up = DEVICE[name]
+    return forward, outward + DEVICE["outside"], up
+
+
+# One IMU is on the footplate, and one high on the bar to the cuff. Both have the axes of the device: x forward, y left, z up.
+PLATE_IMU, BAR_IMU = from_ankle("plate_imu"), from_ankle("bar_imu")
+
+
 def model(body, exo, terrain):
     """`terrain` is a list of geoms in MuJoCo's XML."""
     m, h = body.mass, body.height
@@ -85,14 +99,14 @@ def model(body, exo, terrain):
             <joint name="knee_{side}" axis="0 1 0" armature="0.01" limited="true" range="0.02 2.6" solreflimit="0.01 1"/>
             <inertial pos="0 0 {-0.433 * body.shank}" mass="{0.0465 * m}" diaginertia="{0.0465 * m * (0.302 * body.shank) ** 2} {0.0465 * m * (0.302 * body.shank) ** 2} 0.01"/>
             <geom type="capsule" size="0.042" fromto="0 0 0 0 0 {-body.shank + 0.03}" class="look" rgba="{color}"/>
-            <site name="shank_{side}" pos="0.05 0 {-0.55 * body.shank}" euler="0.4 -0.7 0.2"/>
             <body name="foot_{side}" pos="0 0 {-body.shank}">
               <joint name="ankle_{side}" axis="0 -1 0" armature="0.005" damping="0.5"/>
               <inertial pos="{0.03 * h} 0 {-0.5 * body.ankle}" mass="{0.0145 * m + exo.plate}" diaginertia="0.003 0.006 0.006"/>
               <geom type="box" size="{(body.ball - body.heel) / 2 + 0.02} 0.035 0.02" pos="{(body.ball + body.heel) / 2} 0 {0.026 - body.ankle}" class="look" rgba="0.25 0.27 0.3 1"/>
               {balls}
-              <site name="foot_{side}" pos="0.09 0 {0.05 - body.ankle}" euler="-0.5 0.3 1.0"/>
+              <site name="foot_{side}" pos="{PLATE_IMU[0]} {np.sign(y) * PLATE_IMU[1]} {PLATE_IMU[2]}"/>
               <body name="frame_{side}">
+                <site name="shank_{side}" pos="{BAR_IMU[0]} {np.sign(y) * BAR_IMU[1]} {BAR_IMU[2]}"/>
                 <joint name="motor_{side}" axis="0 -1 0" armature="{exo.rotor}" frictionloss="{exo.drag}"/>
                 <inertial pos="-0.01 0 {(exo.cuff * 0.3 + exo.motor * 0.04) / (exo.cuff + exo.motor)}" mass="{exo.cuff + exo.motor}" diaginertia="0.012 0.012 0.002"/>
                 <geom type="cylinder" size="0.045 0.02" euler="1.5708 0 0" pos="0 {np.sign(y) * 0.06} 0" class="look" rgba="{blue}"/>

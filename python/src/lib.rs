@@ -553,6 +553,11 @@ impl Smooth {
         }
     }
 
+    /// Hears what step the lidar on the other leg sees, in m, which is its `rise`.
+    fn hear(&mut self, rise: f32) {
+        self.device.smooth_mut().hear(rise);
+    }
+
     /// The highest step up that the lidar has seen lately, in m.
     #[getter]
     fn rise(&self) -> f32 {
@@ -994,6 +999,35 @@ impl Prefer {
     }
 }
 
+/// Where the sensors of the ankle device sit, see `outrigger_ankle`. For each one its place in m from the axis of the actuator: forward, outward and up. For the
+/// lidar also how far its middle looks down in rad, what it sees along and across the way of walking in rad, and which part of that across is clear.
+#[pyfunction]
+fn device(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
+    use outrigger_ankle::{BAR_IMU, CLEAR, HEIGHT, LIDAR, OUTSIDE, PLATE_IMU, VIEW};
+    let all = pyo3::types::PyDict::new(py);
+    all.set_item("outside", OUTSIDE)?;
+    all.set_item("height", HEIGHT)?;
+    all.set_item("plate_imu", PLATE_IMU.place)?;
+    all.set_item("bar_imu", BAR_IMU.place)?;
+    all.set_item("lidar", LIDAR.place)?;
+    all.set_item("down", LIDAR.turn[1])?;
+    all.set_item("view", VIEW)?;
+    all.set_item("clear", CLEAR)?;
+    all.set_item("begins", outrigger_ankle::foot(0.0).from)?;
+    let (look, need) = (outrigger_ankle::LOOK, outrigger_ankle::NEED);
+    let [from, to] = look.counts;
+    all.set_item("look", [look.raise, from, to, look.keeps, look.from])?;
+    all.set_item("need", [need.hangs, need.fine, need.starts])?;
+    all.set_item("neutral", outrigger_ankle::NEUTRAL)?;
+    Ok(all)
+}
+
+/// Where one zone of that lidar has hit something, see `outrigger_ankle::point`.
+#[pyfunction]
+fn point(along: f32, across: f32, far: f32) -> Option<[f32; 2]> {
+    outrigger_ankle::point(along, across, far)
+}
+
 #[pymodule]
 fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Fitting>()?;
@@ -1005,5 +1039,7 @@ fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Prefer>()?;
     module.add_class::<Feel>()?;
     module.add_class::<Fit>()?;
+    module.add_function(wrap_pyfunction!(device, module)?)?;
+    module.add_function(wrap_pyfunction!(point, module)?)?;
     module.add_function(wrap_pyfunction!(corrections, module)?)
 }

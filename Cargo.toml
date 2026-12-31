@@ -11,6 +11,7 @@ repository = "https://github.com/ChanceCuddeback/outrigger"
 
 [workspace.dependencies]
 outrigger = { path = "crates/outrigger" }
+outrigger-ankle = { path = "crates/ankle" }
 # Skeg comes from there, as `trimline::skeg`, so that both always fit.
 # Only for training on a computer. Newer than the Skeg of Trimline, which does not have it yet.
 skeg-lab-optimal = { git = "https://github.com/ChanceCuddeback/Skeg", rev = "f1dd7b72514ce2b42786483e5ff99a04515da982" }

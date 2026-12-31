@@ -19,7 +19,7 @@ use crate::look::{Look, Looking};
 use crate::muscle::{Fiber, Shape, Tendon, Traits, pullers, reach};
 use crate::nerves::{Lines, Nerves};
 use crate::reflex::{Aim, Drive, Gains, LegSenses, Muscle, Reflexes, Senses};
-use crate::sensors::{Frame, Sensors};
+use crate::sensors::{Frame, Lidar, Sensors};
 use crate::stride::Meter;
 use crate::world::{Actuator, Blueprint, Body, Error, Joint, Sensor, World};
 use crate::{GRAVITY, PerSide, Side};
@@ -34,6 +34,8 @@ pub const TURN: f64 = 0.002;
 pub const STEP: f64 = 0.02;
 /// Averages of a [`Walk`] begin after this time, in s, because the first steps are not like the others.
 const SETTLED: f64 = 3.0;
+/// When [`Settings::drop_foot`] begins, in s. The first steps are not normal ones.
+pub const DROPS: f64 = 5.0;
 /// If the pelvis is lower than this above the ground, in m, the person fell.
 const FALLEN: f64 = 0.65;
 /// MyoAssist takes this for gravity when it turns forces into shares of the weight, in m/s². The physics has 9.81.
@@ -505,6 +507,9 @@ pub struct Settings {
     pub faster: f64,
     /// Where the noise of the sensors begins. The same number gives the same walk.
     pub seed: u64,
+    /// Drop foot on the right leg, from [`DROPS`] on: the muscle on the shin only gets this share of what the nerves send. The muscle itself stays strong,
+    /// as after a damaged nerve at the start.
+    pub drop_foot: Option<f64>,
 }
 
 /// What a leg did in one step of the physics.
@@ -728,6 +733,8 @@ pub struct Walker {
     sensors: Sensors,
     /// Torques in N·m that the controller already wants, but the motor does not have yet.
     waiting: PerSide<VecDeque<f64>>,
+    /// See [`Settings::drop_foot`].
+    drops: Option<f64>,
     strongest: f64,
     /// Whether each heel was on the floor.
     on_floor: PerSide<bool>,
@@ -893,6 +900,7 @@ impl Walker {
             meters: PerSide::new(|_| Meter::new(world.mass() * GRAVITY)),
             waiting: PerSide::new(|_| VecDeque::from(vec![0.0; late])),
             strongest: settings.device.strongest,
+            drops: settings.drop_foot,
             on_floor: PerSide::default(),
             ankle_height,
             mass: world.mass(),
@@ -955,6 +963,11 @@ impl Walker {
         self.cuffs[side].as_ref()
     }
 
+    /// What the nerves send to this muscle now, from 0 to 1.
+    pub fn excitement(&self, side: Side, muscle: Muscle) -> f64 {
+        self.excited[side][muscle as usize]
+    }
+
     /// The bones, the muscles and the floor.
     pub fn world(&self) -> &World {
         &self.world
@@ -973,6 +986,11 @@ impl Walker {
     /// The sensors.
     pub fn sensors(&self) -> &Sensors {
         &self.sensors
+    }
+
+    /// Puts the IMUs where they sit on the ankle device, and a lidar on it. See [`Sensors::sit_on_device`].
+    pub fn sit_on_device(&mut self, lidar: Lidar) {
+        self.sensors.sit_on_device(&self.world, lidar);
     }
 
     /// The sensors, to change how good they are or what ground they see.
@@ -1040,7 +1058,11 @@ impl Walker {
 
     /// What the nerves tell the muscles for the next 20 ms, from 0 to 1.
     fn excite(&mut self, drive: &Drive) {
-        self.excited = *drive;
+        let mut drive = *drive;
+        if let Some(share) = self.drops.filter(|_| self.world.time() >= DROPS) {
+            drive.right[Muscle::Ta as usize] *= share;
+        }
+        self.excited = drive;
         if self.fibers.is_some() {
             return;
         }
@@ -1233,6 +1255,9 @@ impl Walker {
         };
         for side in Side::BOTH {
             let wanted = exo.torque(side, &readings[side]);
+            if let Some(picture) = self.sensors.picture(side) {
+                exo.see(side, &picture.points, picture.old);
+            }
             if !wanted.is_finite() {
                 return Err(Error::Input(format!(
                     "the controller wants a torque of {wanted} N·m"

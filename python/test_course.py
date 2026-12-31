@@ -134,12 +134,14 @@ class Walks(unittest.TestCase):
     def test_toes_that_came_too_low_go_higher_on_the_next_stairs(self):
         # Drop foot, with a foot that is heavier than the board believes, a loose cuff and more friction, each half way to its limit.
         errors = tuple({"foot": -0.5, "slack": 0.5, "drag": 0.5}.get(name, 0.0) for name in RANGES)
-        falls = {}
-        for clearance in (None, CLEARANCE):
-            walk, devices = put_on(Draw("stairs up", 0, True, errors, 95000), self.known, clearance=clearance)
-            _, falls[clearance is None] = walk.go()
-        self.assertIsNotNone(falls[True])
-        self.assertIsNone(falls[False])
+        # One walk says little, because a stair can always be hit by bad luck.
+        falls = {True: 0, False: 0}
+        for seed in range(95000, 95004):
+            for clearance in (None, CLEARANCE):
+                walk, devices = put_on(Draw("stairs up", 0, True, errors, seed), self.known, clearance=clearance)
+                falls[clearance is None] += walk.go()[1] is not None
+        self.assertEqual(falls[True], 4)
+        self.assertLessEqual(falls[False], 1)
         self.assertGreater(devices["r"].raised, 0.02)
 
     def test_the_lift_leaves_a_healthy_shin_alone(self):

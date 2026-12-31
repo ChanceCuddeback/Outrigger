@@ -1,0 +1,17 @@
+[package]
+name = "outrigger-ankle"
+description = "Where everything sits on the ankle exoskeleton: the frame of the device, and the pose of every sensor in it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+publish = false
+
+[dependencies]
+outrigger.workspace = true
+trimline.workspace = true
+
+[lints]
+workspace = true

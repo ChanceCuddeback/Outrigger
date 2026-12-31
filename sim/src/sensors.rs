@@ -1,7 +1,8 @@
 //! What the sensors of an exoskeleton read on the simulated person, with their errors.
 //!
 //! Each leg has an IMU on the foot and one on the shank, an insole with eight force sensors, the encoder of the motor, and a distance sensor
-//! beside the ball of the foot.
+//! beside the ball of the foot. With [`Sensors::sit_on_device`], the IMUs sit where they do on the ankle device, and there is a small lidar on the
+//! outside of its bar. `outrigger-ankle` says where all of that is.
 //!
 //! # What is made up
 //!
@@ -10,6 +11,8 @@
 //! instead, see [`Sensors::frames`]. Then it turns with the frame, but how quickly the frame starts to turn is missing in its accelerometer.
 
 use mujoco_rs::prelude::MjtObjBase;
+
+use outrigger_ankle::{BAR_IMU, LIDAR, Mount, OUTSIDE, PLATE_IMU, VIEW, point};
 
 use crate::{
     GRAVITY, PerSide, Side,
@@ -236,14 +239,14 @@ const LOOKS: f64 = 0.01;
 type Floor = Box<dyn Fn(f64) -> f64 + Send + Sync>;
 
 /// How far the ground is from `place` in a `direction`, in m. `None` if it is too far.
-fn ray(floor: &Floor, place: [f64; 3], direction: [f64; 3]) -> Option<f64> {
+fn ray(floor: &Floor, place: [f64; 3], direction: [f64; 3], farthest: f64) -> Option<f64> {
     // Thinner things than this can be missed, in m.
     let fine = 0.005;
     let above = |far: f64| place[2] + far * direction[2] > floor(place[0] + far * direction[0]);
     let mut near = 0.0;
     while above(near + fine) {
         near += fine;
-        if near >= FARTHEST {
+        if near >= farthest {
             return None;
         }
     }
@@ -279,10 +282,135 @@ impl Distance {
         // A foot that is nearly on its side sees no floor.
         let far = Some(up[2]).filter(|up| *up > 0.1).and_then(|upright| {
             floor.map_or(Some(place[2] / upright), |floor| {
-                ray(floor, place, up.map(|part| -part))
+                ray(floor, place, up.map(|part| -part), FARTHEST)
             })
         })?;
         (far < FARTHEST && luck >= self.missing).then(|| (far + noise).max(0.001))
+    }
+}
+
+/// The zones of the lidar along the way of walking and across it, like those of an ST VL53L9CX.
+const ZONES: [usize; 2] = [24, 20];
+
+/// A small lidar with many zones, on the outside of the bar. It sees the floor, and not the legs or the device.
+///
+/// What it does not have: zones that see two distances at once and mix them, light from the sun, and shiny floors.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lidar {
+    /// s between two pictures.
+    pub every: f64,
+    /// s from the light until the controller has the picture.
+    pub late: f64,
+    /// Standard deviation of each distance, in m.
+    pub noise: f64,
+    /// By which share all distances are off.
+    pub scale: f64,
+    /// Which share of the zones shows nothing, from 0 to 1.
+    pub missing: f64,
+    /// It sees nothing that is further away, in m.
+    pub farthest: f64,
+}
+
+impl Default for Lidar {
+    fn default() -> Self {
+        Self {
+            every: 1.0 / 30.0,
+            late: 0.034,
+            noise: 0.008,
+            scale: 0.0,
+            missing: 0.05,
+            farthest: 2.0,
+        }
+    }
+}
+
+/// A picture, as the controller gets it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Picture {
+    /// Forward and up from the axis of the actuator along the bar, in m.
+    pub points: Vec<[f32; 2]>,
+    /// So many steps of the physics ago the light came back.
+    pub old: usize,
+}
+
+/// The lidar on one leg.
+#[derive(Clone, Debug)]
+struct Eye {
+    lidar: Lidar,
+    /// s until the next picture.
+    until: f64,
+    /// Pictures that are on their way, and how many steps they have been.
+    coming: Vec<Picture>,
+}
+
+impl Eye {
+    /// One step. Gives a picture when it arrives.
+    fn look(
+        &mut self,
+        ankle: [f64; 3],
+        axes: &[[f64; 3]; 3],
+        floor: Option<&Floor>,
+        out: f64,
+        seconds: f64,
+        random: &mut Random,
+    ) -> Option<Picture> {
+        for picture in &mut self.coming {
+            picture.old += 1;
+        }
+        self.until -= seconds;
+        if self.until < 0.5 * seconds {
+            self.until += self.lidar.every;
+            self.coming.push(Picture {
+                points: self.see(ankle, axes, floor, out, random),
+                old: 0,
+            });
+        }
+        let late = (self.lidar.late / seconds).round() as usize;
+        let there = self.coming.first().is_some_and(|first| first.old >= late);
+        there.then(|| self.coming.remove(0))
+    }
+
+    /// `axes` are those of the bar in the room: forward, outward and up.
+    fn see(
+        &self,
+        ankle: [f64; 3],
+        axes: &[[f64; 3]; 3],
+        floor: Option<&Floor>,
+        out: f64,
+        random: &mut Random,
+    ) -> Vec<[f32; 2]> {
+        let room = |[x, y, z]: [f64; 3]| -> [f64; 3] {
+            std::array::from_fn(|i| axes[0][i] * x + axes[1][i] * y + axes[2][i] * z)
+        };
+        let [x, y, z] = LIDAR.place.map(f64::from);
+        let eye = room([x, y + out, z]);
+        let eye = std::array::from_fn(|i| ankle[i] + eye[i]);
+        let down = f64::from(LIDAR.turn[1]);
+        let zone = |i: usize, axis: usize| {
+            f64::from(VIEW[axis]) * ((i as f64 + 0.5) / ZONES[axis] as f64 - 0.5)
+        };
+        let mut points = Vec::new();
+        for along in (0..ZONES[0]).map(|i| zone(i, 0)) {
+            let (up, forward) = (along - down).sin_cos();
+            for across in (0..ZONES[1]).map(|i| zone(i, 1)) {
+                // Always both, so that all that comes later has the same errors, whatever it sees.
+                let (noise, luck) = (self.lidar.noise * random.normal(), random.uniform());
+                let (outward, flat) = across.sin_cos();
+                let way = room([flat * forward, outward, flat * up]);
+                let far = floor.map_or_else(
+                    || (way[2] < 0.0).then(|| -eye[2] / way[2]),
+                    |floor| ray(floor, eye, way, self.lidar.farthest),
+                );
+                let seen = far
+                    .filter(|far| *far < self.lidar.farthest && luck >= self.lidar.missing)
+                    .and_then(|far| {
+                        let read = far * (1.0 + self.lidar.scale) + noise;
+                        point(along as f32, across as f32, read as f32)
+                    });
+                points.extend(seen);
+            }
+        }
+        points
     }
 }
 
@@ -327,6 +455,9 @@ pub struct Sensors {
     saw: PerSide<Option<f64>>,
     /// How long it takes until they look again, in s.
     until: f64,
+    /// The lidars, and the pictures that have just arrived.
+    eyes: PerSide<Option<Eye>>,
+    pictures: PerSide<Option<Picture>>,
 }
 
 impl std::fmt::Debug for Sensors {
@@ -373,7 +504,69 @@ impl Sensors {
             said: PerSide::default(),
             saw: PerSide::default(),
             until: 0.0,
+            eyes: PerSide::default(),
+            pictures: PerSide::default(),
         })
+    }
+
+    /// Puts both IMUs where they sit on the ankle device, with its axes, and a lidar on the outside of its bar.
+    ///
+    /// The bar is the frame of the cuff. Without a cuff, it is as stiff as the shank. The ankle of this person is only 5 cm above the sole, and the
+    /// device is built for 8 cm. So the IMU on the plate sits a bit higher here.
+    pub fn sit_on_device(&mut self, world: &World, lidar: Lidar) {
+        let mut random = Random::new(self.random.0 ^ 0x11da);
+        for side in Side::BOTH {
+            let (leg, out) = (self.legs[side], OUTSIDE);
+            let place = |mount: Mount, bone: Body| {
+                let [x, y, z] = mount.place.map(f64::from);
+                let z = z.max(0.01 - SOLE[3]);
+                let (axes, origin, ankle) =
+                    (world.axes(bone), world.place(bone), world.anchor(leg.ankle));
+                let from = std::array::from_fn(|i| ankle[i] - origin[i]);
+                // Along the axes of the bone: forward, up, and to the right of the person.
+                let ankle: [f64; 3] =
+                    std::array::from_fn(|i| dot([axes[i], axes[3 + i], axes[6 + i]], from));
+                let right = (y + f64::from(out)) * side.rightward();
+                [ankle[0] + x, ankle[1] + z, ankle[2] + right]
+            };
+            // The axes of the sensor are those of the device: forward, to the left and up.
+            let turned = [std::f64::consts::FRAC_PI_2, 0.0, 0.0];
+            let [foot, shank] = &mut self.imus[side];
+            (foot.place, foot.turned) = (place(PLATE_IMU, leg.heel), turned);
+            (shank.place, shank.turned) = (place(BAR_IMU, leg.shank), turned);
+            let off = 0.01 * (2.0 * random.uniform() - 1.0);
+            self.eyes[side] = Some(Eye {
+                lidar: Lidar {
+                    scale: lidar.scale + off,
+                    ..lidar
+                },
+                until: random.uniform() * lidar.every,
+                coming: Vec::new(),
+            });
+        }
+    }
+
+    /// The picture of the lidar that has arrived with the last [`read`](Self::read), if there is one.
+    pub fn picture(&self, side: Side) -> Option<&Picture> {
+        self.pictures[side].as_ref()
+    }
+
+    /// What the lidar sees of a level floor while the person stands upright and still, without noise. Empty without a lidar.
+    pub fn sees_standing(&self) -> Vec<[f32; 2]> {
+        let Some(eye) = &self.eyes.right else {
+            return Vec::new();
+        };
+        let still = Eye {
+            lidar: Lidar {
+                noise: 0.0,
+                missing: 0.0,
+                scale: 0.0,
+                ..eye.lidar
+            },
+            ..eye.clone()
+        };
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        still.see([0.0, 0.0, SOLE[3]], &axes, None, 0.0, &mut Random::new(0))
     }
 
     /// Sensors without noise, offsets and wrong scales.
@@ -438,6 +631,21 @@ impl Sensors {
             self.until = (self.until + LOOKS).max(0.0);
         }
         self.until -= seconds;
+        self.pictures = PerSide::new(|side| {
+            let (eye, leg) = (self.eyes[side].as_mut()?, &legs[side]);
+            let (axes, axis) = (world.axes(leg.shank), world.axis(leg.ankle));
+            let lean = self.frames[side].map_or(0.0, |frame| frame.lean);
+            let bone = |i: usize| turned([axes[i], axes[3 + i], axes[6 + i]], axis, lean);
+            let outward = bone(2).map(|part| part * side.rightward());
+            eye.look(
+                world.anchor(leg.ankle),
+                &[bone(0), outward, bone(1)],
+                self.floor.as_ref(),
+                f64::from(OUTSIDE),
+                seconds,
+                &mut random,
+            )
+        });
         let readings = PerSide::new(|side| {
             let ([foot, shank], leg) = (&self.imus[side], &legs[side]);
             let leans = self.frames[side].map(|frame| {
@@ -493,7 +701,7 @@ impl Sensors {
 }
 
 /// A person who stands upright, with all joints where the model has them at first.
-fn upright(blueprint: &Blueprint) -> World {
+pub(crate) fn upright(blueprint: &Blueprint) -> World {
     let mut world = World::new(blueprint);
     world.refresh();
     world

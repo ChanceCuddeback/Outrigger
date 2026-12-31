@@ -41,28 +41,28 @@ const AROUND: i32 = 128;
 /// The last poses are kept for so many moments. With 500 per second, that is 0.25 s.
 const KEPT: usize = 128;
 /// So many points of the past count in one slice. More makes it slow to change, and fewer noisy.
-const COUNTS: f32 = 8.0;
+const COUNTS: f32 = 6.0;
 /// A point that is so far in front of the ankle, in m, counts half as much as one just below. An error of the tilt moves it up or down by more.
-const FAR: f32 = 0.15;
+const FAR: f32 = 0.12;
 /// If a picture and the map differ by more than this, in m, it counts as this much, so one wrong point does not do much. It may not be left out: then a
 /// foot that is lost would never be found.
-const DIFFERS: f32 = 0.3;
+const DIFFERS: f32 = 0.4;
 /// How much a picture corrects the height of the foot, and its speed, for each m that it is off.
-const CORRECTS: f32 = 0.6;
-const SPEEDS: f32 = 3.0;
+const CORRECTS: f32 = 0.4;
+const SPEEDS: f32 = 2.0;
 /// While the foot lies still, its speed goes to 0 within this time, in s.
 const STOPS: f32 = 0.01;
 /// While the ball stays, the speed follows within this time, in s, if the gap is much smaller than the second number, in m.
-const ROLLS: f32 = 0.09;
-const NEAR: f32 = 0.007;
+const ROLLS: f32 = 0.06;
+const NEAR: f32 = 0.018;
 /// The floor gives way below the foot within this time, in s, and the foot sinks to it if it stands, but slowly from a gap of the second one on, in m.
-const TOUCHES: f32 = 0.001;
-const STRAYS: f32 = 0.04;
+const TOUCHES: f32 = 0.002;
+const STRAYS: f32 = 0.03;
 /// So much slower it closes a larger gap.
-const SLOW: f32 = 0.05;
-/// The floor below the ball follows the map within this time, in s, if the ball is higher than the second one, in m. The lower, the slower.
-const FOLLOWS: f32 = 0.015;
-const AWAY: f32 = 0.09;
+const SLOW: f32 = 0.06;
+/// The floor below the ball follows the map within this time, in s, so it takes about 0.1 s after an edge, if the ball is higher than the second one, in m. The lower, the slower.
+const FOLLOWS: f32 = 0.045;
+const AWAY: f32 = 0.1;
 /// After a longer gap than this, in s, it starts anew.
 pub(crate) const LONGEST_GAP: f32 = 0.1;
 /// So far beyond where it begins to look, the floor has to be level while somebody stands, in m. The first pictures need some of that floor.
@@ -149,7 +149,7 @@ impl Floor {
         };
         self.at = self.foot.imu;
         self.under = Some(self.foot.ball[1]);
-        let far = slice(self.foot.from + LEVEL);
+        let far = slice(self.foot.from.max(0.0) + LEVEL);
         for number in -far..=far {
             self.map[index(number)] = Slice {
                 height: self.foot.ball[1],

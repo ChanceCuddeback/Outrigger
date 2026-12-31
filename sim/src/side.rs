@@ -22,6 +22,14 @@ impl Side {
         }
     }
 
+    /// 1 on the right and -1 on the left: what is outside of the right leg is to the right of the person.
+    pub const fn rightward(self) -> f64 {
+        match self {
+            Self::Right => 1.0,
+            Self::Left => -1.0,
+        }
+    }
+
     /// How names in the model end: `r` or `l`.
     pub const fn letter(self) -> char {
         match self {
