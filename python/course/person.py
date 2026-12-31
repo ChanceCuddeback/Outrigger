@@ -109,8 +109,8 @@ def model(body, exo, terrain):
                 <site name="shank_{side}" pos="{BAR_IMU[0]} {np.sign(y) * BAR_IMU[1]} {BAR_IMU[2]}"/>
                 <joint name="motor_{side}" axis="0 -1 0" armature="{exo.rotor}" frictionloss="{exo.drag}"/>
                 <inertial pos="-0.01 0 {(exo.cuff * 0.3 + exo.motor * 0.04) / (exo.cuff + exo.motor)}" mass="{exo.cuff + exo.motor}" diaginertia="0.012 0.012 0.002"/>
-                <geom type="cylinder" size="0.045 0.02" euler="1.5708 0 0" pos="0 {np.sign(y) * 0.06} 0" class="look" rgba="{blue}"/>
-                <geom type="capsule" size="0.012" fromto="0 {np.sign(y) * 0.06} 0.03 0 {np.sign(y) * 0.05} 0.3" class="look" rgba="{blue}"/>
+                <geom type="cylinder" size="0.049 0.022" euler="1.5708 0 0" pos="0 {np.sign(y) * DEVICE["outside"]} 0" class="look" rgba="{blue}"/>
+                <geom type="capsule" size="0.012" fromto="0 {np.sign(y) * 0.05} 0 0 {np.sign(y) * 0.05} 0.3" class="look" rgba="{blue}"/>
                 <geom type="box" size="0.055 0.05 0.03" pos="0 0 0.3" class="look" rgba="{blue}"/>
               </body>
             </body>

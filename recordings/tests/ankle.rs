@@ -2,8 +2,8 @@
 
 use outrigger::ankle::FindHinge;
 use outrigger_ankle::{
-    BAR_IMU, BAR_LOAD, CUFF_IMU, CUFF_KG, GAUGES, HEIGHT, LIDAR, Mount, PLATE_IMU, Part, Side,
-    VIEW, hinge, point, reach, upright,
+    BAR_IMU, BAR_LOAD, CUFF_IMU, CUFF_KG, HEIGHT, LIDAR, Mount, OUTSIDE, PLATE_IMU, Part, RANGES,
+    SENSOR, Side, VIEW, hinge, point, reach, shown, upright,
 };
 use recordings::made_up::Roller;
 use trimline::nalgebra::Vector3;
@@ -17,7 +17,7 @@ fn both_devices_are_built_alike_and_their_frames_are_right_handed() {
         assert_eq!((right.x, right.z), (left.x, left.z));
         // The right device has everything that is outside on its right, and y points to the left.
         assert_eq!(right.y, -left.y);
-        assert!(left.y >= 0.0);
+        assert!(left.y + OUTSIDE > 0.0);
         for side in BOTH {
             let axes = mount.turned(side).to_rotation_matrix();
             assert!((axes.matrix().determinant() - 1.0).abs() < 1e-5);
@@ -146,7 +146,7 @@ fn the_reach_over_a_step_is_that_of_a_drawing() {
 }
 
 #[test]
-fn the_gauges_carry_the_bar_and_the_cuff_wherever_that_is() {
+fn the_sensor_carries_the_bar_and_the_cuff_wherever_that_is() {
     for cuff in [0.25, 0.30, 0.36] {
         let load = upright(cuff).load;
         // Both parts on their own, turned around the axis of the actuator.
@@ -160,11 +160,28 @@ fn the_gauges_carry_the_bar_and_the_cuff_wherever_that_is() {
 }
 
 #[test]
+fn the_sensor_can_take_the_strongest_motor() {
+    // On paper: 25 N·m, a cuff as low as it goes, and the leg inside of the sensor.
+    let (torque, cuff) = (25.0, 0.27);
+    let (force, inside) = (torque / cuff, OUTSIDE + SENSOR.place[1]);
+    assert!(inside > 0.05 && inside < 0.06, "{inside}");
+    let wrench = [-force, 0.0, 0.0, 0.0, -torque, force * inside];
+    for (part, range) in wrench.iter().zip(RANGES) {
+        assert!(part.abs() < 0.9 * range, "{part} of {range}");
+    }
+    // Toes down is positive for the controller, and backward for the cuff.
+    let shown = shown(&wrench);
+    assert!((shown.torque - torque).abs() < 1e-5 && (shown.force - force).abs() < 1e-5);
+    assert!((shown.height().unwrap() - cuff).abs() < 1e-5);
+}
+
+#[test]
 fn everything_on_the_bar_has_its_place() {
-    // From below: the actuator with a radius of 5 cm, two gauges with room for the line between them, the IMU and the lidar.
-    let [low, high] = GAUGES;
+    // The IMU sits above the actuator with its radius of 5 cm, and the lidar above that.
     let (imu, lidar) = (BAR_IMU.place[2], LIDAR.place[2]);
-    assert!(low > 0.06 && high - low >= 0.08 && imu - high >= 0.03 && lidar - imu >= 0.02);
+    assert!(imu > 0.06 && lidar - imu >= 0.02);
+    // The lidar looks past the actuator, whose half is 22 mm thick, to the floor beside it.
+    assert!(LIDAR.place[1] > 0.022);
     // The IMU on the cuff moves with the leg, and not with the bar.
     assert_eq!(CUFF_IMU.part, Part::Cuff);
     assert_eq!(upright(0.3).imu, imu);

@@ -1,24 +1,30 @@
-//! The strain gauges on the bar, against statics and dynamics on paper.
+//! The sensor between actuator and bar, against statics and dynamics on paper.
 
 use outrigger::bar::{Bar, Give, Held, Load, Upright};
 
 const G: f32 = 9.81;
-const BARE: Load = Load {
-    kg: 0.0,
-    middle: 0.0,
-    turns: 0.0,
-};
-const UPRIGHT: Upright = Upright {
-    gauges: [0.07, 0.15],
+const BARE: Upright = Upright {
     imu: 0.19,
-    load: BARE,
+    load: Load {
+        kg: 0.0,
+        middle: 0.0,
+        turns: 0.0,
+    },
+};
+/// 0.5 kg with their middle 0.24 m up, and hard to turn.
+const HEAVY: Upright = Upright {
+    load: Load {
+        kg: 0.5,
+        middle: 0.24,
+        turns: 0.006,
+    },
+    ..BARE
+};
+const NOTHING: Held = Held {
+    torque: 0.0,
+    force: 0.0,
 };
 const DT: f32 = 0.002;
-
-/// How much a bar bends at both gauges, in N·m, if the leg pushes at some height with some N, and the cuff also turns it.
-fn bends(force: f32, height: f32, twist: f32) -> [f32; 2] {
-    UPRIGHT.gauges.map(|gauge| force * (height - gauge) + twist)
-}
 
 fn close(held: Held, torque: f32, force: f32) {
     assert!((held.torque - torque).abs() < 2e-4, "{held:?}");
@@ -26,68 +32,58 @@ fn close(held: Held, torque: f32, force: f32) {
 }
 
 #[test]
-fn the_torque_is_right_at_any_height_of_the_cuff() {
+fn torque_and_force_show_how_high_the_cuff_is() {
     for height in [0.25, 0.30, 0.38] {
         for force in [60.0, -20.0] {
-            let mut bar = Bar::new(UPRIGHT);
-            let held = bar.step(bends(force, height, 0.0), 0.0, 0.0, DT).unwrap();
+            let shown = Held {
+                torque: force * height,
+                force,
+            };
+            let held = Bar::new(BARE).step(shown, 0.0, 0.0, DT).unwrap();
             close(held, force * height, force);
             assert!((held.height().unwrap() - height).abs() < 1e-4);
         }
     }
-}
-
-#[test]
-fn a_cuff_that_also_turns_the_bar_does_not_confuse_the_torque() {
-    let mut bar = Bar::new(UPRIGHT);
-    let held = bar.step(bends(50.0, 0.3, 2.0), 0.0, 0.0, DT).unwrap();
-    close(held, 17.0, 50.0);
-}
-
-#[test]
-fn a_small_force_says_nothing_about_the_height() {
-    let mut bar = Bar::new(UPRIGHT);
-    let held = bar.step(bends(3.0, 0.3, 0.0), 0.0, 0.0, DT).unwrap();
+    let weak = Held {
+        torque: 0.9,
+        force: 3.0,
+    };
+    let held = Bar::new(BARE).step(weak, 0.0, 0.0, DT).unwrap();
     assert_eq!(held.height(), None);
 }
 
-/// 0.4 kg with their middle 0.3 m up, and hard to turn, on a bar that nobody touches.
-const HEAVY: Upright = Upright {
-    load: Load {
-        kg: 0.4,
-        middle: 0.3,
-        turns: 0.004,
-    },
-    ..UPRIGHT
-};
-
 #[test]
 fn it_does_not_take_the_weight_of_the_cuff_for_a_push() {
-    // The bar leans forward by 30° and is still. The cuff hangs forward, so the bar holds it back at each gauge: weight times lever.
+    // The bar leans forward by 30° and is still, and nobody touches it. It would fall forward, so the actuator pushes it backward.
     let lean = 30_f32.to_radians();
-    let bends = HEAVY
-        .gauges
-        .map(|gauge| 0.4 * G * lean.sin() * (0.3 - gauge));
+    let force = 0.5 * G * lean.sin();
+    let shown = Held {
+        torque: force * 0.24,
+        force,
+    };
     // What holds the IMU up pushes against gravity, and so partly backward along the bar.
     let push = -G * lean.sin();
-    let mut bar = Bar::new(HEAVY);
-    close(bar.step(bends, push, 0.0, DT).unwrap(), 0.0, 0.0);
+    close(
+        Bar::new(HEAVY).step(shown, push, 0.0, DT).unwrap(),
+        0.0,
+        0.0,
+    );
 }
 
 #[test]
 fn it_does_not_take_a_swing_for_a_push() {
-    // Around the axis, faster and faster forward: 80 rad/s². The bar is upright just now, and pushes all of that forward.
+    // Around the axis, faster and faster forward: 80 rad/s². The bar is upright just now, and the actuator makes all of that.
     let faster = 80.0;
-    let bends = HEAVY
-        .gauges
-        .map(|gauge| -faster * (0.4 * 0.3 * (0.3 - gauge) + 0.004));
-    let push = faster * 0.19;
+    let shown = Held {
+        torque: -faster * (0.5 * 0.24 * 0.24 + 0.006),
+        force: -faster * 0.5 * 0.24,
+    };
     let mut bar = Bar::new(HEAVY);
-    let mut held = None;
+    let mut held = NOTHING;
     for i in 0..50 {
-        held = bar.step(bends, push, faster * DT * i as f32, DT);
+        let rate = faster * DT * i as f32;
+        held = bar.step(shown, faster * 0.19, rate, DT).unwrap();
     }
-    let held = held.unwrap();
     assert!(
         held.torque.abs() < 0.01 && held.force.abs() < 0.05,
         "{held:?}"
@@ -95,42 +91,54 @@ fn it_does_not_take_a_swing_for_a_push() {
 }
 
 #[test]
-fn it_learns_the_zero_of_the_gauges_while_nobody_wears_it() {
-    // Leaning back a bit on a stand, with gauges that are off.
-    let (lean, off) = (-0.2_f32, [0.8, -0.5]);
-    let still: [f32; 2] =
-        std::array::from_fn(|i| off[i] + 0.4 * G * lean.sin() * (0.3 - HEAVY.gauges[i]));
+fn it_learns_the_zero_of_the_sensor_while_nobody_wears_it() {
+    // Leaning back a bit on a stand, with a sensor that is off.
+    let lean = -0.2_f32;
+    let (off, force) = ([0.8, -5.0], 0.5 * G * lean.sin());
     let mut bar = Bar::new(HEAVY);
     assert!(!bar.zero());
     for i in 0..500 {
         let shakes = if i % 2 == 0 { 0.05 } else { -0.05 };
-        bar.step(still.map(|bend| bend + shakes), -G * lean.sin(), 0.0, DT);
+        let shown = Held {
+            torque: off[0] + force * 0.24 + shakes,
+            force: off[1] + force - shakes,
+        };
+        bar.step(shown, -G * lean.sin(), 0.0, DT);
     }
     assert!(bar.zero());
     // Worn and upright.
-    let worn = bends(50.0, 0.3, 0.0);
-    let held = bar
-        .step([worn[0] + off[0], worn[1] + off[1]], 0.0, 0.0, DT)
-        .unwrap();
+    let shown = Held {
+        torque: 15.0 + off[0],
+        force: 50.0 + off[1],
+    };
+    let held = bar.step(shown, 0.0, 0.0, DT).unwrap();
     assert!((held.torque - 15.0).abs() < 0.02, "{held:?}");
+    assert!((held.force - 50.0).abs() < 0.02, "{held:?}");
 }
 
 #[test]
 fn nonsense_gives_nothing_and_leaves_no_trace() {
-    let good = bends(50.0, 0.3, 0.0);
+    let good = Held {
+        torque: 15.0,
+        force: 50.0,
+    };
     let (mut bar, mut other) = (Bar::new(HEAVY), Bar::new(HEAVY));
     for _ in 0..10 {
         bar.step(good, 1.0, 0.5, DT);
         other.step(good, 1.0, 0.5, DT);
     }
-    for (bends, push, rate, seconds) in [
-        ([f32::NAN, 1.0], 0.0, 0.0, DT),
+    let odd = Held {
+        torque: f32::NAN,
+        ..good
+    };
+    for (shown, push, rate, seconds) in [
+        (odd, 0.0, 0.0, DT),
         (good, f32::INFINITY, 0.0, DT),
         (good, 0.0, f32::NAN, DT),
         (good, 0.0, 0.0, 0.0),
         (good, 0.0, 0.0, f32::NAN),
     ] {
-        assert_eq!(bar.step(bends, push, rate, seconds), None);
+        assert_eq!(bar.step(shown, push, rate, seconds), None);
     }
     assert_eq!(bar.step(good, 1.0, 0.6, DT), other.step(good, 1.0, 0.6, DT));
 }

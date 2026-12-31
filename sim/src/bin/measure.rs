@@ -1,15 +1,15 @@
-//! How well the strain gauges on the bar and the IMU on the cuff measure what the device does to the leg.
+//! How well the sensor between actuator and bar and the IMU on the cuff measure what the device does to the leg.
 //!
 //! `cargo run --release --bin measure -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.15 --after 5 --ramp 5 --seconds 40`
 //!
 //! It takes the options of `walk`, and `--walks N` for how many walks with other errors. Height and friction are those of all walks together, where the errors
-//! of the gauges cancel out. With `--walks 1`, they are those of one device. The first 12 s are not graded: that walk shows how the cuff sits.
+//! of the sensors cancel out. With `--walks 1`, they are those of one device. The first 12 s are not graded: that walk shows how the cuff sits.
 
 use outrigger::{
     ankle::FindHinge,
     bar::{Bar, Give},
 };
-use outrigger_ankle::{CUFF, Side as Leg, hinge, upright};
+use outrigger_ankle::{CUFF, RANGES, Side as Leg, hinge, shown, upright};
 use outrigger_sim::{
     PerSide, Side,
     exo::{Exo, Readings, Seeing, Wearer},
@@ -37,11 +37,11 @@ const SMOOTH: f64 = 0.01;
 /// What gets noted of the right leg in each step: the readings, those on the bar, and what the controller wanted to reach the leg, in N·m.
 type Note = (Readings, OnBar, f64);
 
-/// The controller, whose motors start late. The gauges can correct what the motors do.
+/// The controller, whose motors start late. The sensor can correct what the motors do.
 struct Notes<'a> {
     device: &'a mut Option<Seeing>,
     share: f64,
-    /// By how many N·m the motor makes up for each N·m that is missing at the gauges.
+    /// By how many N·m the motor makes up for each N·m that is missing at the sensor.
     feeds: f64,
     /// The friction that the motor makes up for, in N·m.
     friction: f64,
@@ -84,8 +84,8 @@ impl Exo for Notes<'_> {
 /// The torque at the ankle, as the board works it out, in N·m.
 fn feel(bar: &mut Bar, readings: &Readings, on_bar: &OnBar) -> Option<f64> {
     let [_, turns, _, push, ..] = readings.shank.map(|part| part as f32);
-    let bends = on_bar.bends.map(|bend| bend as f32);
-    bar.step(bends, push, turns, TURN as f32)
+    let shown = shown(&on_bar.wrench.map(|part| part as f32));
+    bar.step(shown, push, turns, TURN as f32)
         .map(|held| f64::from(held.torque))
 }
 
@@ -145,12 +145,14 @@ struct Found {
     model: Errors,
     /// The same, but it takes the friction for a third less than it is.
     worse: Errors,
-    gauges: Errors,
+    sensor: Errors,
     lean: Errors,
     /// What the leg gets, compared with what the controller wanted.
     gets: Errors,
     heights: Vec<f64>,
-    /// Sums to find friction and rotor from the gauges: how the rate goes, how fast it grows, and what the gauges show on top of the motor.
+    /// Which share of its range each axis of the sensor uses.
+    loads: [Vec<f64>; 6],
+    /// Sums to find friction and rotor from the sensor: how the rate goes, how fast it grows, and what the sensor show on top of the motor.
     sums: [f64; 5],
     /// How far the leg moves in the cuff in each second, in °: in truth, and by the IMUs.
     moves: Vec<[f64; 2]>,
@@ -224,16 +226,16 @@ fn walk(
         let (row, counts) = (&rows[i - 1], i > begins);
         let truth = row.helped;
         let [_, turns, _, push, ..] = readings.shank.map(|part| part as f32);
-        let bends = on_bar.bends.map(|bend| bend as f32);
-        let held = bar.step(bends, push, turns, TURN as f32);
+        let shown = shown(&on_bar.wrench.map(|part| part as f32));
+        let held = bar.step(shown, push, turns, TURN as f32);
         if let Some(held) = held {
-            found.gauges.add(f64::from(held.torque), truth, counts);
+            found.sensor.add(f64::from(held.torque), truth, counts);
             found
                 .heights
                 .extend(held.height().filter(|_| counts).map(f64::from));
         }
         let held = held.map(|held| f64::from(held.torque));
-        // Not around a jolt, where the gauges are off.
+        // Not around a jolt, where the sensor are off.
         let quiet = counts && faster.0.abs() < CALM;
         if let Some(more) = held.filter(|_| quiet).map(|held| held - row.torque) {
             let (way, quick) = ((rate.0 / STICKS).tanh(), faster.0);
@@ -246,6 +248,9 @@ fn walk(
             ]) {
                 *sum += new;
             }
+        }
+        for (load, (part, range)) in found.loads.iter_mut().zip(on_bar.wrench.iter().zip(RANGES)) {
+            load.push(part.abs() / f64::from(range));
         }
         found.gets.add(truth, notes[i - 1].2, counts);
         found.motor.add(row.torque, truth, counts);
@@ -282,7 +287,8 @@ fn walk(
 }
 
 fn main() -> Result<(), Error> {
-    let (mut walks, mut perfect, mut follows, mut feeds, mut friction) = (6, false, None, 0.0, 0.0);
+    let (mut walks, mut perfect, mut raw, mut follows, mut feeds, mut friction) =
+        (6, false, false, None, 0.0, 0.0);
     let setup = Setup::read(std::env::args().skip(1), |name, value| {
         let wrong = || Error::Input(format!("--{name} cannot be {value:?}"));
         match name {
@@ -290,21 +296,23 @@ fn main() -> Result<(), Error> {
             "friction" => friction = value.parse().map_err(|_| wrong())?,
             "feeds" => feeds = value.parse().map_err(|_| wrong())?,
             "perfect" => perfect = value == "yes",
+            "raw" => raw = value == "yes",
             "follows" => follows = Some(value.parse().map_err(|_| wrong())?),
             _ => return Ok(false),
         }
         Ok(true)
     })
     .inspect_err(|_| {
-        eprintln!("{OPTIONS}\n  --walks N     so many walks, each with other errors. 6 at first\n  --perfect yes gauges and an IMU on the cuff without errors\n  --follows S   the fabric turns with the bar by this share. 0.2 at first\n  --feeds K     the motor makes up for what is missing at the gauges, K times. 0 at first\n  --friction F  the motor makes up for so many N·m of friction. 0 at first");
+        eprintln!("{OPTIONS}\n  --walks N     so many walks, each with other errors. 6 at first\n  --perfect yes sensor and an IMU on the cuff without errors\n  --raw yes     the sensor is not calibrated on the device\n  --follows S   the fabric turns with the bar by this share. 0.2 at first\n  --feeds K     the motor makes up for what is missing at the sensor, K times. 0 at first\n  --friction F  the motor makes up for so many N·m of friction. 0 at first");
     })?;
     println!("All errors: the middle one, 95 of 100 below / the same after smoothing over 10 ms");
     println!(
-        "| Walker | Fell | Torque by the motor's current, N·m | With friction and rotor | The same, friction a third too low | By the gauges | Height of the cuff, cm | Lean in the cuff, ° | Moves each second, °: truth, seen | The leg gets what it should | Friction and rotor by the gauges |"
+        "| Walker | Fell | Torque by the motor's current, N·m | With friction and rotor | The same, friction a third too low | By the sensor | Height of the cuff, cm | Lean in the cuff, ° | Moves each second, °: truth, seen | The leg gets what it should | Friction and rotor by the sensor |"
     );
     println!("|{}", " --- |".repeat(11));
     let strains = match (perfect, follows) {
         (true, _) => Some(Strains::PERFECT),
+        (false, None) if raw => Some(Strains::RAW),
         (false, Some(follows)) => Some(Strains {
             follows,
             ..Strains::default()
@@ -324,7 +332,7 @@ fn main() -> Result<(), Error> {
                 &mut found,
             )?;
         }
-        if found.gauges.all.is_empty() {
+        if found.sensor.all.is_empty() {
             println!("nobody stayed up");
             continue;
         }
@@ -336,6 +344,15 @@ fn main() -> Result<(), Error> {
         let [aa, ab, bb, ay, by] = found.sums;
         let all = aa * bb - ab * ab;
         let (drag, rotor) = ((bb * ay - ab * by) / all, (aa * by - ab * ay) / all);
+        let [often, seldom] = [0.99, 0.999].map(|share| {
+            found.loads.each_mut().map(|load| {
+                load.sort_by(f64::total_cmp);
+                load[(share * (load.len() - 1) as f64) as usize]
+            })
+        });
+        println!(
+            "Forces and torques along and around x, y and z, as a share of the range of the sensor. 99 % of the time below {often:.2?}, and 99.9 % below {seldom:.2?}"
+        );
         println!(
             "| {} | {} of {walks} | {} | {} | {} | {} | {:.1} | {} | {truth:.1}, {seen:.1} | {} | {drag:.2} N·m, {rotor:.4} kg·m² |",
             file.display(),
@@ -343,7 +360,7 @@ fn main() -> Result<(), Error> {
             found.motor.show(),
             found.model.show(),
             found.worse.show(),
-            found.gauges.show(),
+            found.sensor.show(),
             height.map_or(f64::NAN, |height| 100.0 * height),
             found.lean.show(),
             found.gets.show(),

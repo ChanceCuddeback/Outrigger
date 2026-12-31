@@ -2,7 +2,7 @@
 //!
 //! Each leg has an IMU on the foot and one on the shank, an insole with eight force sensors, the encoder of the motor, and a distance sensor
 //! beside the ball of the foot. With [`Sensors::sit_on_device`], the IMUs sit where they do on the ankle device, and there is a small lidar on the
-//! outside of its bar. The bar then also has strain gauges, and the fabric of the cuff an IMU, see [`OnBar`]. `outrigger-ankle` says where all of that is.
+//! outside of its bar. There is also a force and torque sensor between actuator and bar, and an IMU on the fabric of the cuff, see [`OnBar`]. `outrigger-ankle` says where all of that is.
 //!
 //! # What is made up
 //!
@@ -14,7 +14,8 @@
 use mujoco_rs::prelude::MjtObjBase;
 
 use outrigger_ankle::{
-    BAR_IMU, CUFF_IMU, GAUGES, LIDAR, Mount, OUTSIDE, PLATE_IMU, VIEW, point, upright as on_bar,
+    BAR_IMU, CUFF_IMU, CUFF_KG, LIDAR, Mount, OUTSIDE, PLATE_IMU, RANGES, SENSOR, VIEW, point,
+    upright as on_bar,
 };
 
 use crate::{
@@ -458,34 +459,38 @@ pub struct CuffPush {
     pub height: f64,
 }
 
-/// What the strain gauges on the bar and the IMU on the fabric of the cuff read.
+/// What the force and torque sensor between actuator and bar and the IMU on the fabric of the cuff read.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct OnBar {
-    /// How much the bar bends at the lower and the upper gauge, in N·m. Positive if the motor pushes the toes down.
-    pub bends: [f64; 2],
+    /// What the actuator does to the bar: forces forward, to the left of the person and up, in N, then torques around these axes, in N·m.
+    pub wrench: [f64; 6],
     /// Of the IMU on the fabric: three rates in rad/s, then three pushes in m/s², along the axes of the sensor.
     pub shin: [f64; 6],
 }
 
-/// How good the strain gauges and the IMU on the fabric are. All of it is a guess on the careful side.
+/// How good that sensor and the IMU on the fabric are. All of it is a guess, except [`Strains::RAW`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Strains {
-    /// Standard deviation of each reading, in N·m.
+    /// Standard deviation of each reading, as a share of the range.
     pub noise: f64,
-    /// Each gauge reads too much or too little by up to this share.
+    /// Each axis reads too much or too little by up to this share.
     pub scale: f64,
-    /// How far the zero of each gauge is off at most, in N·m. That is what is left after `Bar::zero`.
+    /// With one axis at the end of its range, each other one is off by up to this share of its own range.
+    pub leaks: f64,
+    /// How far the zero of each axis is off at most, as a share of the range. That is what is left after `Bar::zero`.
     pub zero: f64,
     /// The fabric is between the leg and the bar. So it turns with the bar by this share, from 0 to 1, and with the leg by the rest.
     pub follows: f64,
 }
 
 impl Default for Strains {
+    /// After it was calibrated on the device.
     fn default() -> Self {
         Self {
-            noise: 0.02,
-            scale: 0.01,
-            zero: 0.1,
+            noise: 0.0007,
+            scale: 0.005,
+            leaks: 0.005,
+            zero: 0.003,
             follows: 0.2,
         }
     }
@@ -496,17 +501,32 @@ impl Strains {
     pub const PERFECT: Self = Self {
         noise: 0.0,
         scale: 0.0,
+        leaks: 0.0,
         zero: 0.0,
         follows: 0.0,
     };
+    /// As SRI sells its M35 series: up to 1 % off a straight line, and up to 3 % of crosstalk.
+    pub const RAW: Self = Self {
+        noise: 0.0007,
+        scale: 0.01,
+        leaks: 0.03,
+        zero: 0.003,
+        follows: 0.2,
+    };
 }
 
-/// The gauges and the fabric on one leg.
+/// So many times its range an axis shows at most.
+const MOST_SHOWN: f64 = 1.2;
+
+/// The sensor and the fabric on one leg.
 #[derive(Clone, Copy, Debug)]
 struct Strained {
     how: Strains,
-    /// By how much each gauge is off: a factor, and N·m.
-    off: [(f64, f64); 2],
+    /// Where the errors of this sensor are between their limits, from -1 to 1: of each axis from each axis, and the zeros.
+    off: [[f64; 6]; 6],
+    zeros: [f64; 6],
+    /// 1 on the right and -1 on the left: what is outside is to the right of the person.
+    rightward: f64,
     shin: Imu,
     /// How fast the bar leaned over the leg in the last reading, in rad/s.
     rate: Option<f64>,
@@ -525,20 +545,42 @@ impl Strained {
         let (faster, outward) = (cross(spin, ankle), cross(turn, cross(turn, ankle)));
         let felt: [f64; 3] =
             std::array::from_fn(|i| [along, up, aside][i] + faster[i] + outward[i]);
-        // Forward for the bar. What is still for the bone turns the other way.
-        let forward = turned([1.0, 0.0, 0.0], axis, frame.lean);
-        let felt = dot(felt, forward);
+        // Along the bar. What is still for the bone turns the other way.
+        let along_bar = |vector| dot(felt, turned(vector, axis, frame.lean));
+        let (ahead, upward) = (along_bar([1.0, 0.0, 0.0]), along_bar([0.0, 1.0, 0.0]));
 
-        let forward_faster = -(dot(spin, axis) + frame.faster);
+        // Around the ankle, and forward.
+        let faster = -(dot(spin, axis) + frame.faster);
         let load = on_bar(push.height as f32).load;
         let [kg, middle, turns] = [load.kg, load.middle, load.turns].map(f64::from);
-        let bends = std::array::from_fn(|i| {
-            let gauge = f64::from(GAUGES[i]);
-            let bend = push.torque * (1.0 - gauge / push.height)
-                - kg * (middle - gauge) * (felt + middle * forward_faster)
-                - turns * forward_faster;
-            let (scale, zero) = self.off[i];
-            bend * scale + zero + self.how.noise * self.random.normal()
+        // What it takes to move the load, and what the leg gets on top.
+        let forward = kg * (ahead + middle * faster) - push.torque / push.height;
+        let lean = kg * middle * (ahead + middle * faster) + turns * faster - push.torque;
+        // The cuff sits on the leg, and so to the inner side of the sensor. That is to the left on the right leg.
+        let inside = f64::from(OUTSIDE + SENSOR.place[1]) * self.rightward;
+        let cuff = f64::from(CUFF_KG) * upward;
+        let true_one = [
+            forward,
+            0.0,
+            kg * upward,
+            inside * cuff,
+            lean,
+            inside * push.torque / push.height,
+        ];
+        let ranges = RANGES.map(f64::from);
+        let wrench = std::array::from_fn(|i| {
+            let mut share = true_one[i] / ranges[i] + self.how.zero * self.zeros[i];
+            for (k, one) in true_one.iter().enumerate() {
+                let most = if i == k {
+                    self.how.scale
+                } else {
+                    self.how.leaks
+                };
+                share += most * self.off[i][k] * one / ranges[k];
+            }
+            // Beyond that, the amplifier shows no more.
+            ranges[i]
+                * (share + self.how.noise * self.random.normal()).clamp(-MOST_SHOWN, MOST_SHOWN)
         });
         let part = Frame {
             lean: self.how.follows * frame.lean,
@@ -547,7 +589,7 @@ impl Strained {
         };
         let shin = self.shin;
         OnBar {
-            bends,
+            wrench,
             shin: shin.read(
                 world,
                 leg.shank,
@@ -704,13 +746,14 @@ impl Sensors {
             let crooked = |random: &mut Random| 0.4 * (random.uniform() - 0.5);
             let mut errors = Random::new(self.random.0 ^ 0xba5 ^ side as u64);
             shin.turned = turned.map(|part| part + crooked(&mut errors));
+            let mut any = || 2.0 * errors.uniform() - 1.0;
+            let off = std::array::from_fn(|_| std::array::from_fn(|_| any()));
+            let zeros = std::array::from_fn(|_| any());
             self.strained[side] = Some(Strained {
                 how: Strains::default(),
-                off: std::array::from_fn(|_| {
-                    let mut any = || 2.0 * errors.uniform() - 1.0;
-                    let how = Strains::default();
-                    (1.0 + how.scale * any(), how.zero * any())
-                }),
+                off,
+                zeros,
+                rightward: side.rightward(),
                 shin,
                 rate: None,
                 random: errors,
@@ -718,17 +761,12 @@ impl Sensors {
         }
     }
 
-    /// Changes how good the gauges and the IMUs on the fabric are, after [`sit_on_device`](Self::sit_on_device). The errors keep their share of the largest one.
+    /// Changes how good the sensors at the joints and the IMUs on the fabric are, after [`sit_on_device`](Self::sit_on_device).
     pub fn strain(&mut self, how: Strains) {
         for strained in [&mut self.strained.right, &mut self.strained.left]
             .into_iter()
             .flatten()
         {
-            let share = |new: f64, old: f64| if old > 0.0 { new / old } else { 0.0 };
-            for (scale, zero) in &mut strained.off {
-                *scale = 1.0 + (*scale - 1.0) * share(how.scale, strained.how.scale);
-                *zero *= share(how.zero, strained.how.zero);
-            }
             if how == Strains::PERFECT {
                 strained.shin = strained.shin.perfect();
             }
@@ -736,7 +774,7 @@ impl Sensors {
         }
     }
 
-    /// What the gauges and the IMU on the fabric said in the last [`read`](Self::read). `None` before [`sit_on_device`](Self::sit_on_device).
+    /// What the sensor at the joint and the IMU on the fabric said in the last [`read`](Self::read). `None` before [`sit_on_device`](Self::sit_on_device).
     pub fn on_bar(&self, side: Side) -> Option<&OnBar> {
         self.on_bars[side].as_ref()
     }

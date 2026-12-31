@@ -1,10 +1,10 @@
-//! The strain gauges on the bar and the IMU on the fabric of the cuff, against what the simulation knows.
+//! The sensor between actuator and bar and the IMU on the fabric of the cuff, against what the simulation knows.
 
 use outrigger::{
     ankle::FindHinge,
     bar::{Bar, Give},
 };
-use outrigger_ankle::{Side as Leg, hinge, upright};
+use outrigger_ankle::{Side as Leg, hinge, shown, upright};
 use outrigger_sim::{
     PerSide, Side,
     cuff::{Cuff, Strap},
@@ -80,16 +80,16 @@ fn at(mut errors: Vec<f64>, share: usize) -> f64 {
 fn torque_errors(strap: Strap, strains: Strains) -> [f64; 4] {
     let (exo, rows) = walk(strap, strains, 8.0);
     let mut bar = Bar::new(upright(strap.height as f32));
-    let (mut gauges, mut motor, mut heights) = (vec![], vec![], vec![]);
+    let (mut sensor, mut motor, mut heights) = (vec![], vec![], vec![]);
     for (i, (readings, on_bar)) in exo.0.iter().enumerate().skip(1) {
-        // The gauges show the last step.
+        // The sensor shows the last step.
         let row = &rows[i - 1];
         let [_, turns, _, push, ..] = readings.shank;
-        let bends = on_bar.bends.map(|bend| bend as f32);
-        let held = bar.step(bends, push as f32, turns as f32, 0.002).unwrap();
+        let shown = shown(&on_bar.wrench.map(|part| part as f32));
+        let held = bar.step(shown, push as f32, turns as f32, 0.002).unwrap();
         if i > 1000 {
             heights.extend(held.height().map(f64::from));
-            gauges.push((f64::from(held.torque) - row.helped).abs());
+            sensor.push((f64::from(held.torque) - row.helped).abs());
             motor.push((row.torque - row.helped).abs());
         }
     }
@@ -97,15 +97,15 @@ fn torque_errors(strap: Strap, strains: Strains) -> [f64; 4] {
     let height = at(heights, 50);
     assert!((height - strap.height).abs() < 0.02, "{height}");
     [
-        at(gauges.clone(), 50),
-        at(gauges, 80),
+        at(sensor.clone(), 50),
+        at(sensor, 80),
         at(motor.clone(), 50),
         at(motor, 80),
     ]
 }
 
 #[test]
-fn the_gauges_know_what_reached_the_ankle_wherever_the_cuff_is() {
+fn the_sensor_knows_what_reached_the_ankle_wherever_the_cuff_is() {
     for height in [0.27, 0.36] {
         let strap = Strap {
             height,

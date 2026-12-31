@@ -1,39 +1,28 @@
-//! What the leg really gets from the motor, from strain gauges on the bar between motor and cuff.
+//! What the leg really gets from the motor, from a force and torque sensor between the actuator and the bar.
 //!
 //! The current of the motor only says what the motor makes. Friction, the inertia of the rotor and slack in the cuff change that before it gets to the leg.
-//! The bar carries all that arrives, so [`Bar`] measures it there.
+//! All that arrives goes through the joint between actuator and bar, so [`Bar`] measures it there.
 //!
-//! # Two gauges, and the height of the cuff does not matter
+//! # The height of the cuff does not matter
 //!
-//! The leg pushes against the cuff, and that bends the bar. The bar bends most at the actuator and less further up, in a straight line. Two gauges, one above
-//! the other, show that line. Where it meets the axis of the actuator is the **torque at the ankle**, and how steep it is, is the **force on the leg**. That is
-//! true wherever the cuff sits, and also if the cuff twists the bar a bit.
+//! The sensor sits on the axis of the ankle. So its torque around that axis **is** the torque at the ankle, wherever the cuff pushes. The force shows how hard
+//! that is, and torque divided by force shows [how high the cuff sits](Held::height).
 //!
-//! ```text
-//!  cuff ┃← force       bend
-//!       ┃            ╲
-//!       ▪ gauge 2     ╲•
-//!       ┃              ╲
-//!       ▪ gauge 1       ╲•
-//!       ◉ axis           ╲ → the torque
-//! ```
+//! # What moves also pulls at the sensor
 //!
-//! # What moves also bends the bar
-//!
-//! The cuff and the bar have a weight, and swing with the leg. In a fast swing that bends the bar by about as much as a weak push. The IMU on the bar feels how it
-//! moves, so that part gets subtracted. For that, it has to know the [`Load`]. Weigh it.
+//! The bar and the cuff have a weight, and swing with the leg. In a fast swing, that is about as much as a weak push. The IMU on the bar feels how it moves, so
+//! that part gets subtracted. For that, it has to know the [`Load`]. Weigh it.
 //!
 //! # What does not work
 //!
-//! - **Gauges drift,** with temperature and time. Call [`Bar::zero`] each time before somebody puts the device on.
-//! - An error of one gauge counts about twice, because the axis is further away than the gauges are from each other.
-//! - What the bar itself weighs between the two gauges is not in there. That is some grams.
-//! - It only knows forward and backward. A bar that also bends sideways or twists needs two more gauges, and those say nothing about help.
+//! - **Such sensors drift,** with temperature and time. Call [`Bar::zero`] each time before somebody puts the device on.
+//! - **One axis leaks into the others** (crosstalk), by some % of the range. Calibrate the sensor on the device before its readings come here.
+//! - It only knows forward and backward. The sensor also shows sideways loads and twist, but those say nothing about help.
 //! - Around a jolt, such as when the heel lands, it is off for some ms, because the gyroscope has to show first how fast the bar turns.
 //!
 //! It would fit any robot that pushes with a rod. If a second one needs it, it belongs into Trimline.
 
-/// What sits above the upper gauge: the bar from there on, all that is screwed to it, and the cuff.
+/// All that the sensor carries: the bar, all that is screwed to it, and the cuff.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Load {
     /// How heavy it is, in kg.
@@ -44,23 +33,21 @@ pub struct Load {
     pub turns: f32,
 }
 
-/// Where everything is on the bar, in m above the axis of the actuator.
+/// What the sensor carries, and how far the IMU on the bar is above the axis of the actuator, in m.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Upright {
-    /// The lower gauge and the upper one.
-    pub gauges: [f32; 2],
-    /// The IMU.
+    /// The IMU, in m.
     pub imu: f32,
-    /// What the gauges carry.
+    /// What hangs on the sensor.
     pub load: Load,
 }
 
-/// What the bar does to the leg.
+/// What pushes the leg, or the bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Held {
-    /// The torque at the ankle, in N·m. Positive pushes the toes down, as with the motor.
+    /// The torque around the axis of the ankle, in N·m. Positive pushes the toes down, as with the motor.
     pub torque: f32,
-    /// How hard the cuff pushes the leg backward, in N.
+    /// How hard it pushes backward, in N.
     pub force: f32,
 }
 
@@ -77,27 +64,27 @@ impl Held {
 
 /// How fast the turning gets faster follows the gyroscope within this time, in s. Shorter is noisier.
 const QUICK: f32 = 0.004;
-/// The zero of the gauges is the average of so many s.
+/// The zero of the sensor is the average of so many s.
 const RESTS: f32 = 0.5;
 /// And it takes at least so many s to know it.
 const LEAST: f32 = 0.3;
 
-/// Watches the gauges of one bar. See the [module docs](self).
+/// Watches the sensor of one leg. See the [module docs](self).
 #[derive(Clone, Copy, Debug)]
 pub struct Bar {
     upright: Upright,
-    /// What the gauges show when nothing bends the bar, in N·m.
+    /// What the sensor shows when nothing pulls at it: N·m and N.
     zero: [f32; 2],
     /// The last rate in rad/s, and how fast it grows in rad/s².
     rate: Option<f32>,
     faster: f32,
-    /// What the gauges showed lately without the load, on average, and for how long, in s.
+    /// What the sensor showed lately without the load, on average, and for how long, in s.
     lately: [f32; 2],
     seen: f32,
 }
 
 impl Bar {
-    /// Gauges that show 0 when nothing bends the bar.
+    /// A sensor that shows 0 when nothing pulls at it.
     #[must_use]
     pub const fn new(upright: Upright) -> Self {
         Self {
@@ -110,17 +97,17 @@ impl Bar {
         }
     }
 
-    /// Where everything is. Change [`Load::middle`] if the cuff slides.
+    /// What the sensor carries. Change [`Load::middle`] if the cuff slides.
     pub const fn upright_mut(&mut self) -> &mut Upright {
         &mut self.upright
     }
 
-    /// One reading. `bends` is how much the bar bends at both gauges, in N·m: positive if the actuator pushes the upper part backward, which pushes the toes down.
-    /// `push` is what the IMU feels forward along its axes, in m/s², with gravity in it, and `rate` how fast the bar leans further forward, in rad/s.
+    /// One reading. `shown` is what the sensor says that the actuator does to the bar. `push` is what the IMU feels forward along its axes, in m/s², with
+    /// gravity in it, and `rate` how fast the bar leans further forward, in rad/s.
     ///
-    /// `None` if something makes no sense, such as NaN. Then nothing is remembered.
-    pub fn step(&mut self, bends: [f32; 2], push: f32, rate: f32, seconds: f32) -> Option<Held> {
-        let good = [bends[0], bends[1], push, rate, seconds]
+    /// It gives what the leg gets. `None` if something makes no sense, such as NaN. Then nothing is remembered.
+    pub fn step(&mut self, shown: Held, push: f32, rate: f32, seconds: f32) -> Option<Held> {
+        let good = [shown.torque, shown.force, push, rate, seconds]
             .iter()
             .all(|x| x.is_finite());
         if !good || seconds <= 0.0 {
@@ -132,26 +119,25 @@ impl Bar {
         }
         self.rate = Some(rate);
 
-        let Upright { gauges, imu, load } = self.upright;
-        // What the middle of the load feels, if the bar is stiff.
-        let felt = push + (load.middle - imu) * self.faster;
-        let pushed: [f32; 2] = core::array::from_fn(|i| {
-            bends[i] + load.kg * (load.middle - gauges[i]) * felt + load.turns * self.faster
-        });
+        let Upright { imu, load } = self.upright;
+        // How hard one has to push the load forward, if the bar is stiff.
+        let carries = load.kg * (push + (load.middle - imu) * self.faster);
+        let pushed = [
+            shown.torque + carries * load.middle + load.turns * self.faster,
+            shown.force + carries,
+        ];
         self.seen += seconds;
         let new = seconds / self.seen.min(RESTS);
         for (lately, pushed) in self.lately.iter_mut().zip(pushed) {
             *lately += (pushed - *lately) * new;
         }
-        let [low, high] = core::array::from_fn(|i| pushed[i] - self.zero[i]);
-        let force = (low - high) / (gauges[1] - gauges[0]);
         Some(Held {
-            torque: low + force * gauges[0],
-            force,
+            torque: pushed[0] - self.zero[0],
+            force: pushed[1] - self.zero[1],
         })
     }
 
-    /// Takes what the gauges showed in the last half second for 0. Call it while nobody wears the device and it is still, in any position.
+    /// Takes what the sensor showed in the last half second for 0. Call it while nobody wears the device and it is still, in any position.
     ///
     /// `false` if it has not seen enough yet.
     pub fn zero(&mut self) -> bool {

@@ -71,7 +71,7 @@ pub trait Exo {
     /// the light came back. It comes right after the torque of that step.
     fn see(&mut self, _side: Side, _points: &[[f32; 2]], _old: usize) {}
 
-    /// What the strain gauges on the bar and the IMU on the cuff of this leg read. It comes right before the torque of the same step.
+    /// What the sensor between actuator and bar and the IMU on the cuff of this leg read. It comes right before the torque of the same step.
     fn touch(&mut self, _side: Side, _on_bar: &OnBar) {}
 
     /// Whether it needs the readings at all. If not, they are 0, and the simulation is much faster.

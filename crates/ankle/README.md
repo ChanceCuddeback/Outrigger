@@ -20,13 +20,13 @@ In mm from the origin. *Outward* is away from the other leg, so the left device 
 | What | On | Forward | Outward | Up | How it is turned |
 | --- | --- | --- | --- | --- | --- |
 | Cuff | slides on the bar | | | above the lidar, 300 for 1.63 to 1.75 m | |
-| IMU on the cuff | fabric, front of the shin | 50 | -60 | as high as the cuff | Any. A short walk shows it |
-| Strain gauges | bar | 0 | 0 | 70 and 150 | On the front and the back of the bar |
-| Middle of the ankle | | 0 | -60 | 0 | |
+| IMU on the cuff | fabric, front of the shin | 50 | -82 | as high as the cuff | Any. A short walk shows it |
+| Middle of the ankle | | 0 | -82 | 0 | |
+| Force and torque sensor | between actuator and bar | 0 | -27 | 0 | Its middle axis is y |
 | Lower side of the plate | plate | | | -80 | |
-| IMU of the foot | plate | 60 | 0 | -60 | Its axes are x, y and z of the plate |
-| IMU of the shank | bar | 0 | 5 | 190 | Its axes are x, y and z of the bar |
-| Lidar | bar | 0 | 60 | 220 | The middle of its view points forward and 44° down. Its long side (55°) is the way of walking, its short one (42°) goes across |
+| IMU of the foot | plate | 60 | -22 | -60 | Its axes are x, y and z of the plate |
+| IMU of the shank | bar | 0 | -32 | 190 | Its axes are x, y and z of the bar |
+| Lidar | bar | 0 | 38 | 220 | The middle of its view points forward and 44° down. Its long side (55°) is the way of walking, its short one (42°) goes across |
 
 Both IMUs have the same attitude, so they read the same while the ankle is at a right angle. Nobody has to walk first to find out how they sit.
 
@@ -66,33 +66,46 @@ It has more sensors than the controller needs, to find out what matters. The con
 
 | What | How | Where |
 | --- | --- | --- |
-| Torque at the ankle, force on the leg | Two gauges on the bar: how the bending falls off upward ([`bar::Bar`](../outrigger/src/bar.rs)) | bar |
-| How high the cuff sits | The same: torque divided by force | bar |
+| Torque at the ankle, force on the leg | Force and torque sensor ([`bar::Bar`](../outrigger/src/bar.rs)) | joint |
+| How high the cuff sits | The same: torque divided by force | joint |
+| Sideways load and twist, from a cuff that sits crooked | The other four axes of that sensor. Only to look at | joint |
 | How far the leg moves in the cuff | IMU on the fabric against the one on the bar ([`bar::Give`](../outrigger/src/bar.rs)) | cuff, bar |
 | What the motor makes, and how warm it is | Current and temperature, from the motor's driver | motor |
-| Friction and inertia of the motor | Torque at the gauges against the current | bar, motor |
-| Sideways load and twist, from a cuff that sits crooked | Two more bridges on the bar. Only to look at, nothing uses them, and no simulation has them | bar |
+| Friction and inertia of the motor | Torque of the sensor against the current | joint, motor |
 | Angle of the ankle, how foot and shank move | Encoder, IMUs | axis, plate, bar |
 | Floor below and ahead | Lidar | bar |
 
-**What it still does not measure:** how hard the cuff presses on the skin, how much weight is on the foot, and what the muscles do. An insole would give the second one, and
-[`insole`](../outrigger/src/insole.rs) can read it.
+**What it still does not measure:** how hard the cuff presses on the skin, how much weight is on the foot, and what the muscles do.
 
-### The gauges
+### The force and torque sensor
 
-- **Four full bridges:** two for bending forward and backward, one for bending sideways, one for twist. An ADC with four channels that reads all at once, such as the
-  [TI ADS131M04](https://www.ti.com/product/ads131m04) on SPI, does all of them.
-- **How large the signal is.** With 25 N·m at the ankle and the cuff at 30 cm, the bar bends by 19 N·m at the lower gauge and 12.5 at the upper one. For an aluminum bar of 25 x 6 mm that is
-  440 and 290 µm/m, or about 0.9 and 0.6 mV for each V of supply. The bar is a guess, so work that out again for the real one.
-- **Calibrate** with a known weight on the bar at two heights. Then call `Bar::zero` each time before somebody puts the device on.
-- **Weigh** the cuff and the bar above the upper gauge, and put that into `BAR_LOAD` and `CUFF_KG`. Without it, each swing looks like a push.
+**SRI M3535E, between the output flange of the actuator and the bar.** It measures [30 N·m around its middle axis, 22 N·m around the others, and 200 to 300 N](https://ksensors.co.kr/?p=309114), and
+weighs 110 g with a diameter of 58 mm. The output flange faces the leg. The body of the actuator is screwed to the plate.
+
+| Choice | Torque | Mass | Why, or why not |
+| --- | --- | --- | --- |
+| **SRI M3535E, 6 axes** | 30 N·m | 110 g | More than the 25 N·m of the motor. Shows force and twist, too |
+| [ATI Mini45](https://www.ati-ia.com/Products/ft/ft_models.aspx?id=Mini45), 6 axes | 20 N·m | 92 g | Too weak for the strongest motor torque |
+| [AIDIN ATSB50](https://www.knoxlabs.com/products/aidin-atsb-joint-torque-sensors), torque only | 50 N·m | 120 g | Has CAN and needs no amplifier. But it shows no force, so neither the height of the cuff nor a crooked one |
+| Strain gauges on the bar | made to fit | some g | About as good, but each one has to be glued and calibrated by hand |
+
+- **It has room.** At 25 N·m and with the cuff at 27 cm, the cuff pushes with 93 N and twists the sensor with 5 N·m.
+- **Why on the side of the leg:** there, it is 56 mm from the middle of the leg. On the outer side of the actuator it would be 91 mm, and get twisted 1.6 times as hard.
+- **Why not at the cuff:** a second one there would show the same again. The bar is stiff, so all that the cuff does arrives at the joint.
+- **It needs an amplifier** for six bridges, such as an ADC with six channels that reads all at once.
+- **Calibrate it on the device,** with known weights on the bar. One axis leaks into the others by up to 3 % of the range, which are 0.9 N·m. Then call `Bar::zero` each time before somebody puts
+  the device on.
+- **Weigh** the cuff and the bar with all that is on it, and put that into `BAR_LOAD` and `CUFF_KG`. Without it, each swing looks like a push.
+- **Look at the jolts on a bench first.** A jolt of 20 g on 0.5 kg in 24 cm makes 24 N·m. In the simulation, the jolts at the heel are beyond the range for about 1 % of the time. That is too much,
+  because the bar has no weight there, but nobody has measured it.
+- **Not known yet:** price, power, how long it takes to get one, and whether it is 7.5 or 9.5 mm thick (its catalogs disagree). The bolts of actuator and sensor need an adapter.
 
 ### The IMU on the cuff
 
 - Sew it to the fabric at the front of the shin, where the skin is thin. The fabric follows both the leg and the bar, so it shows less movement than there is.
 - It needs a cable that is long enough for the cuff to slide.
 
-How well both work in the simulation is in [`sim`](../../sim/README.md#the-gauges-and-the-imu-on-the-cuff).
+How well both work in the simulation is in [`sim`](../../sim/README.md#the-sensor-at-the-joint-and-the-imu-on-the-cuff).
 
 ## What this cannot tell
 
