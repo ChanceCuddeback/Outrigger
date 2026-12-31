@@ -79,6 +79,11 @@ fn put(world: &mut World, states: &Table, row: usize) {
     data.qacc_warmstart_mut()
         .copy_from_slice(states.from(row, "warm0", 39));
     world.peek();
+    // There was no step before this, so tell it how the speeds changed in the one of the recording.
+    let data = world.mujoco_mut();
+    data.qacc_mut()
+        .copy_from_slice(states.from(row, "change0", 39));
+    data.rne_post_constraint();
 }
 
 fn ankles(world: &World) -> PerSide<f64> {
@@ -382,4 +387,55 @@ fn an_imu_on_the_frame_turns_with_the_frame() {
     sensors.frames.right = Some(Frame::default());
     let straight = sensors.read(&world, encoders, 0.002).unwrap().right;
     assert!(off(straight.shank, on_bone.shank) < 1e-12);
+}
+
+/// What an IMU feels, without gravity, has to add up to the speed of its place.
+#[test]
+fn an_imu_feels_how_the_speed_really_changes() {
+    let mut world = World::new(&walker());
+    let foot = world.body("calcn_r").unwrap();
+    let id = world
+        .mujoco()
+        .model()
+        .name_to_id(MjtObjBase::mjOBJ_BODY, "calcn_r")
+        .unwrap();
+    let motor = world.actuator("Exo_R").unwrap();
+    let mut sensors = Sensors::perfect(&world).unwrap();
+    let imu = &mut sensors.imus.right[0];
+    imu.turned = [0.0; 3];
+    imu.range = f64::INFINITY;
+    let place = imu.place;
+    let seconds = world.time_step();
+    let across =
+        |[a, b, c]: [f64; 3], [x, y, z]: [f64; 3]| [b * z - c * y, c * x - a * z, a * y - b * x];
+    let mut felt = [0.0; 3];
+    let (mut first, mut worst) = (None, 0.0_f64);
+    for i in 0..200 {
+        // The motor moves the light foot up and down with 5 N·m while the person falls.
+        world.command(motor, if i / 20 % 2 == 0 { 0.05 } else { -0.05 });
+        world.step().unwrap();
+        world.peek();
+        let axes = world.axes(foot);
+        let room = |v: [f64; 3]| -> [f64; 3] {
+            std::array::from_fn(|i| (0..3).map(|j| axes[3 * i + j] * v[j]).sum())
+        };
+        let read = sensors.read(&world, ankles(&world), seconds).unwrap();
+        let [_, _, _, x, y, z] = read.right.foot;
+        let push = room([x, y, z]);
+        let data = world.mujoco();
+        let [a, b, c, u, v, w] = data.object_velocity(MjtObjBase::mjOBJ_XBODY, id, true);
+        let around = across([a, b, c], place);
+        let speed = room([u + around[0], v + around[1], w + around[2]]);
+        let Some(first) = first else {
+            first = Some(speed);
+            continue;
+        };
+        for k in 0..3 {
+            felt[k] += (push[k] - if k == 2 { GRAVITY } else { 0.0 }) * seconds;
+            let first: [f64; 3] = first;
+            worst = worst.max((felt[k] - (speed[k] - first[k])).abs());
+        }
+    }
+    println!("{worst} m/s");
+    assert!(worst < 0.05, "{worst} m/s");
 }

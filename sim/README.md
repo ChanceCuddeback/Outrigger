@@ -205,30 +205,35 @@ changes. *Used to it* has 90 m of level ground first, with learning:
 So nobody should start on a ramp. Once used to it, no difference can be seen with so few walks. This walker falls on bumps without any help, too.
 
 **How high the cuff is does not matter for the controller.** The lidar was at 28 cm for the tables above. Now it is at 22 cm, 44° down, below a cuff that slides. December 31, 2026, after the
-[fix for bent knees](../python/README.md#standing-with-bent-knees-is-fine-now). `sturdy`, 12 walks of 40 s each:
+[fix for bent knees](../python/README.md#standing-with-bent-knees-is-fine-now), with the filter for the tilt of the foot and the corrected accelerations. `sturdy`, 12 walks of 40 s each:
 
 | Middle of the cuff above the ankle (`--strap snug:HEIGHT`) | Drop foot, fell | Healthy, fell | Shape, size of the push, healthy |
 | --- | --- | --- | --- |
-| 27 cm | 1 | 0 | 0.99, 0.74 |
+| 27 cm | 2 | 0 | 0.99, 0.74 |
 | 30 cm | 1 | 0 | 0.99, 0.74 |
-| 33 cm | 1 | 0 | 0.99, 0.75 |
-| 36 cm | 1 | 0 | 0.99, 0.75 |
+| 33 cm | 1 | 0 | 0.99, 0.74 |
+| 36 cm | 1 | 0 | 0.99, 0.74 |
 
-Without help, 10 of 12 with drop foot fell. The middle error of the gap is 4 to 5 mm in all of them. A low cuff has to press harder on the leg for the same torque.
+Without help, 10 of 12 with drop foot fell. The middle error of the gap is 2 mm in all of them, and 9 of 10 are below 7 mm. A low cuff has to press harder on the leg for the same torque.
 
 On other grounds, falls in 12 walks each, with the lidar at 22 cm:
 
 | Ground | At once: no help, with it | Used to it: no help, with it |
 | --- | --- | --- |
-| Uphill 2.4° | 4, 10 | 2, 2 |
-| Downhill 2.4° | 0, 2 | 2, 2 |
-| Bumps of 1 cm | 4, 10 | 8, 9 |
-| Step of 5 cm | 0, 2 | 3, 4 |
-| **All, of 48** | **8, 24** | **15, 17** |
+| Uphill 2.4° | 4, 7 | 2, 1 |
+| Downhill 2.4° | 0, 1 | 2, 1 |
+| Bumps of 1 cm | 4, 9 | 8, 8 |
+| Step of 5 cm | 0, 3 | 3, 3 |
+| **All, of 48** | **8, 20** | **15, 13** |
+
+### How the IMUs feel
+
+MuJoCo works out accelerations before it damps the joints. Until December 31, 2026, the IMUs and the sensor at the joint used those, and were off by 0.1 to 0.16 m/s after each swing. Now
+[`World::peek`](src/world.rs) takes how the speeds really changed in the last step. The tables above that name no newer date are from before. Nobody walks differently without a device.
 
 ### The sensor at the joint and the IMU on the cuff
 
-On December 30, 2026. The program `measure`, `sturdy`, 6 walks of 40 s for each line, graded from 12 s on. The sensor is an SRI M3535E between actuator and bar. The board believes that the cuff is at 30 cm.
+On December 31, 2026, with the corrected accelerations, see [above](#how-the-imus-feel). The program `measure`, `sturdy`, 6 walks of 40 s for each line, graded from 12 s on. The sensor is an SRI M3535E between actuator and bar. The board believes that the cuff is at 30 cm.
 Errors are the middle one, and what 95 of 100 are below.
 
 **The sensor is about nine times better than the current of the motor, except around jolts.** After calibration on the device, each axis is off by up to 0.5 % here, leaks into the others by up to
@@ -237,22 +242,22 @@ Errors are the middle one, and what 95 of 100 are below.
 | Torque at the ankle, N·m off | Snug | Loose | Tight | Cuff at 27 cm | At 36 cm |
 | --- | --- | --- | --- | --- | --- |
 | By the current of the motor | 0.75, 2.2 | 0.74, 2.1 | 0.75, 2.2 | 0.75, 2.2 | 0.75, 2.2 |
-| **By the sensor** | **0.08**, 2.4 | 0.10, 4.6 | 0.08, 2.7 | 0.14, 2.1 | 0.30, 3.7 |
+| **By the sensor** | **0.08**, 2.2 | 0.09, 4.0 | 0.07, 2.2 | 0.13, 1.8 | 0.28, 3.4 |
 
 What a single device finds, with 8 different sets of errors at each height:
 
 | The cuff is at | Height by the sensor | Friction by the sensor (0.75 N·m in truth) |
 | --- | --- | --- |
-| 27 cm | 26.2 to 27.8 cm | 0.62 to 0.68 N·m |
-| 30 cm | 29.1 to 30.9 cm | 0.65 to 0.72 N·m |
-| 36 cm | 34.7 to 37.1 cm | 0.77 to 0.82 N·m |
+| 27 cm | 26.2 to 27.7 cm | 0.62 to 0.67 N·m |
+| 30 cm | 29.1 to 30.9 cm | 0.66 to 0.71 N·m |
+| 36 cm | 34.7 to 37.1 cm | 0.74 to 0.80 N·m |
 
 - **Around a jolt it is worse than the current,** for about 15 ms after the heel lands. The sensor is beyond its range for about 1 % of the time then. The bar has no weight in the simulation, so real
   jolts should be smaller.
 - **It finds the friction of the motor.** If the motor makes up for 0.7 N·m of it (`--friction 0.7`), the leg gets what it should to 0.12 N·m and not 0.67. Jolts stay as they were. With all that
   friction and the rotor known exactly, the current alone is good to 0.09 N·m, and with a third less friction than there is, to 0.27. Real friction changes with load, warmth and wear, and the one here does not.
-- **Feeding the sensor back to the motor helps, but is not ready.** With `--feeds 1`, where the motor makes up for all that is missing, the middle error of what the leg gets falls from 0.67 to 0.37 N·m, and
-  0 of 6 fell. But what 95 of 100 are below grows from 2.2 to 2.7 N·m. When the readings were not cut off at the range of the sensor, 5 of 6 fell with it. So it hangs on the jolts, which are not
+- **Feeding the sensor back to the motor helps, but is not ready.** With `--feeds 1`, where the motor makes up for all that is missing, the middle error of what the leg gets falls from 0.67 to 0.38 N·m, and
+  0 of 6 fell. But what 95 of 100 are below grows from 2.2 to 2.4 N·m. When the readings were not cut off at the range of the sensor, 5 of 6 fell with it. So it hangs on the jolts, which are not
   known well here. Making up for the friction does more, and nothing can start to swing.
 - **Strain gauges at 7 and 15 cm on the bar** were tried first. The middle error was 0.15 N·m, because two of them have to be compared.
 
@@ -260,8 +265,8 @@ What a single device finds, with 8 different sets of errors at each height:
 
 | How far the leg moves in the cuff in each second | Loose | Snug | Tight |
 | --- | --- | --- | --- |
-| In truth | 6.4° | 2.8° | 3.2° |
-| By the two gyroscopes | 4.8° | 2.2° | 2.4° |
+| In truth | 6.3° | 2.9° | 3.2° |
+| By the two gyroscopes | 4.7° | 2.2° | 2.4° |
 
 It shows a quarter less than there is, because the fabric turns with the bar by a fifth here. That share is a guess. If it were
 half, a loose cuff would show 3.0°, hardly more than a snug one whose fabric only follows the leg (2.7°). So compare a cuff with itself, as when somebody tightens it.

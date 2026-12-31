@@ -2,6 +2,7 @@
 
 import unittest
 
+import mujoco
 import numpy as np
 
 from checks.draws import RANGES, Draw, nominal, put_on, with_lidar
@@ -31,6 +32,27 @@ class Walks(unittest.TestCase):
         # Newton: over the whole walk, from rest to rest, the floor carries the weight.
         loads = sum(column(self.log, f"{side}_load") for side in SIDES)
         self.assertAlmostEqual(loads.mean() / (self.walk.weight * GRAVITY), 1, delta=0.03)
+
+    def test_the_imus_feel_how_the_speed_really_changes(self):
+        # What an IMU feels, without gravity, has to add up to the speed of its place.
+        walk = run("level", 0)
+        model, data = walk.model, walk.data
+        for part in ("foot", "shank"):
+            site, felt, speed = model.site(f"{part}_r").id, [], []
+
+            def look(foot, shank, insole, encoder, seconds):
+                axes, jacobian = data.site_xmat[site].reshape(3, 3), np.zeros((3, model.nv))
+                mujoco.mj_jacSite(model, data, jacobian, None, site)
+                felt.append((axes @ {"foot": foot, "shank": shank}[part][3:] - [0, 0, GRAVITY]) * seconds)
+                speed.append(jacobian @ data.qvel)
+                return 0.0
+
+            walk.controllers = {"r": look}
+            walk.go(STAND + 4)
+            felt, speed = np.cumsum(felt, 0), np.array(speed)
+            # Over 0.4 s each, about as long as a swing.
+            errors = (felt[200:] - felt[:-200]) - (speed[200:] - speed[:-200])
+            self.assertLess(np.abs(errors).max(), 0.1, part)
 
     def test_the_motor_gives_its_share(self):
         late = column(self.log, "time") > STAND + 1

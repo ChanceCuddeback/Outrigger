@@ -404,6 +404,13 @@ class Run:
         log, self.poses = [], []
         for n in range(len(self.plan.time) if seconds is None else round(seconds / DT)):
             mujoco.mj_forward(m, d)
+            # An IMU feels how the speeds really changed in the last step. MuJoCo works out accelerations before it damps the joints, and here they would
+            # still be from the torques of the last moment.
+            if n:
+                d.qacc[:] = (d.qvel - speeds) / DT
+                mujoco.mj_rnePostConstraint(m, d)
+                mujoco.mj_sensorAcc(m, d)
+            speeds = d.qvel.copy()
             self.feel()
             self.look(n)
             torque, help_ = self.think(n)

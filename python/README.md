@@ -771,14 +771,14 @@ This is the error inside the whole controller, with its own map of the floor, on
 
 | RMS, worst, in ° | Only calm moments | With the floor |
 | --- | --- | --- |
-| `course`, with the errors of real sensors | 1.06, 4.3 | 0.25, 0.8 |
-| With muscles, without the constant part of up to 2°, because a heel bone has no exact 0 | 0.44, 3.1 | 0.15, 0.9 |
-| 3 s after 0.3 s without the accelerometer of the foot | 4.3 at worst | 0.9 at worst |
-| 3 s after 0.3 s without any reading of that IMU | 34 at worst, some of it with full trust | 2.1 at worst |
-| 3 s after 0.2 s in which the board stood still | 4.6 at worst | 1.3 at worst |
-| The gyroscope suddenly reads 3°/s too much | 13 at worst | 4.2 at worst |
+| `course`, with the errors of real sensors | 1.19, 4.5 | 0.30, 1.0 |
+| With muscles, without the constant part of up to 1°, because a heel bone has no exact 0 | 0.31, 2.3 | 0.07, 0.3 |
+| 3 s after 0.3 s without the accelerometer of the foot | 4.5 at worst | 0.9 at worst |
+| 3 s after 0.3 s without any reading of that IMU | 4.3 at worst | 2.2 at worst |
+| 3 s after 0.2 s in which the board stood still | 4.3 at worst | 4.4 at worst |
+| The gyroscope suddenly reads 3°/s too much | 13 at worst | 4.7 at worst |
 
-The 34° came from an old mistake: nobody counted the time without readings, so the angle missed what the foot turned in it. Now it counts.
+Before, the fourth line was 34° at worst, some of it with full trust. That came from an old mistake: nobody counted the time without readings, so the angle missed what the foot turned in it. Now it counts.
 
 **What it changes for the person: little.** With the exact tilt, played back on 7 recorded walks, the torque changed by only 0.12 N·m (RMS). And nobody walks measurably better or worse:
 
@@ -793,15 +793,33 @@ The 34° came from an old mistake: nobody counted the time without readings, so 
 | MyoAssist, healthy | 0 of 72 | 0 of 72 |
 | MyoAssist, weak shin | 35 of 108 | 30 of 108 |
 
-All of these differences are small enough to be luck. The numbers for MyoAssist are with the corrected accelerometer, see below, and with the same seeds for both.
+All of these differences are small enough to be luck. The numbers for MyoAssist are with the corrected accelerometer, see below, and with the same seeds for both. Those of `course` and of the walks with muscles are from just before
+theirs was corrected.
 
-**An error in our simulated accelerometer.** MuJoCo works out accelerations before it damps the joints. For the light ankle in MyoAssist, that is about four times too much, so the IMU felt pushes that never
-happened, and the summed-up speed of the foot was off by 1 m/s after each swing. `bench` now takes how the speeds really changed. MyoAssist itself is the same, and the walker without a device walks the same to the last digit.
-All numbers for MyoAssist from before December 31, 2026 are from the old sensor. `course` and [`sim`](../sim) have a smaller error of that kind (about 0.1 and 0.2 m/s upward, and 0.7 m/s forward in `course`), which makes them
-a bit harder than reality. That is not fixed yet.
+**An error in all of our simulated accelerometers, corrected on December 31, 2026.** MuJoCo works out accelerations before it damps the joints. For the light ankle in MyoAssist, that is about four times too much. In `course`, they were
+also still those of the last torques. So the IMUs felt pushes that never happened. Now each simulator takes how the speeds really changed in the last step. The walks without a device stay the same to the last digit.
+
+| | Before | Now |
+| --- | --- | --- |
+| MyoAssist: how far the summed-up speed of the foot is off within any 0.4 s, at most | 0.9 m/s | 0.03 m/s |
+| `course`, level ground: the same | 0.3 m/s | 0.06 m/s |
+| With muscles: the same, but after each swing | 0.1 to 0.16 m/s | below 0.01 m/s |
+| MyoAssist: gap below the ball, middle error | 4 mm | 2 mm |
+| With muscles: the same, and 90 of 100 are below | 4, 13 mm | 2, 7 mm |
+| `course`: the same, in the air, with the errors of real sensors | 6.6 mm | 5.7 mm |
+
+**The same controller after that.** Nothing important changes:
+
+- **`course`:** 1 of 42 walks with drop foot, random errors and mixed grounds ended in a fall (uphill), and it was 0 before. That one stands on the edge: with ten kinds of noise, the same errors end in 2 falls now and in 1 with the
+  old sensor. The other 102 walks, with random errors or with errors at their limits, had no fall.
+- **With muscles:** 5 of 48 with drop foot fell (4 before), 0 of 48 healthy ones, 20 of 48 who are not used to the device on ramps, bumps and a step (19), and 13 of 48 who are (13).
+- **One limit stays, and it is real:** such an IMU can only read 16 g. In MyoAssist, hard kicks reach 31 g for a moment, and in `course`, the foot goes beyond 16 g over logs. The first line of the table is without that limit. With it, the summed-up speed
+  is off by up to 0.7 m/s after a kick, and by 0.8 m/s after a log. An IMU for 32 g would cover the kicks, if they are real.
+
+All numbers in this file from before December 31, 2026 are from the old sensors.
 
 **The check.** The controller compares the encoder with the angle at the joint. It begins to trust less from 4° on, and lets go at 6°. Before, it only saw 19°. An encoder that slips by 8° is noticed within
-0.1 s, and an IMU that slips by 12° within 3 s. In healthy walks, the largest difference was 1.3° in `course` (14 walks with errors by chance) and 2.5° with muscles (10 walks, all cuffs, ramps and a step).
+0.1 s, and an IMU that slips by 12° within 3 s. In healthy walks, the largest difference was 1.3° in `course` (14 walks with errors by chance) and 2.1° with muscles (10 walks, all cuffs, ramps and a step).
 
 **What it needs:** both IMUs on stiff parts, and their places to about a cm. In reality, the bar and the plate bend a little, which nobody has measured. Look at the difference on the bench before trusting
 the 6°.
