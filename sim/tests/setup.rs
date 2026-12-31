@@ -151,13 +151,13 @@ fn a_push_moves_the_person() {
 /// The same number gives the same trials, and another one gives others.
 #[test]
 fn trials_can_be_repeated() {
-    use outrigger_sim::trial::{exam, lesson};
+    use outrigger_sim::trial::{Kind, exam, lesson};
     assert_eq!(exam(7, 2), exam(7, 2));
     assert_ne!(exam(7, 2), exam(8, 2));
     assert_eq!(exam(7, 2).len(), 40);
-    assert_eq!(lesson(3, 9, 0.5).len(), 9);
+    assert_eq!(lesson(&Kind::ALL, 3, 9, |_| 0.5).len(), 9);
     assert!(
-        lesson(3, 100, 0.5)
+        lesson(&Kind::ALL, 3, 100, |_| 0.5)
             .iter()
             .all(|trial| trial.size.abs() <= 15.0 && trial.time > 2.0)
     );
@@ -215,4 +215,27 @@ fn the_sturdy_walker_is_sturdy() {
         "{passed} of {}",
         trials.len()
     );
+}
+
+#[test]
+fn stairs_are_as_deep_as_asked() {
+    let read =
+        |line: &str| Setup::read(line.split(' ').map(String::from), |_, _| Ok(false)).unwrap();
+    let edges = |line: &str| {
+        let setup = read(line);
+        setup.last_edge() - setup.run_up
+    };
+    assert!((edges("--ground stairs-up:0.05") - 7.0 * 0.3).abs() < 1e-9);
+    assert!((edges("--ground stairs-down:0.05 --tread 0.7") - 7.0 * 0.7).abs() < 1e-9);
+}
+
+/// The easiest trials of a search have to exist, too.
+#[test]
+fn the_easiest_grounds_can_be_made() {
+    use outrigger_sim::trial::{Kind, lesson};
+    for hard in [0.0, 0.05, 1.0] {
+        for trial in lesson(&Kind::GROUND, 1, 20, |_| hard) {
+            assert!(trial.person(&Setup::default()).is_ok(), "{trial:?}");
+        }
+    }
 }

@@ -13,10 +13,16 @@
 //! 4. If the foot would come down on an edge, the leg aims for the closest place where all of it fits. If that will happen up to two steps
 //!    later, each step until then does its share.
 //!
+//! 5. A gait for level ground does not climb. So everything that the reflexes go by shifts with the **grade**: how much higher the ground is
+//!    about one step ahead than half a step behind. Uphill and downhill have 51 numbers each.
+//!
 //! It never moves the body itself. All that it can do is change what the reflexes aim for and how strongly they answer.
 //!
 //! # What does not work
 //!
+//! - `walkers/ground.txt` gets up and down most ramps of 2.4°, and hardly any steeper than 5°. It falls on stairs, even on very low ones.
+//! - It hardly aims its feet. The number for that stayed small, and larger ones by hand did not help.
+//! - A floor that is tilted as a whole does not look steep.
 //! - It sees the ground perfectly, and at once. People look about two steps ahead, and make errors.
 //! - `walkers/looks.txt` gets over most single steps of up to 5 cm upwards and 2 cm downwards. It falls on stairs and on steps of 10 cm.
 //! - The numbers were found by hand and by a search. That they are like those of people is not shown.
@@ -40,6 +46,13 @@ const STEPS: usize = 3;
 const PER: f64 = 0.1;
 /// Higher than this, in m, nothing changes any more.
 const HIGHEST: f64 = 0.3;
+/// The grade is measured from so far behind the pelvis to so far in front of it, in m. Together, that is one stride.
+const BEHIND: f64 = 0.5;
+const AHEAD: f64 = 0.9;
+/// The grade counts per so much: 0.1 is 10 cm for each m.
+const STEEP: f64 = 0.1;
+/// Steeper than this, nothing changes any more. It is 31°, as steep as stairs in a house.
+const STEEPEST: f64 = 0.6;
 /// The targets never move further than this, in rad.
 const MOST: Aim = Aim {
     leg: 0.5,
@@ -51,7 +64,7 @@ const MOST: Aim = Aim {
 ///
 /// Each number is for 10 cm. Those for targets are in rad, and as in [`Aim`], negative ones reach further, bend more and lift the toes. The
 /// others are shares: 0.5 makes an answer half as strong again.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     /// Over: where the leg should land.
     pub over_leg: f64,
@@ -67,6 +80,16 @@ pub struct Look {
     pub down: Change,
     /// How much further back the leg should land, in rad, for each 10 cm that the foot would come down too far in front.
     pub place: f64,
+    /// What gets added to the 51 numbers of the reflexes for each 10 % of grade uphill, in the order of [`Gains::from_numbers`].
+    pub uphill: [f64; 51],
+    /// The same downhill.
+    pub downhill: [f64; 51],
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self::from_numbers(&[0.0; Self::COUNT])
+    }
 }
 
 /// The part of a [`Look`] that is for one direction, up or down.
@@ -118,7 +141,9 @@ impl Change {
 
 impl Look {
     /// How many numbers it has.
-    pub const COUNT: usize = 5 + 2 * Change::COUNT;
+    pub const COUNT: usize = Self::EDGES + 2 * 51;
+    /// How many of them are about edges. They come first, and files with only these work too.
+    pub const EDGES: usize = 5 + 2 * Change::COUNT;
 
     /// All of them, in the order in which they are written here.
     pub fn numbers(&self) -> [f64; Self::COUNT] {
@@ -133,7 +158,9 @@ impl Look {
             .into_iter()
             .chain(self.up.numbers())
             .chain(self.down.numbers())
-            .chain([self.place]);
+            .chain([self.place])
+            .chain(self.uphill)
+            .chain(self.downhill);
         for (place, number) in all.iter_mut().zip(numbers) {
             *place = number;
         }
@@ -151,6 +178,8 @@ impl Look {
             up: change(4),
             down: change(4 + Change::COUNT),
             place: numbers[4 + 2 * Change::COUNT],
+            uphill: std::array::from_fn(|i| numbers[Self::EDGES + i]),
+            downhill: std::array::from_fn(|i| numbers[Self::EDGES + 51 + i]),
         }
     }
 
@@ -302,6 +331,23 @@ impl Looking {
         (aims, gains)
     }
 
+    /// How steep the ground looks around somebody whose pelvis is at `x`: height for each m, uphill positive. A floor that is level but tilted as
+    /// a whole does not show. The numbers are for somebody who comes from level ground, and with them such a walk would start in the wrong gait.
+    pub fn grade(x: f64, ground: &Ground) -> f64 {
+        let rise = ground.height(x + AHEAD) - ground.height(x - BEHIND);
+        within(rise / (AHEAD + BEHIND), STEEPEST)
+    }
+
+    /// Shifts the reflexes to those for this grade.
+    pub fn climb(&self, gains: &mut Gains, grade: f64) {
+        // On level ground, not even a rounding error may change.
+        if grade > 0.0 {
+            gains.add(&self.look.uphill, grade / STEEP);
+        } else if grade < 0.0 {
+            gains.add(&self.look.downhill, -grade / STEEP);
+        }
+    }
+
     /// Lets the reflexes answer once while the person looks. Afterwards, they are as strong as before. `aim` comes on top.
     pub fn step(
         &mut self,
@@ -313,7 +359,11 @@ impl Looking {
         let swings = PerSide::new(|side| reflexes.swinging(side));
         let seen = self.see(senses, swings, ground);
         let before = *reflexes.gains();
-        let (aims, gains) = self.answer(&seen, swings, &before);
+        let (aims, mut gains) = self.answer(&seen, swings, &before);
+        let grade = Self::grade(senses.pelvis, ground);
+        for side in Side::BOTH {
+            self.climb(&mut gains[side], grade);
+        }
         *reflexes.gains_mut() = gains;
         let drive = reflexes.step(
             senses,

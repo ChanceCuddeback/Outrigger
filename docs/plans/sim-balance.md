@@ -36,5 +36,5 @@ On December 30, 2026. The tables are in the [README of `sim`](../../sim/README.m
 4. **Muscles and tendons: yes.** The soleus runs up with a tendon that stretches, and half the passive pull helps if its gain is a bit lower. Files that differ by 0.3 % passed 0 and
    11 %, so now each trial shakes the walker.
 
-**Next:** bumps and stairs, with `harden` on them and the look tuned for `sturdy`. Then the curve of Thelen for the passive pull, and Hill's for the speed of muscles, which is three times flatter
+**Next:** bumps and stairs, see [the plan for the ground](sim-ground.md). Later, the curve of Thelen for the passive pull, and Hill's for the speed of muscles, which is three times flatter
 here when a muscle hardly moves.

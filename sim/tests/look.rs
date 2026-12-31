@@ -221,3 +221,94 @@ fn manages_means_beyond_the_last_edge() {
     assert!(!short.manages(&walk, &walker));
     assert!(walker.senses().legs[Side::Right].other_ankle < 4.6);
 }
+
+/// Files with only the numbers for edges.
+#[test]
+fn a_walker_who_only_sees_edges_can_be_read() {
+    let looks = numbers("looks").1.numbers();
+    assert!(looks[..Look::EDGES].iter().any(|x| *x != 0.0));
+    assert!(looks[Look::EDGES..].iter().all(|x| *x == 0.0));
+}
+
+#[test]
+fn it_sees_how_steep_it_is() {
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} {b}");
+    close(Looking::grade(20.0, &Ground::level()), 0.0);
+    // The ramp goes from 5 to 15 m.
+    let ramp = |angle| Ground::slope(angle).unwrap();
+    close(Looking::grade(10.0, &ramp(0.1)), 0.1_f64.tan());
+    close(Looking::grade(10.0, &ramp(-0.1)), -0.1_f64.tan());
+    close(Looking::grade(2.0, &ramp(0.1)), 0.0);
+    assert!(Looking::grade(f64::NAN, &ramp(0.1)).is_finite());
+}
+
+#[test]
+fn the_gait_shifts_with_the_grade() {
+    let all = numbers("level").reflexes();
+    let level = Gains::from_numbers(&all);
+    let more: [f64; 51] = std::array::from_fn(|i| 0.01 * i as f64);
+    let looking = Looking::new(Look {
+        uphill: more,
+        ..Look::default()
+    });
+    let at = |grade| {
+        let mut gains = level;
+        looking.climb(&mut gains, grade);
+        gains
+    };
+    // Level and downhill stay as they were, to the last bit.
+    assert_eq!(at(0.0), level);
+    assert_eq!(at(-0.2), level);
+    // 20 % is twice as much as 10 %.
+    let there = Gains::from_numbers(&std::array::from_fn(|i| all[i] + 2.0 * more[i]));
+    let up = at(0.2);
+    for (a, b) in [
+        (up.lean, there.lean),
+        (up.leg, there.leg),
+        (up.sol_force, there.sol_force),
+        (up.vas_landing, there.vas_landing),
+    ] {
+        assert!((a - b).abs() < 1e-9, "{a} {b}");
+    }
+}
+
+/// The setup that `sturdy` and `ground` were tuned with.
+fn sturdy_setup(more: &str) -> Setup {
+    let line = format!("--like sturdy {more}");
+    Setup::read(line.split_whitespace().map(String::from), |_, _| Ok(false)).unwrap()
+}
+
+/// So `ground` keeps all that `sturdy` can do there.
+#[test]
+fn on_level_ground_the_walker_for_ramps_is_the_sturdy_one() {
+    let setup = sturdy_setup("--seconds 8");
+    let person = setup.person().unwrap();
+    let walk = |name| setup.walk(&person, &numbers(name), None).unwrap().0;
+    assert_eq!(walk("sturdy"), walk("ground"));
+}
+
+/// Of 8 ramps of 2.4° each, it was 6 up and 8 down, and 3 and 2 for `sturdy`. Another computer may round differently, so this asks for less.
+#[test]
+fn the_walker_for_ramps_gets_up_and_down_low_ones() {
+    use outrigger_sim::trial::{Kind, exam_of};
+    let setup = sturdy_setup("");
+    let mut all = (0, 0);
+    for kind in [Kind::RampUp, Kind::RampDown] {
+        // The first grade.
+        let ramps = &exam_of(&[kind], 5000, 8)[..8];
+        let managed = |name| {
+            let tries: Vec<Vec<f64>> = (0..8).map(|i| vec![f64::from(i)]).collect();
+            let passed = in_parallel(&tries, |i| {
+                let trial = &ramps[i[0] as usize];
+                let person = trial.person(&setup).unwrap().unwrap();
+                let went = trial.outcome(&setup, &numbers(name), &person).unwrap();
+                f64::from(u8::from(went.passed))
+            });
+            passed.iter().sum::<f64>() as usize
+        };
+        let (sturdy, ground) = (managed("sturdy"), managed("ground"));
+        println!("{}: {sturdy} and {ground} of 8", kind.name());
+        all = (all.0 + sturdy, all.1 + ground);
+    }
+    assert!(all.1 >= 10 && all.1 > all.0 + 3, "{all:?} of 16");
+}

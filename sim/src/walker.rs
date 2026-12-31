@@ -222,6 +222,23 @@ const SOLEUS: usize = 14;
 const TOES: usize = 15;
 
 impl Numbers {
+    /// How many there are, with those of the [`Look`].
+    pub const COUNT: usize = 81 + Look::COUNT;
+
+    /// All of them: first the 81, and then those of the [`Look`].
+    pub fn all(&self) -> [f64; Self::COUNT] {
+        let look = self.1.numbers();
+        std::array::from_fn(|i| if i < 81 { self.0[i] } else { look[i - 81] })
+    }
+
+    /// The other way round.
+    pub fn from_all(all: &[f64; Self::COUNT]) -> Self {
+        Self(
+            std::array::from_fn(|i| all[i]),
+            Look::from_numbers(&std::array::from_fn(|i| all[81 + i])),
+        )
+    }
+
     /// Reads them from a text file, with spaces or new lines in between.
     pub fn read(path: impl AsRef<Path>) -> Result<Self, Error> {
         let path = path.as_ref();
@@ -235,6 +252,12 @@ impl Numbers {
             .collect::<Result<Vec<_>, _>>()?;
         let look = match numbers.get(81..) {
             Some([]) => Some(Look::default()),
+            // Somebody who sees edges only.
+            Some(more) if more.len() == Look::EDGES => {
+                let mut all = [0.0; Look::COUNT];
+                all[..Look::EDGES].copy_from_slice(more);
+                Some(Look::from_numbers(&all))
+            }
             Some(more) => more.try_into().ok().map(Look::from_numbers),
             None => None,
         };
