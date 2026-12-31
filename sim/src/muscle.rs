@@ -99,9 +99,94 @@ pub struct Shape {
     fall: f64,
     /// Over which difference between excitation and activation one time turns into the other.
     smoothing: f64,
+    traits: Traits,
 }
 
+/// What can be different about our own muscles, to find out what matters. At first, relaxed fibers pull half as hard as in
+/// MuJoCo. Everything else is as there, or as the search for the first elastic walker had it. [`Traits::MUJOCO`] is without that.
+///
+/// This is for studies of the model. It is not for tuning a walker: a person cannot choose any of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Traits {
+    /// How hard fibers resist at the fastest speed, as a share of the strongest pull (parallel damping). 0.01 at first. Millard and others
+    /// (Journal of Biomechanical Engineering, 2013) take 0.1, and found 0.016 for the soleus of a rat. Only counts with an elastic tendon.
+    pub damping: f64,
+    /// At which share of the strongest pull an elastic tendon is as long as the stiff one. [`USUAL_PULL`] at first.
+    pub same_at: f64,
+    /// How the pull depends on the speed.
+    pub speeds: Speeds,
+    /// Muscles take so many times as long to wake up and to relax. 1 at first, which is 10 and 40 ms.
+    pub slower: f64,
+    /// Relaxed fibers that get stretched pull so many times as hard as in MuJoCo. 0.5 at first.
+    ///
+    /// The muscles of this model are stiffer here than those of others: at 1.2 usual lengths they pull with 0.05 to 0.18 of their strongest
+    /// pull, depending on the muscle. The curve of Thelen (Journal of Biomechanical Engineering, 2003) for young adults gives 0.03. Walkers
+    /// with elastic tendons stay up far more often with 0.5, but not with 0.75 or 0.35. So the direction comes from measurements, and the
+    /// number itself was picked because it works best.
+    pub passive: f64,
+}
+
+impl Traits {
+    /// Those of MuJoCo. A [`Shape`] that was just read has them, and `walkers/elastic.txt` was tuned with them.
+    pub const MUJOCO: Self = Self {
+        damping: DAMPING,
+        same_at: USUAL_PULL,
+        speeds: Speeds::MuJoCo,
+        slower: 1.0,
+        passive: 1.0,
+    };
+}
+
+impl Default for Traits {
+    fn default() -> Self {
+        Self {
+            passive: 0.5,
+            ..Self::MUJOCO
+        }
+    }
+}
+
+/// How the pull of active fibers depends on their speed (force-velocity curve).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Speeds {
+    /// Two parabolas. Close to standstill, fibers lose twice the share of the pull that their speed is of the fastest.
+    #[default]
+    MuJoCo,
+    /// The hyperbola of Hill, as in the muscles that the reflexes were made for (Geyer, Seyfarth and Blickhan, Proceedings of the Royal Society
+    /// B, 2003): close to standstill, fibers that shorten lose six times that share, and those that get stretched gain even more. How hard
+    /// they pull at most stays that of the model.
+    Hill,
+}
+
+/// How bent Hill's curve is, and how much steeper it is for fibers that get longer. Both from Geyer and others (2003).
+const HILL: f64 = 5.0;
+const STEEPER: f64 = 7.56;
+
 impl Shape {
+    /// The same muscle with these traits instead of its usual ones. A trait that makes no sense is an error.
+    pub fn with(mut self, traits: Traits) -> Result<Self, Error> {
+        let Traits {
+            damping,
+            same_at,
+            slower,
+            passive,
+            ..
+        } = traits;
+        // Written so that NaN is wrong as well.
+        let sound = damping > 0.0
+            && damping <= 1.0
+            && same_at > 0.0
+            && same_at < 1.0
+            && slower > 0.0
+            && slower <= 100.0
+            && (0.0..=100.0).contains(&passive);
+        if !sound {
+            return Err(Error::Input(format!("no muscle can be like {traits:?}")));
+        }
+        self.traits = traits;
+        Ok(self)
+    }
+
     /// Reads a muscle of the model.
     ///
     /// The world must be the one with MuJoCo's own muscles, from before [`pullers`]. Something else than a muscle is an error, and so is a
@@ -162,6 +247,7 @@ impl Shape {
             rise,
             fall,
             smoothing,
+            traits: Traits::MUJOCO,
         };
         // Written so that NaN is wrong as well.
         let sound = [
@@ -229,6 +315,20 @@ impl Shape {
         let more = self.braking - 1.0;
         if speed <= -1.0 {
             (0.0, 0.0)
+        } else if self.traits.speeds == Speeds::Hill {
+            if speed <= 0.0 {
+                let below = 1.0 - HILL * speed;
+                ((1.0 + speed) / below, (1.0 + HILL) / (below * below))
+            } else if speed < 1.0 {
+                let steep = STEEPER * HILL;
+                let below = 1.0 + steep * speed;
+                (
+                    self.braking - more * (1.0 - speed) / below,
+                    more * (1.0 + steep) / (below * below),
+                )
+            } else {
+                (self.braking, 0.0)
+            }
         } else if speed <= 0.0 {
             ((speed + 1.0) * (speed + 1.0), 2.0 * (speed + 1.0))
         } else if speed <= more {
@@ -244,12 +344,13 @@ impl Shape {
     fn at_rest(&self, length: f64) -> (f64, f64) {
         let width = (0.5 * (self.longest - 1.0)).max(TINY);
         let x = (length - 1.0) / width;
+        let most = self.passive * self.traits.passive;
         if x <= 0.0 {
             (0.0, 0.0)
         } else if x <= 1.0 {
-            (self.passive * 0.5 * x * x, self.passive * x / width)
+            (most * 0.5 * x * x, most * x / width)
         } else {
-            (self.passive * (x - 0.5), self.passive / width)
+            (most * (x - 0.5), most / width)
         }
     }
 
@@ -257,7 +358,10 @@ impl Shape {
     fn waking(&self, excitation: f64, activation: f64) -> f64 {
         let missing = excitation.clamp(0.0, 1.0) - activation;
         let slower = 0.5 + 1.5 * activation.clamp(0.0, 1.0);
-        let (rise, fall) = (self.rise * slower, self.fall / slower);
+        let (rise, fall) = (
+            self.traits.slower * self.rise * slower,
+            self.traits.slower * self.fall / slower,
+        );
         let time = if self.smoothing < TINY {
             if missing > 0.0 { rise } else { fall }
         } else {
@@ -353,7 +457,12 @@ impl Spring {
         // Both parts have the same slope where they meet, and the pull is 1 at `strain`.
         let slope = base * BEND * BEND.exp();
         let soft = strain / (1.0 + (1.0 - SOFT_UP_TO) / slope);
-        let usual = soft * (USUAL_PULL / base).ln_1p() / BEND;
+        let same_at = shape.traits.same_at;
+        let usual = if same_at <= SOFT_UP_TO {
+            soft * (same_at / base).ln_1p() / BEND
+        } else {
+            soft * (1.0 + (same_at - SOFT_UP_TO) / slope)
+        };
         let slack = shape.tendon / (1.0 + usual);
         Some(Self {
             slack,
@@ -525,10 +634,10 @@ impl Fiber {
             let (passive, more_passive) = shape.at_rest(x);
             let (pull, stiffness) = spring.pull(length - x * shape.usual);
             (
-                self.activation * active * moving + passive + DAMPING * speed - pull,
+                self.activation * active * moving + passive + shape.traits.damping * speed - pull,
                 self.activation * (more_active * moving + active * more_moving / farthest)
                     + more_passive
-                    + DAMPING / farthest
+                    + shape.traits.damping / farthest
                     + stiffness * shape.usual,
             )
         });

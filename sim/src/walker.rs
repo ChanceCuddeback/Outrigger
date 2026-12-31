@@ -1,7 +1,7 @@
 //! A person of 22 muscles who walks in a plane and wears an exoskeleton on each leg.
 //!
 //! A step of the [`Walker`] takes 20 ms: the nerves feel, the reflexes excite the muscles, and then MuJoCo makes 10 steps of 2 ms. The motors
-//! get a new torque in each of those.
+//! get a new torque in each of those. With other [`Nerves`], the reflexes answer more often than once in a step.
 //!
 //! This follows the walker of [MyoAssist](https://github.com/neumovelab/myoassist) (Apache License 2.0) with 22 muscles, in 2D and without
 //! delays, and the one in `python/bench` that puts another device on it. It was changed: it is rewritten in Rust, and only has what is used
@@ -16,7 +16,8 @@ use crate::cuff::{Cuff, Worn};
 use crate::exo::{Exo, Readings};
 use crate::ground::Ground;
 use crate::look::{Look, Looking};
-use crate::muscle::{Fiber, Shape, Tendon, pullers, reach};
+use crate::muscle::{Fiber, Shape, Tendon, Traits, pullers, reach};
+use crate::nerves::{Lines, Nerves};
 use crate::reflex::{Aim, Drive, Gains, LegSenses, Muscle, Reflexes, Senses};
 use crate::sensors::Sensors;
 use crate::stride::Meter;
@@ -26,9 +27,9 @@ use crate::{GRAVITY, PerSide, Side};
 /// A cuff that is stiffer than this, in N·m/rad, makes the light foot shake in the air at steps of 2 ms.
 const STIFFEST_CUFF: f64 = 1000.0;
 /// How often the motors get a new torque in each step of the muscles.
-const TURNS: usize = 10;
+pub(crate) const TURNS: usize = 10;
 /// How long a step of the physics has to be, in s. The numbers of the walkers were found with it.
-const TURN: f64 = 0.002;
+pub(crate) const TURN: f64 = 0.002;
 /// How long a step of the muscles is, in s.
 pub const STEP: f64 = 0.02;
 /// Averages of a [`Walk`] begin after this time, in s, because the first steps are not like the others.
@@ -55,6 +56,21 @@ pub enum Muscles {
         /// The same for all other tendons. 0.049 is usual.
         others: f64,
     },
+    /// Our own ones, each with a tendon of its own. To find out what matters.
+    Made(Made),
+}
+
+/// Muscles of which everything can be chosen.
+///
+/// Tendons are in the order of [`Muscle::ALL`], and stretch by this share at the strongest pull. 0 is a stiff one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Made {
+    /// What pulls at the bones.
+    pub strain: [f64; 11],
+    /// What the nerves feel: the force that muscles with these tendons would have at the same excitation and length. Normally the same.
+    pub felt: [f64; 11],
+    /// What the fibers are like.
+    pub traits: Traits,
 }
 
 impl Muscles {
@@ -63,6 +79,32 @@ impl Muscles {
         achilles: 0.10,
         others: 0.049,
     };
+
+    /// The same muscles with other traits. Those of MuJoCo stay as they are, because nobody can change them.
+    #[must_use]
+    pub fn with(self, traits: Traits) -> Self {
+        self.made()
+            .map_or(self, |made| Self::Made(Made { traits, ..made }))
+    }
+
+    /// Everything about them, if they are our own.
+    pub fn made(self) -> Option<Made> {
+        match self {
+            Self::MuJoCo => None,
+            Self::Elastic { achilles, others } => {
+                let strain = Muscle::ALL.map(|muscle| match muscle {
+                    Muscle::Sol | Muscle::Gas => achilles,
+                    _ => others,
+                });
+                Some(Made {
+                    strain,
+                    felt: strain,
+                    traits: Traits::default(),
+                })
+            }
+            Self::Made(made) => Some(made),
+        }
+    }
 }
 
 /// A body and the ground under it. Any number of [`Walker`]s can be made from it, which is much faster than reading the model again.
@@ -71,6 +113,8 @@ pub struct Person {
     blueprint: Blueprint,
     /// The muscles, if they are not those of MuJoCo.
     own: Option<PerSide<[(Shape, Tendon); 11]>>,
+    /// Those that the nerves feel, if they are others.
+    felt: Option<PerSide<[(Shape, Tendon); 11]>>,
     ground: Ground,
 }
 
@@ -78,36 +122,51 @@ impl Person {
     /// Reads the model and puts it on this ground.
     pub fn new(ground: Ground, muscles: Muscles) -> Result<Self, Error> {
         let original = Blueprint::from_file_with(model(), |xml| ground.put_into(&xml))?;
-        let Muscles::Elastic { achilles, others } = muscles else {
+        let Some(made) = muscles.made() else {
             return Ok(Self {
                 blueprint: original,
                 own: None,
+                felt: None,
                 ground,
             });
         };
-        for strain in [achilles, others] {
-            if !(1e-6..=1.0).contains(&strain) {
+        let stiff = matches!(muscles, Muscles::Made(_));
+        for strain in made.strain.into_iter().chain(made.felt) {
+            if !((1e-6..=1.0).contains(&strain) || stiff && strain == 0.0) {
                 return Err(Error::Input(format!(
                     "a tendon cannot stretch by {strain} of its length"
                 )));
             }
         }
         let world = World::new(&original);
-        let own = PerSide::try_new(|side| {
-            let mut made = Vec::with_capacity(11);
-            for (muscle, place) in Muscle::ALL.into_iter().zip(self::muscles(&world, side)?) {
-                let tendon = match muscle {
-                    Muscle::Sol | Muscle::Gas => Tendon::Elastic { strain: achilles },
-                    _ => Tendon::Elastic { strain: others },
-                };
-                made.push((Shape::of(&world, place)?, tendon));
-            }
-            Ok::<_, Error>(std::array::from_fn(|i| made[i]))
-        })?;
+        let make = |strains: [f64; 11]| {
+            PerSide::try_new(|side| {
+                let mut made_ones = Vec::with_capacity(11);
+                for (strain, place) in strains.into_iter().zip(self::muscles(&world, side)?) {
+                    let tendon = if strain == 0.0 {
+                        Tendon::Stiff
+                    } else {
+                        Tendon::Elastic { strain }
+                    };
+                    made_ones.push((Shape::of(&world, place)?.with(made.traits)?, tendon));
+                }
+                Ok::<_, Error>(std::array::from_fn(|i| made_ones[i]))
+            })
+        };
+        let own = make(made.strain)?;
+        let other = |(felt, strain): (&f64, &f64)| felt.to_bits() != strain.to_bits();
+        let felt = made
+            .felt
+            .iter()
+            .zip(&made.strain)
+            .any(other)
+            .then(|| make(made.felt))
+            .transpose()?;
         let blueprint = Blueprint::from_file_with(model(), |xml| pullers(&ground.put_into(&xml)?))?;
         Ok(Self {
             blueprint,
             own: Some(own),
+            felt,
             ground,
         })
     }
@@ -124,6 +183,7 @@ impl From<Blueprint> for Person {
         Self {
             blueprint,
             own: None,
+            felt: None,
             ground: Ground::level(),
         }
     }
@@ -156,6 +216,10 @@ const AT_START: [Muscle; 9] = [
 /// look.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Numbers(pub [f64; 81], pub Look);
+
+/// Where in the [`Numbers`] it says how strongly the soleus and the flexor of the toes answer to their own force.
+const SOLEUS: usize = 14;
+const TOES: usize = 15;
 
 impl Numbers {
     /// Reads them from a text file, with spaces or new lines in between.
@@ -195,6 +259,32 @@ impl Numbers {
     /// Those that say how strong the reflexes are, for [`Gains::from_numbers`].
     pub fn reflexes(&self) -> [f64; 51] {
         std::array::from_fn(|i| self.0[i])
+    }
+
+    /// Where to start a search for somebody with tendons that stretch, from a walker that was found with stiff ones.
+    ///
+    /// Two muscles have to answer to their own force differently (`tendon gains` works it out from the walks of `level` and `tutorial`):
+    ///
+    /// - **The soleus less:** times `1 - 0.25 √achilles`, so 0.92 for a tendon that stretches by 10 %. With little pull, the fibers behind a soft
+    ///   tendon are longer, so they pull harder, and as they answer to that, the calf would pull too early.
+    /// - **The flexor of the toes more:** times `1 + 140 others²`, so 1.34 for 4.9 %. It pulls with all it has, its tendon is 8 times as long as
+    ///   its fibers, and so these get too short.
+    ///
+    /// `achilles` and `others` are those of [`Muscles::Elastic`], up to 0.12 and 0.05. More than that was not tried, and is an error. With 0,
+    /// nothing changes.
+    ///
+    /// **This replaces no search.** Of 80 trials, each with other numbers that are up to 1 % away, walkers with tendons of 0.10 pass 8 % with
+    /// the rule and 1 % without it. With stiff tendons they pass 29 %.
+    pub fn for_tendons(&self, achilles: f64, others: f64) -> Result<Self, Error> {
+        if !((0.0..=0.12).contains(&achilles) && (0.0..=0.05).contains(&others)) {
+            return Err(Error::Input(format!(
+                "there is no rule for tendons that stretch by {achilles} and {others}"
+            )));
+        }
+        let mut numbers = *self;
+        numbers.0[SOLEUS] *= 1.0 - 0.25 * achilles.sqrt();
+        numbers.0[TOES] *= 1.0 + 140.0 * others * others;
+        Ok(numbers)
     }
 
     /// Puts the person into the pose at the start.
@@ -349,6 +439,17 @@ const fn motor_name(side: Side) -> &'static str {
     }
 }
 
+/// Somebody pushes the person at the pelvis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Push {
+    /// When it begins, in s since the start.
+    pub time: f64,
+    /// How hard, in N. Forward is positive.
+    pub force: f64,
+    /// For how long, in s.
+    pub seconds: f64,
+}
+
 /// How a person walks, apart from the reflexes.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -360,12 +461,25 @@ pub struct Settings {
     /// How steep it is, in rad. Uphill is positive. See [`Ground::slope`] for a floor that is really tilted.
     ///
     /// Gravity is tilted instead of the floor. So heights, and the lean that the nerves feel, are measured from the floor and not from upright.
+    /// [`plumb`](Self::plumb) puts the lean right.
     pub slope: f64,
+    /// Whether the nerves feel the lean of the trunk against true upright if gravity is tilted, as the inner ear does.
+    ///
+    /// Without it, they feel it against the floor, as in MyoAssist: uphill, somebody who stands upright seems to lean forward by the slope. It
+    /// also moves where the leg should land, which is measured from upright. It changes nothing if gravity is not tilted, and
+    /// [`Ground::slope`] does not need it.
+    pub plumb: bool,
     /// How much the nerves feel of how fast the trunk leans over, from 0 to 1.
     ///
     /// MyoAssist reads the turning about the wrong axis, which is always 0 in a plane. So its walkers never had this reflex, and 0 is right for
     /// them. A walker needs to be tuned with it, with `tune --balance yes`.
     pub balance: f64,
+    /// How often the reflexes answer, and how late. A walker needs to be tuned with it.
+    pub nerves: Nerves,
+    /// A push, if there is one.
+    pub push: Option<Push>,
+    /// How much faster the walk begins than the numbers of the walker say, in m/s.
+    pub faster: f64,
     /// Where the noise of the sensors begins. The same number gives the same walk.
     pub seed: u64,
 }
@@ -565,6 +679,8 @@ pub struct Walker {
     parts: PerSide<Parts>,
     /// The muscles, if they are not those of MuJoCo, and how strongly they are excited now.
     fibers: Option<PerSide<[Fiber; 11]>>,
+    /// Muscles that pull at nothing. The nerves feel these instead, if there are any.
+    felt: Option<PerSide<[Fiber; 11]>>,
     excited: Drive,
     /// Only for legs that wear a device.
     cuffs: PerSide<Option<Worn>>,
@@ -572,8 +688,14 @@ pub struct Walker {
     meters: PerSide<Meter>,
     pelvis: Body,
     balance: f64,
+    /// So much of the lean over the floor is the slope and no lean, in rad.
+    sloping: f64,
     forward: Joint,
+    push: Option<Push>,
     reflexes: Reflexes,
+    nerves: Nerves,
+    /// What the nerves have not brought yet, if they are not at once.
+    lines: Option<Lines>,
     aim: PerSide<Aim>,
     looking: Option<Looking>,
     sensors: Sensors,
@@ -602,6 +724,19 @@ impl Walker {
                 "a number of the walker is not finite".to_owned(),
             ));
         }
+        let push = settings
+            .push
+            .map_or([0.0; 3], |push| [push.time, push.force, push.seconds]);
+        if !push
+            .iter()
+            .chain([&settings.faster])
+            .all(|number| number.is_finite())
+        {
+            return Err(Error::Input(
+                "a push or a change of the pace is not finite".to_owned(),
+            ));
+        }
+        settings.nerves.check()?;
         if !settings.slope.is_finite() || settings.slope.abs() >= FRAC_PI_2 {
             return Err(Error::Input(format!(
                 "nobody can walk on a slope of {} rad",
@@ -641,6 +776,8 @@ impl Walker {
 
         world.pose("walk_left")?;
         numbers.pose(&mut world)?;
+        let pace = world.joint("pelvis_tx")?;
+        world.set_speed(pace, world.speed(pace) + settings.faster);
         let active = numbers.activations();
         if person.own.is_none() {
             for side in Side::BOTH {
@@ -659,19 +796,22 @@ impl Walker {
         world.set_position(height, world.position(height) - lowest);
         world.refresh();
 
-        let fibers = person.own.as_ref().map(|own| {
-            PerSide::new(|side| {
-                std::array::from_fn(|i| {
-                    let (shape, tendon) = own[side][i];
-                    Fiber::new(
-                        shape,
-                        tendon,
-                        reach(&world, parts[side].muscles[i]).length,
-                        active[side][i],
-                    )
+        let fibers = |of: &Option<PerSide<[(Shape, Tendon); 11]>>| {
+            of.as_ref().map(|own| {
+                PerSide::new(|side| {
+                    std::array::from_fn(|i| {
+                        let (shape, tendon) = own[side][i];
+                        Fiber::new(
+                            shape,
+                            tendon,
+                            reach(&world, parts[side].muscles[i]).length,
+                            active[side][i],
+                        )
+                    })
                 })
             })
-        });
+        };
+        let (fibers, felt) = (fibers(&person.own), fibers(&person.felt));
         let cuffs = settings.cuff.map_or_else(PerSide::default, |cuff| {
             PerSide::new(|side| {
                 let carries = if side == Side::Right {
@@ -704,16 +844,22 @@ impl Walker {
         let mut walker = Self {
             pelvis: world.body("pelvis")?,
             balance: settings.balance,
+            sloping: if settings.plumb { settings.slope } else { 0.0 },
             forward: world.joint("pelvis_tx")?,
+            push: settings.push,
             reflexes: Reflexes::new(
                 PerSide::new(|_| Gains::from_numbers(&numbers.reflexes())),
                 Side::Right,
-            ),
+            )
+            .with_lag(settings.nerves.lag()),
+            nerves: settings.nerves,
+            lines: Lines::new(settings.nerves),
             aim: PerSide::default(),
             looking: None,
             sensors: sensors.over(move |x| floor.height(x)),
             ground,
             fibers,
+            felt,
             excited: Drive::default(),
             cuffs,
             learner: None,
@@ -772,6 +918,11 @@ impl Walker {
             .map(|fibers| &fibers[side][muscle as usize])
     }
 
+    /// The muscle that the nerves feel instead of [`fiber`](Self::fiber), if they feel another one. See [`Made::felt`].
+    pub fn felt(&self, side: Side, muscle: Muscle) -> Option<&Fiber> {
+        self.felt.as_ref().map(|felt| &felt[side][muscle as usize])
+    }
+
     /// The cuff on a leg, if there is one.
     pub fn cuff(&self, side: Side) -> Option<&Worn> {
         self.cuffs[side].as_ref()
@@ -826,7 +977,7 @@ impl Walker {
                 / (self.mass * ROUNDED_GRAVITY)
         };
         Senses {
-            lean: self.lean(),
+            lean: self.lean() - self.sloping,
             lean_rate: self.balance * self.lean_rate(),
             pelvis: world.place(self.pelvis)[0],
             pelvis_speed: world.velocity(self.pelvis)[0],
@@ -849,7 +1000,7 @@ impl Walker {
         }
     }
 
-    /// How far the trunk leans forward, in rad, from -π/2 to π/2.
+    /// How far the trunk leans forward over the floor, in rad, from -π/2 to π/2.
     fn lean(&self) -> f64 {
         let [w, x, y, z] = self.world.quaternion(self.pelvis);
         (2.0 * (w * y - z * x)).clamp(-1.0, 1.0).asin()
@@ -885,6 +1036,9 @@ impl Walker {
                 let now = reach(&self.world, muscle);
                 let pull = fiber.step(self.excited[side][i], now.length, now.speed, TURN);
                 self.world.command(muscle, -pull);
+                if let Some(felt) = &mut self.felt {
+                    felt[side][i].step(self.excited[side][i], now.length, now.speed, TURN);
+                }
             }
         }
     }
@@ -892,7 +1046,7 @@ impl Walker {
     /// How hard a muscle pulls, as a share of the most that it can.
     fn pull(&self, side: Side, muscle: usize) -> f64 {
         let parts = &self.parts[side];
-        if let Some(fibers) = &self.fibers {
+        if let Some(fibers) = self.felt.as_ref().or(self.fibers.as_ref()) {
             return fibers[side][muscle].force() / parts.strongest[muscle];
         }
         -self.world.force(parts.muscles[muscle]) / parts.strongest[muscle]
@@ -935,12 +1089,7 @@ impl Walker {
 
     /// Walks on for 20 ms.
     pub fn step(&mut self, exo: &mut (impl Exo + ?Sized)) -> Result<Moment, Error> {
-        let senses = self.senses();
-        let drive = match &mut self.looking {
-            Some(looking) => looking.step(&mut self.reflexes, &senses, &self.aim, &self.ground),
-            None => self.reflexes.step(&senses, &self.aim),
-        };
-        let moment = self.step_with(&drive, exo)?;
+        let moment = self.go(None, exo)?;
         if let Some(learner) = &mut self.learner {
             learner.note(&moment.strides, &mut self.reflexes);
         }
@@ -953,12 +1102,52 @@ impl Walker {
         drive: &Drive,
         exo: &mut (impl Exo + ?Sized),
     ) -> Result<Moment, Error> {
-        self.excite(drive);
+        self.go(Some(drive), exo)
+    }
+
+    /// The reflexes answer to what there is to feel now.
+    fn answer(&mut self) -> Drive {
+        let mut senses = self.senses();
+        if let Some(lines) = &mut self.lines {
+            senses = lines.feel(senses);
+        }
+        match &mut self.looking {
+            Some(looking) => looking.step(&mut self.reflexes, &senses, &self.aim, &self.ground),
+            None => self.reflexes.step(&senses, &self.aim),
+        }
+    }
+
+    /// Goes on for 20 ms, with this drive or with that of the reflexes.
+    fn go(
+        &mut self,
+        given: Option<&Drive>,
+        exo: &mut (impl Exo + ?Sized),
+    ) -> Result<Moment, Error> {
         let mut rows = [Row::default(); TURNS];
-        for row in &mut rows {
+        let mut drive = given.copied().unwrap_or_default();
+        for (i, row) in rows.iter_mut().enumerate() {
+            let answers = given.is_none() && i % self.nerves.every == 0;
+            if answers {
+                // Forces and loads stay those of the last step, in each of these answers.
+                self.world.look();
+                drive = self.answer();
+            }
+            match &mut self.lines {
+                Some(lines) if given.is_none() => {
+                    let arrived = lines.tell(drive);
+                    self.excite(&arrived);
+                }
+                _ if answers || i == 0 => self.excite(&drive),
+                _ => {}
+            }
             *row = self.turn(exo)?;
         }
-        self.world.refresh();
+        if self.nerves.every == TURNS {
+            self.world.refresh();
+        } else {
+            // Half as much work, and then no answer feels newer forces than the others.
+            self.world.look();
+        }
         let (mut all, mut calf) = (Average::default(), Average::default());
         for side in Side::BOTH {
             for muscle in Muscle::ALL {
@@ -1037,6 +1226,15 @@ impl Walker {
                 own: self.world.force(parts.motor) - self.world.actuated(parts.ankle),
             };
             self.push(side, helped);
+        }
+        if let Some(push) = self.push {
+            let now = self.world.time() - push.time + TURN / 2.0;
+            let force = if (0.0..push.seconds).contains(&now) {
+                push.force
+            } else {
+                0.0
+            };
+            self.world.push(self.forward, force);
         }
         self.contract();
         self.world.step()?;
