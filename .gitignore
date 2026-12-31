@@ -1,2 +1,7 @@
-/target
+target/
 /output
+/data
+__pycache__/
+/.superpowers
+.venv/
+MUJOCO_LOG.TXT
