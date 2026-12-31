@@ -164,14 +164,12 @@ impl FootTilt {
 
         if seconds > 0.0 && !gap {
             if stands > UNSURE {
-                // The speed is that of a foot that turns around its ball.
-                let state = known.estimate().mean;
-                let ([x, z], turns) = (turn(self.arm, state[0]), rate - state[1]);
+                let (off, slope) = self.rolls(&known.estimate().mean, rate);
                 let sigma = STANDS / stands.min(1.0);
                 known = Prediction::from_root(&known)
                     .correct(
-                        Vector2::new(-turns * z - state[2], turns * x - state[3]),
-                        Matrix2x4::new(turns * x, -z, 1.0, 0.0, turns * z, x, 0.0, 1.0),
+                        -off,
+                        slope,
                         Matrix2::identity() * (sigma * sigma * STANDS_ALIKE / seconds),
                         &mut Offset::default(),
                     )
@@ -206,6 +204,15 @@ impl FootTilt {
             imu.accel.dot(&self.up.cross(&self.axis)),
             imu.accel.dot(&self.up),
         ]
+    }
+
+    /// How much faster the IMU moves than that of a foot that turns around its ball, and how that changes with the state.
+    fn rolls(&self, state: &Vector4<f32>, rate: f32) -> (Vector2<f32>, Matrix2x4<f32>) {
+        let ([x, z], turns) = (turn(self.arm, state[0]), rate - state[1]);
+        (
+            Vector2::new(state[2] + turns * z, state[3] - turns * x),
+            Matrix2x4::new(turns * x, -z, 1.0, 0.0, turns * z, x, 0.0, 1.0),
+        )
     }
 
     /// How the state goes on by the IMU alone, and how much less sure it gets.
@@ -246,4 +253,45 @@ fn turn([x, z]: [f32; 2], tilt: f32) -> [f32; 2] {
 /// Turns a direction around an axis.
 fn turn_around(axis: &Vector3<f32>, direction: &Vector3<f32>, angle: f32) -> Vector3<f32> {
     UnitQuaternion::new(axis * angle) * direction
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Slightly wrong ones would hardly show in the tilt.
+    #[test]
+    fn both_derivatives_are_right() {
+        let hinge = Hinge {
+            on_foot: -Vector3::y(),
+            on_shank: -Vector3::y(),
+            foot_up: Vector3::z(),
+            shank_up: Vector3::z(),
+        };
+        let filter = FootTilt::new(&hinge, [-0.07, 0.03]);
+        let imu = Imu {
+            gyro: Vector3::new(0.1, -4.0, 0.2),
+            accel: Vector3::new(6.0, 1.0, 14.0),
+        };
+        let (state, rate, seconds) = (Vector4::new(-0.4, 0.05, 0.3, -0.2), 4.0, 0.01);
+        let (moves, rolls) = (
+            filter.moves(&state, &imu, seconds),
+            filter.rolls(&state, rate),
+        );
+        for k in 0..4 {
+            let near = |by: f32| {
+                let mut near = state;
+                near[k] += by;
+                (
+                    filter.moves(&near, &imu, seconds).state,
+                    filter.rolls(&near, rate).0,
+                )
+            };
+            let (after, before) = (near(0.01), near(-0.01));
+            let error = (after.0 - before.0) / 0.02 - moves.transition.column(k);
+            assert!(error.norm() < 0.002, "{k}: {error}");
+            let error = (after.1 - before.1) / 0.02 - rolls.1.column(k);
+            assert!(error.norm() < 0.002, "{k}: {error}");
+        }
+    }
 }
