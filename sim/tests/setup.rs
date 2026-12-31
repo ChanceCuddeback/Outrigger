@@ -249,6 +249,11 @@ fn a_strap_can_be_as_tight_as_asked() {
     let snug = cuff("--strap snug").unwrap().unwrap();
     assert_eq!(cuff("--strap 30").unwrap(), Some(snug));
     assert!(snug.tight > 0.0 && snug.slack == 0.0);
+    // Half as high, each N presses at half the lever, and moves the cuff twice as far for the same angle.
+    let low = cuff("--strap snug:0.15").unwrap().unwrap();
+    assert!((low.stiffness - snug.stiffness / 4.0).abs() < 1e-9);
+    assert!((low.tight - snug.tight / 2.0).abs() < 1e-9);
+    assert_eq!(cuff("--strap snug:0.3").unwrap(), Some(snug));
     let loose = cuff("--strap loose").unwrap().unwrap();
     assert!(loose.tight == 0.0 && loose.slack > 0.0);
     let plain = cuff("--strap snug --flesh firmer:0,bulge:0,soft:2,frame:0")
@@ -261,6 +266,7 @@ fn a_strap_can_be_as_tight_as_asked() {
         "--strap 900",
         "--strap snug --flesh hard:1",
         "--strap -3",
+        "--strap snug:3",
     ] {
         assert!(cuff(odd).is_err(), "{odd}");
     }

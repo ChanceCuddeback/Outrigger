@@ -597,7 +597,7 @@ differ a little from these.
 
 ### The lidar on the side, looking down
 
-December 30, 2026. **The lidar now sits outside of the bar, 28 cm above the axis of the actuator, and looks 55° down.** The IMUs sit on the bar and on the plate, not on the leg.
+December 30, 2026. **The lidar went to the outside of the bar, 28 cm above the axis of the actuator, and looked 55° down.** Now it is at 22 cm and 44°, see the next section. The IMUs sit on the bar and on the plate, not on the leg.
 [`crates/ankle`](../crates/ankle) says where everything is, and the simulation takes it from there. `FRONT` in `course/lidar.py` is the mount from before. The sections above
 used that one, with the IMUs on the leg.
 
@@ -640,3 +640,42 @@ MyoAssist fell, and the trust sank to 0.85, with the front mount as well. So the
 - **The floor beside the foot is not the floor below it.** Here both are the same. On a curb that runs along the way, or with the foot on an edge, they differ.
 - **The leg only moves in a plane.** A leg that leans sideways moves the lidar's view.
 - **Both IMUs and the encoder are on the device.** They cannot tell how far the leg moves in the cuff.
+
+### The height of the lidar, from geometry
+
+December 30, 2026. **The lidar sits at 22 cm and looks 44° down.** The cuff slides on the bar to fit the wearer, so the lidar is below it on the part that stays, as low as it can be. Why
+that is 22 cm is in [`crates/ankle`](../crates/ankle/README.md#why-the-lidar-is-there).
+
+**The rule was written down before the walks.** Drop foot with foot, slack and friction at their limits, 12 walks each. The stairs were 15 cm high, or 19.6 cm, the highest in a home.
+
+1. The first rule only knew the first step, with an upright leg. It was right for 12 of 14 pairs of mount and stairs. Two low mounts (15 cm at 40°, 12 cm at 35°) saw the first stair, and all 24 walks
+   fell. In the 12 of them that were looked at, that was on the fourth stair or later.
+2. The shank leans forward by 28 to 36° on stairs, so the lidar is lower and looks down more. The second rule knows that. Its limit of 16 cm was chosen on these 14 pairs.
+3. Then came six new mounts and the chosen one, with people 0 to 2, who had no part in the rule:
+
+| Mount | 15 cm stairs: rule, falls | 19.6 cm stairs: rule, falls |
+| --- | --- | --- |
+| **22 cm, 44°** | good, 0 of 12 | good, 0 of 12 |
+| 21 cm, 43° | good, 0 | good, 0 |
+| 25 cm, 48° | good, 0 | good, 0 |
+| 28 cm, 60° | good, 0 | good, 0 |
+| 19 cm, 41° | good, 0 | bad, 1 |
+| 17 cm, 36° | good, 0 | bad, 1 |
+| 21 cm, 48° | good, 0 | bad, 0 |
+| 25 cm, 60° | good, 0 | bad, 0 |
+
+**No mount that the rule calls good let anybody fall. It is careful:** what it calls bad mostly went well with these people, too, who are taller on average than those before.
+
+**The lower place costs nothing.** People 0 to 2, 28 cm and 55° → 22 cm and 44°:
+
+| Errors drawn by chance | Falls | Shape of the push | Size of the push |
+| --- | --- | --- | --- |
+| Healthy, all grounds | 0 → 0 of 42 | 0.89 → 0.89 | 0.82 → 0.82 |
+| Drop foot, all grounds | 0 → 0 of 42 | 0.88 → 0.89 | 0.83 → 0.84 |
+| Drop foot, stairs up | 0 → 0 of 48 | 0.95 → 0.94 | 0.93 → 0.93 |
+| Drop foot, stairs up, errors at their limits | 0 → 0 of 12 | 0.95 → 0.95 | 0.89 → 0.89 |
+| Drop foot, stairs down, without errors | 0 → 0 of 3 | 0.88 → 0.89 | 0.78 → 0.79 |
+| MyoAssist, healthy | 0 → 0 of 18 | | |
+| MyoAssist, weak shin | 5 → 7 of 27 | | |
+
+Half of the errors of the gap in the air are above 35 mm, and it was 34. With so few walks, 5 and 7 falls are no difference that one can be sure of.

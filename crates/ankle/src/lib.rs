@@ -12,19 +12,25 @@
 //! cuff gives, so the leg moves by some degrees in it.
 //!
 //! ```text
-//!        cuff
-//!     lidar ┃ IMU      z
-//!       ⤡   ┃ bar      ↑
-//!           ┃          ┃
+//!        ↕  ┃ cuff
+//!     lidar ┃          z
+//!       ⤡   ┃ IMU      ↑
+//!           ┃ bar      ┃
 //!           ◉ axis     ┗━→ x      y points to the left of the wearer
 //!  ▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂
 //!    IMU   plate
 //! ```
 //!
+//! # The cuff
+//!
+//! **The cuff may slide on the bar, for people of any size.** All sensors sit below it, on the part that stays, so nothing here changes with it. The
+//! controller does not need to know where it is. Somebody of 1.50 m has about 37 cm from the ankle to the knee. So the lowest place of the cuff has to be
+//! above the lidar at 22 cm, and still well below that knee. A higher cuff presses less on the leg for the same torque.
+//!
 //! # What to measure again
 //!
-//! **There is no device yet, so all places are guesses** from its first drawings and from a person of 1.75 m. Measure them on the real one, from the
-//! axis of the actuator. An IMU that sits 1 cm elsewhere changes little. The lidar needs its height to 1 cm, and its angle to 2°.
+//! **There is no device yet.** The place of the lidar follows from what it has to see, and those of the actuator and the IMUs are guesses.
+//! Measure them on the real one, from the axis of the actuator. An IMU that sits 1 cm elsewhere changes little. The lidar may be 2° off.
 
 #![no_std]
 
@@ -38,7 +44,7 @@ use outrigger::{
     smooth::{Settings, Smooth},
     swing::Lift,
 };
-use trimline::nalgebra::{UnitQuaternion, Vector3};
+use trimline::nalgebra::{ComplexField, UnitQuaternion, Vector3};
 
 /// Which leg.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,20 +112,32 @@ pub const PLATE_IMU: Mount = Mount {
     place: [0.06, 0.0, -0.06],
     turn: [0.0; 3],
 };
-/// The IMU high on the bar, just below the cuff. It has the same attitude as the one on the plate, so both read the same while the ankle is at a right
-/// angle.
+/// The IMU on the bar, just below the lidar, on the part that does not slide with the cuff. It has the same attitude as the one on the plate, so both read
+/// the same while the ankle is at a right angle. How high it sits does not matter for how fast it turns, which is what the controller takes from it.
 pub const BAR_IMU: Mount = Mount {
     part: Part::Bar,
-    place: [0.0, 0.005, 0.26],
+    place: [0.0, 0.005, 0.19],
     turn: [0.0; 3],
 };
-/// The lidar, on the outside of the bar. Its x is the middle of its view, which points forward and 55° down, past the actuator to the floor beside the foot.
+/// The lidar, on the outside of the bar, on the part that does not slide with the cuff. Its x is the middle of its view, which points forward and 44° down.
+/// Its long side is the way of walking.
 ///
-/// Its long side is the way of walking. Straight down would show the gap below the foot best, but never the first stair.
+/// # Why there
+///
+/// It sits as low as it can, so the cuff has room to slide above it. [`reach`] says how far ahead it sees what is on top of a step. For people from 1.50 to
+/// 1.95 m, for steps of up to 196 mm, and if the lidar slips by 2° either way, three things have to hold:
+///
+/// 1. **The first step.** With the toes at the front of it, it sees at least 3 cm of its top, which `ahead` needs. The shank leans forward by 7°
+///    when the foot lands there, and more after that.
+/// 2. **The next steps.** On the stairs, the shank leans forward by up to 34°, so the lidar is lower and looks down more. `reach` has to be 16 cm there.
+///    That number comes from simulated walks, and not from physics.
+/// 3. **The floor at the foot.** The lower edge of the view meets it before the ball of the foot.
+///
+/// Below 21.5 cm, no angle does all three. 22 cm leave 44°. **If it sits higher, it has to look down more:** 45 to 50° at 25 cm, and 47 to 55° at 28 cm.
 pub const LIDAR: Mount = Mount {
     part: Part::Bar,
-    place: [0.0, 0.06, 0.28],
-    turn: [0.0, 0.96, 0.0],
+    place: [0.0, 0.06, 0.22],
+    turn: [0.0, 0.768, 0.0],
 };
 /// How much the lidar sees along the way of walking and across it, in rad. Those are 55° and 42°, of an ST VL53L9CX.
 pub const VIEW: [f32; 2] = [0.96, 0.733];
@@ -148,6 +166,26 @@ pub const fn foot(ball: f32) -> Foot {
         ball: [ball, -HEIGHT],
         // It looks beside the foot, so it may also look behind it.
         from: -0.4,
+    }
+}
+
+/// How far in front of the axis this lidar sees the top of a step at least, in m, while somebody stands in front of it. That is where the upper edge of its view
+/// meets that height, so it sees everything that is nearer, too, down to its lower edge.
+///
+/// `step` is how high the top of the step is above the axis, in m, so it is negative for a low one. `lean` is how far the bar leans forward, in rad.
+/// 0 if the step is higher than the lidar, and infinite if the view goes up to the horizon.
+#[must_use]
+pub fn reach(lidar: &Mount, step: f32, lean: f32) -> f32 {
+    let [forward, _, up] = lidar.place;
+    let (sin, cos) = ComplexField::sin_cos(lean);
+    let above = up * cos - forward * sin - step;
+    let edge = lidar.turn[1] - VIEW[0] / 2.0 + lean;
+    if above <= 0.0 {
+        0.0
+    } else if edge <= 0.0 {
+        f32::INFINITY
+    } else {
+        forward * cos + up * sin + above / ComplexField::tan(edge)
     }
 }
 

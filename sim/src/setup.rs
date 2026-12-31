@@ -28,7 +28,7 @@ pub const OPTIONS: &str = "Options:
   --traits T    how elastic muscles are otherwise: hill, damping:0.1, same-at:0.4, slower:1.5, passive:1 (as in MuJoCo, 0.5 at first), with commas in between
   --cuff yes    puts slack and flesh between the motor and the leg. The simple one, which most results are from
   --strap P     a cuff with a shin and a calf, whose flesh gets firmer and thicker when the muscles work. P is how tight it is: loose, snug, tight,
-                or a pressure in mmHg. The IMU of the shank sits on its frame
+                or a pressure in mmHg. The IMU of the shank sits on its frame. snug:0.24 has its middle 24 cm above the ankle, and not 30 cm
   --flesh T     changes that of --strap, which has to come before: soft:1 (times as stiff at rest), firmer:1 (so much stiffer in a muscle that
                 is fully active), bulge:1 (times as much swelling), frame:0 (the IMU of the
                 shank sits on the bone), with commas in between. firmer:0,bulge:0 is flesh that knows no muscles
@@ -335,13 +335,19 @@ impl Setup {
                         "loose" => 0.0,
                         "snug" => 30.0,
                         "tight" => 80.0,
-                        _ => amount(name, &value, false)?,
+                        _ => amount(name, kind, false)?,
                     };
-                    if pressure > 200.0 {
+                    let height = if size.is_empty() {
+                        Strap::default().height
+                    } else {
+                        amount(name, size, false)?
+                    };
+                    if pressure > 200.0 || !(0.1..=0.5).contains(&height) {
                         return Err(unknown());
                     }
                     setup.settings.cuff = Some(Cuff::strapped(Strap {
                         pressure,
+                        height,
                         ..Strap::default()
                     }));
                 }

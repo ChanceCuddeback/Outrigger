@@ -1,7 +1,9 @@
 //! The frame of the ankle device, and where its sensors sit.
 
 use outrigger::ankle::FindHinge;
-use outrigger_ankle::{BAR_IMU, HEIGHT, LIDAR, Mount, PLATE_IMU, Part, Side, VIEW, hinge, point};
+use outrigger_ankle::{
+    BAR_IMU, HEIGHT, LIDAR, Mount, PLATE_IMU, Part, Side, VIEW, hinge, point, reach,
+};
 use recordings::made_up::Roller;
 use trimline::nalgebra::Vector3;
 
@@ -68,8 +70,8 @@ fn a_walk_finds_the_same_hinge_as_the_drawing() {
 
 #[test]
 fn the_middle_of_the_lidar_hits_the_floor_where_a_drawing_says() {
-    // On paper: 28 cm above the axis and 8 cm more above the floor, 55° down.
-    let (height, down) = (0.28 + 0.08_f32, 55_f32.to_radians());
+    // On paper: 22 cm above the axis and 8 cm more above the floor, 44° down.
+    let (height, down) = (0.22 + 0.08_f32, 44_f32.to_radians());
     let [forward, up] = point(0.0, 0.0, height / down.sin()).unwrap();
     assert!((forward - height / down.tan()).abs() < 0.003, "{forward}");
     assert!((up + 0.08).abs() < 0.003, "{up}");
@@ -89,4 +91,55 @@ fn zones_that_may_see_the_device_do_not_count() {
     assert_eq!(point(0.0, 0.0, f32::NAN), None);
     assert_eq!(point(0.0, f32::NAN, 0.3), None);
     assert_eq!(point(0.0, 0.0, 0.0), None);
+}
+
+/// The highest step that a home may have in the US (IRC R311.7.5.1), in m.
+const HIGHEST: f32 = 0.196;
+
+/// Whether a lidar at this height, in m, that looks down by so many degrees does its job for somebody of this height, in m.
+fn does_its_job(height: f32, down: f32, person: f32) -> bool {
+    // Shares of the height of a person after Winter, and 15 mm of shoe.
+    let (ankle, toes, ball) = (0.039 * person + 0.015, 0.118 * person, 0.077 * person);
+    let mount = |slips: f32| Mount {
+        place: [0.0, 0.06, height],
+        turn: [0.0, (down + slips).to_radians(), 0.0],
+        ..LIDAR
+    };
+    let sees = |lean: f32| reach(&mount(2.0), HIGHEST - ankle, lean.to_radians());
+    // The toes touch the first step, and it needs 3 cm of what is on top of it. On the stairs, the next step only has to come into view.
+    let first = sees(7.0) >= toes + 0.03;
+    let next = sees(34.0) >= 0.16;
+    // The lower edge of the view meets the floor before the ball of the foot.
+    let below = (height + ankle) / (down.to_radians() - 0.035 + VIEW[0] / 2.0).tan() <= ball;
+    first && next && below
+}
+
+#[test]
+fn the_lidar_sees_the_highest_step_for_small_and_tall_people_and_sits_as_low_as_it_can() {
+    let everybody =
+        |height, down| (0..10).all(|i| does_its_job(height, down, 1.5 + 0.05 * i as f32));
+    let (height, down) = (LIDAR.place[2], LIDAR.turn[1].to_degrees());
+    assert!(everybody(height, down));
+    // 1 cm lower, there is no angle that does it. The cuff needs the room above.
+    assert!((60..150).all(|down| !everybody(height - 0.01, down as f32 / 2.0)));
+}
+
+#[test]
+fn the_reach_over_a_step_is_that_of_a_drawing() {
+    let half = VIEW[0] / 2.0;
+    let mount = |up, down| Mount {
+        place: [0.0, 0.06, up],
+        turn: [0.0, down + half, 0.0],
+        ..LIDAR
+    };
+    // The upper edge of the view looks 45° down, from 30 cm above the axis. It meets something 10 cm above the axis after 20 cm.
+    let down = 45_f32.to_radians();
+    assert!((reach(&mount(0.3, down), 0.1, 0.0) - 0.2).abs() < 1e-5);
+    // If the leg leans forward by 30°, the lidar is 15 cm ahead and 26 cm up, and looks 75° down.
+    let lean = 30_f32.to_radians();
+    let on_paper = 0.15 + (0.3 * lean.cos() - 0.1) / 75_f32.to_radians().tan();
+    assert!((reach(&mount(0.3, down), 0.1, lean) - on_paper).abs() < 1e-5);
+    // Nothing is seen on top of what is higher than the lidar, and a view above the horizon has no end.
+    assert_eq!(reach(&mount(0.3, down), 0.31, 0.0), 0.0);
+    assert_eq!(reach(&mount(0.3, -0.1), 0.1, 0.0), f32::INFINITY);
 }

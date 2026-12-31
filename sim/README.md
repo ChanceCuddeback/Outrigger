@@ -203,6 +203,18 @@ changes. *Used to it* has 90 m of level ground first, with learning:
 
 So nobody should start on a ramp. Once used to it, no difference can be seen with so few walks. This walker falls on bumps without any help, too.
 
+**How high the cuff is does not matter for the controller.** The lidar was at 28 cm for the tables above. Now it is at 22 cm, 44° down, below a cuff that slides. `sturdy`, 12 walks of 40 s each:
+
+| Middle of the cuff above the ankle (`--strap snug:HEIGHT`) | Drop foot, fell | Healthy, fell | Shape, size of the push |
+| --- | --- | --- | --- |
+| 27 cm | 1 | 0 | 0.99, 0.74 |
+| 30 cm | 0 | 0 | 0.99, 0.75 |
+| 33 cm | 1 | 0 | 0.99, 0.75 |
+| 36 cm | 0 | 0 | 0.99, 0.75 |
+
+Without help, all 12 with drop foot fell (cuff at 27 cm). The middle error of the gap is 4 mm in all of them. On ramps, bumps and the step, 14 of 48 fell who had got used to the motor, and 15 of 48 without help.
+A low cuff has to press harder on the leg for the same torque.
+
 ### Ramps, steps and stairs
 
 On December 30, 2026. **Use `walkers/ground.txt` for them,** with `--like sturdy`. It is `sturdy` with two additions: 19 numbers for edges, as `looks` has, and 102 that
