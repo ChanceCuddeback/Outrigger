@@ -58,7 +58,7 @@ impl Held {
     /// How far above the axis the cuff pushes, in m. `None` if it hardly pushes.
     #[must_use]
     pub fn height(&self) -> Option<f32> {
-        (self.force.abs() > ENOUGH).then(|| self.torque / self.force)
+        (self.force.abs() > ENOUGH).then_some(self.torque / self.force)
     }
 }
 

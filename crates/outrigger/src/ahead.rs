@@ -198,7 +198,7 @@ pub fn step_up(points: &[[f32; 2]], tilt: f32, from: f32) -> f32 {
         let (sum, count) = slices
             .iter()
             .fold((0.0, 0.0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
-        (count >= ENOUGH).then(|| sum / count)
+        (count >= ENOUGH).then_some(sum / count)
     };
     let most = slices
         .windows(5)
