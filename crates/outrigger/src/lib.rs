@@ -12,6 +12,7 @@ pub mod fit;
 pub mod floor;
 pub mod footing;
 pub mod insole;
+pub mod joint;
 pub mod limits;
 pub mod moment;
 pub mod need;

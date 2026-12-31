@@ -58,8 +58,9 @@ use trimline::{
 
 use crate::{
     ahead::{Ahead, Look},
-    ankle::{Ankle, Hinge, JointAngle},
+    ankle::{Ankle, Hinge, JointAngle, wrap},
     clearance::Clearance,
+    joint::{Places, SharedJoint},
     limits::{Guard, Limits},
     need::{Need, Needed},
     swing::Lift,
@@ -131,6 +132,8 @@ pub struct Smooth {
     raised: f32,
     need: Option<Need>,
     needed: Needed,
+    /// The angle of the ankle without the encoder, to check that.
+    check: Option<SharedJoint>,
 }
 
 /// What changes from moment to moment. None of it is a decision.
@@ -213,6 +216,9 @@ const LATELY: f32 = 2.0;
 /// not stand still over the foot. So much time on the floor counts, in s, which takes some steps.
 const APART: f32 = 0.34;
 const COMPARES: f32 = 1.0;
+/// How far the encoder may be off from what both IMUs feel at the joint, in rad. That is 6°, and it begins to trust less from 4° on. In simulated walks with
+/// the errors of real sensors, it was up to 2.9°.
+const SLIPPED: f32 = 0.105;
 /// How steep the ground may seem, in rad.
 const STEEP: f32 = 0.35;
 /// For which share of the time the foot may seem to be on the floor while the leg swings, on average.
@@ -330,7 +336,25 @@ impl Smooth {
                 angle: 0.0,
                 share: 0.0,
             },
+            check: None,
         }
+    }
+
+    /// The same, but it checks the encoder with what both IMUs feel at the [joint](crate::joint), if they sit at these places.
+    ///
+    /// Then it notices within a moment if the encoder is off by 6° or more, and within some s if an IMU has slipped that far. Without this, it compares the
+    /// encoder with each IMU on its own, and that only shows 19° or more. **Both IMUs have to sit on the device,** on the same stiff parts as the
+    /// encoder, and not on the leg.
+    #[must_use]
+    pub const fn checking(mut self, places: Places) -> Self {
+        self.check = Some(SharedJoint::new(self.ankle.hinge(), places));
+        self
+    }
+
+    /// The angle of the ankle without the encoder, in rad. `None` without [`checking`](Self::checking), and before the first reading.
+    #[must_use]
+    pub fn checked(&self) -> Option<f32> {
+        self.check?.angle()
     }
 
     /// The same, but it only lifts the toes as far as they hang without that. See [`need`](crate::need). Without this, it always lifts them.
@@ -460,6 +484,9 @@ impl Smooth {
         if !self.ankle.stand_with(encoder - square) {
             return false;
         }
+        if let Some(check) = &mut self.check {
+            check.stand(encoder - square);
+        }
         self.zero = Some((square, distance));
         self.shift = 0.0;
         self.raised = 0.0;
@@ -514,6 +541,10 @@ impl Smooth {
             self.ahead.forget();
         }
         let ankle = self.ankle.step(&senses.imus, time);
+        let checked = self
+            .check
+            .as_mut()
+            .map(|check| check.step(&senses.imus, time));
         let encoder = Some(senses.encoder).filter(ComplexField::is_finite);
         let distance = senses
             .distance
@@ -545,7 +576,7 @@ impl Smooth {
         let felt = self.ankle.shank_felt(&senses.imus[1]);
         let near = fades(distance - floor - self.shift, NEAR) * fades(self.state.blind, BLIND);
         let trust = fades(
-            self.doubt(&ankle, felt, bend, near, senses.other, seconds),
+            self.doubt(&ankle, (felt, checked), bend, near, senses.other, seconds),
             DOUBTS,
         );
 
@@ -648,7 +679,7 @@ impl Smooth {
     fn doubt(
         &mut self,
         ankle: &Ankle,
-        felt: Option<f32>,
+        (felt, checked): (Option<f32>, Option<Option<f32>>),
         bend: f32,
         near: f32,
         other: Option<f32>,
@@ -672,14 +703,18 @@ impl Smooth {
         state.stuck += (odd - state.stuck) * share;
         state.lost += (stands(ankle) * (1.0 - near) - state.lost) * new(seconds, WATCHES);
         let most = BEND.0 + BEND.1 * state.torque.abs();
-        let now = (state.drift / most)
-            .abs()
-            .max((state.apart / APART).abs())
+        let encoder = match checked {
+            None => (state.drift / most).abs().max((state.apart / APART).abs()),
+            Some(checked) => checked.map_or(0.0, |angle| (wrap(bend - angle) / SLIPPED).abs()),
+        };
+        let now = encoder
             .max((state.ground / STEEP).abs())
             .max(state.stuck / STUCK)
             .max(state.lost / LOST_FLOOR)
             .max(self.shift.abs() / FAR);
-        let silent = if other.is_some_and(f32::is_finite) {
+        // Nobody can tell whether the encoder is right without both accelerometers.
+        let unchecked = checked == Some(None);
+        let silent = if other.is_some_and(f32::is_finite) && !unchecked {
             0.0
         } else {
             seconds / SILENT
