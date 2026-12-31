@@ -47,13 +47,10 @@ fn a_walk_finds_the_same_hinge_as_the_drawing() {
     for side in BOTH {
         let mut find = FindHinge::new();
         for i in 0..10_000 {
-            find.add(
-                &leg.imus(f64::from(i) * 0.002)
-                    .map(|imu| trimline::imu::Imu {
-                        gyro: imu.gyro.map(|x| x as f32),
-                        accel: imu.accel.map(|x| x as f32),
-                    }),
-            );
+            find.add(&leg.imus(f64::from(i) * 0.002).map(|imu| Imu {
+                gyro: imu.gyro.map(|x| x as f32),
+                accel: imu.accel.map(|x| x as f32),
+            }));
         }
         let (found, drawn) = (find.hinge().unwrap(), hinge(side));
         for (found, drawn) in [
