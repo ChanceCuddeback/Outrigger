@@ -23,7 +23,8 @@
 //!
 //! # The cuff
 //!
-//! **The cuff may slide on the bar, for people of any size.** All sensors sit below it, on the part that stays, so nothing here changes with it. The
+//! **The cuff may slide on the bar, for people of any size.** All sensors that the controller needs sit below it, on the part that stays, so nothing here
+//! changes with it. Only an IMU on its fabric moves along, to show how far the leg moves in it. The
 //! controller does not need to know where it is. Somebody of 1.50 m has about 37 cm from the ankle to the knee. So the lowest place of the cuff has to be
 //! above the lidar at 22 cm, and still well below that knee. A higher cuff presses less on the leg for the same torque.
 //!
@@ -37,6 +38,7 @@
 use outrigger::{
     ahead::Look,
     ankle::Hinge,
+    bar::{Load, Upright},
     floor::Foot,
     limits::Limits,
     need::Need,
@@ -62,6 +64,8 @@ pub enum Part {
     Bar,
     /// Under the foot.
     Plate,
+    /// Strapped to the leg. It slides on the bar, and gives.
+    Cuff,
 }
 
 /// Where a sensor sits, and how it is turned.
@@ -143,6 +147,47 @@ pub const LIDAR: Mount = Mount {
 pub const VIEW: [f32; 2] = [0.96, 0.733];
 /// Which part of its view it uses, across, from 0 on the side of the leg to 1. The rest may show the foot and the actuator.
 pub const CLEAR: [f32; 2] = [0.35, 1.0];
+
+/// How far the strain gauges are above the axis, in m, for [`outrigger::bar`]. Each is a full bridge on the front and the back of the bar. The lower one sits
+/// right above the actuator, and the upper one below the IMU.
+pub const GAUGES: [f32; 2] = [0.07, 0.15];
+/// Where the middle of the cuff is above the axis for somebody of 1.63 to 1.75 m, in m. It slides.
+pub const CUFF: f32 = 0.30;
+/// The IMU on the fabric of the cuff, at the front of the shin, where the skin is thin. Against the one on the bar, it shows how far the leg moves in the cuff.
+/// Nobody knows how it sits after the cuff was put on, so a short walk has to show it (`FindHinge`).
+pub const CUFF_IMU: Mount = Mount {
+    part: Part::Cuff,
+    place: [0.05, -OUTSIDE, CUFF],
+    turn: [0.0; 3],
+};
+/// How heavy the cuff with its slider is, in kg. A guess.
+pub const CUFF_KG: f32 = 0.25;
+/// The bar above the upper gauge with the IMU and the lidar. A guess, so weigh it.
+pub const BAR_LOAD: Load = Load {
+    kg: 0.15,
+    middle: 0.26,
+    turns: 0.001,
+};
+
+/// What the gauges need to know if the middle of the cuff is so far above the axis, in m.
+#[must_use]
+pub fn upright(cuff: f32) -> Upright {
+    let kg = BAR_LOAD.kg + CUFF_KG;
+    let middle = (BAR_LOAD.kg * BAR_LOAD.middle + CUFF_KG * cuff) / kg;
+    let apart = cuff - BAR_LOAD.middle;
+    Upright {
+        gauges: GAUGES,
+        imu: BAR_IMU.place[2],
+        load: Load {
+            kg,
+            middle,
+            // Parallel axes. The cuff on its own is about as hard to turn as a box of 10 cm.
+            turns: BAR_LOAD.turns
+                + CUFF_KG * 0.1 * 0.1 / 12.0
+                + BAR_LOAD.kg * CUFF_KG / kg * apart * apart,
+        },
+    }
+}
 
 /// How the two IMUs sit, for [`outrigger`]. Nobody has to walk first to find that out.
 #[must_use]

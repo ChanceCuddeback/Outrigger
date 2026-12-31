@@ -4,6 +4,7 @@
 pub mod ahead;
 pub mod ankle;
 pub mod assist;
+pub mod bar;
 pub mod clearance;
 pub mod doubt;
 pub mod feel;

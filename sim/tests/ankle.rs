@@ -115,7 +115,10 @@ fn the_lidar_sees_the_floor_at_the_sole_and_the_edge_of_a_step_where_it_is() {
         world.peek();
         let mut sensors = Sensors::perfect(&world).unwrap().over(floor);
         sensors.sit_on_device(&world, PERFECT);
-        sensors.frames.right = Some(Frame { lean, rate: 0.0 });
+        sensors.frames.right = Some(Frame {
+            lean,
+            ..Frame::default()
+        });
         let ankle = world.anchor(world.joint("ankle_angle_r").unwrap());
         for _ in 0..40 {
             sensors.read(&world, PerSide::default(), 0.002).unwrap();

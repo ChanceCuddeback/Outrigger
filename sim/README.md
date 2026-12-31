@@ -45,6 +45,7 @@ Or use the feature `download`, which takes a build of the people who make the bi
 | `flesh -- walkers/sturdy.txt --like sturdy --strap snug --exo pjmc:0.26 --after 20` | Says what the flesh under the cuff does to the help |
 | `tendon -- senses walkers/level.txt` | Says what tendons that stretch do to the reflexes |
 | `ankle -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.15 --after 20 --ramp 10 --seconds 60 --walks 6` | Runs the ankle device with its lidar, and says how well it knows the gap and how much it helps. `--drop 0.1` makes the right shin weak after 5 s |
+| `measure -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.15 --after 5 --ramp 5 --seconds 40` | Says how well the strain gauges and the IMU on the cuff measure what the leg gets |
 | `adapt -- walkers/tutorial.txt --device tutorial --exo reactive:0.15 --after 20 --ramp 40 --learn 10 --seconds 120` | Compares getting used to a motor with not doing so |
 
 Each one prints its options if it gets a wrong one.
@@ -214,6 +215,40 @@ So nobody should start on a ramp. Once used to it, no difference can be seen wit
 
 Without help, all 12 with drop foot fell (cuff at 27 cm). The middle error of the gap is 4 mm in all of them. On ramps, bumps and the step, 14 of 48 fell who had got used to the motor, and 15 of 48 without help.
 A low cuff has to press harder on the leg for the same torque.
+
+### The gauges and the IMU on the cuff
+
+On December 30, 2026. The program `measure`, `sturdy`, 6 walks of 40 s for each line, graded from 12 s on. The board believes that the cuff is at 30 cm. Errors are the middle one, and what 95 of 100 are below.
+
+**The gauges are five times better than the current of the motor, except around jolts.** Each gauge is off by up to 1 % and 0.1 N·m here, with 0.02 N·m of noise.
+
+| Torque at the ankle, N·m off | Snug | Loose | Tight | Cuff at 27 cm | At 36 cm |
+| --- | --- | --- | --- | --- | --- |
+| By the current of the motor | 0.75, 2.2 | 0.74, 2.1 | 0.75, 2.2 | 0.75, 2.2 | 0.75, 2.2 |
+| **By the gauges** | **0.15**, 2.7 | 0.16, 5.8 | 0.15, 3.0 | 0.18, 2.3 | 0.31, 3.9 |
+
+What a single device finds, with 8 different sets of errors at each height. The board believes 30 cm at first:
+
+| The cuff is at | Height by the gauges | Friction by the gauges (0.75 N·m in truth) |
+| --- | --- | --- |
+| 27 cm | 26.3 to 27.6 cm | 0.69 to 0.91 N·m |
+| 30 cm | 29.0 to 30.8 cm | 0.75 to 0.98 N·m |
+| 36 cm | 34.3 to 37.2 cm | 0.86 to 1.08 N·m |
+
+- **Around a jolt they are worse than the current,** for about 15 ms after the heel lands. Then the bar shakes, and the gauges feel its own weight.
+- **They find the friction of the motor,** and a bit too much of it if the board does not know that the cuff sits higher. If the motor makes up for 0.7 N·m of it (`--friction 0.7`), the leg gets what it should to 0.12 N·m and not 0.67. Jolts stay as they were. With all that
+  friction and the rotor known exactly, the current alone is good to 0.09 N·m, and with a third less friction than there is, to 0.27. Real friction changes with load, warmth and wear, and the one here does not.
+- **Do not feed the gauges back to the motor as they are.** With `--feeds 1`, where the motor makes up for all that is missing, 5 of 6 fell. With 0.5 nobody did, and the middle error went from 0.67 to 0.47 N·m.
+
+**The IMU on the fabric tells a loose cuff from a snug one, and not a snug one from a tight one.**
+
+| How far the leg moves in the cuff in each second | Loose | Snug | Tight |
+| --- | --- | --- | --- |
+| In truth | 6.4° | 2.8° | 3.2° |
+| By the two gyroscopes | 4.8° | 2.2° | 2.4° |
+
+It shows a quarter less than there is, because the fabric turns with the bar by a fifth here. That share is a guess. If it were
+half, a loose cuff would show 3.0°, hardly more than a snug one whose fabric only follows the leg (2.7°). So compare a cuff with itself, as when somebody tightens it.
 
 ### Ramps, steps and stairs
 

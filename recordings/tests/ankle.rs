@@ -2,7 +2,8 @@
 
 use outrigger::ankle::FindHinge;
 use outrigger_ankle::{
-    BAR_IMU, HEIGHT, LIDAR, Mount, PLATE_IMU, Part, Side, VIEW, hinge, point, reach,
+    BAR_IMU, BAR_LOAD, CUFF_IMU, CUFF_KG, GAUGES, HEIGHT, LIDAR, Mount, PLATE_IMU, Part, Side,
+    VIEW, hinge, point, reach, upright,
 };
 use recordings::made_up::Roller;
 use trimline::nalgebra::Vector3;
@@ -142,4 +143,29 @@ fn the_reach_over_a_step_is_that_of_a_drawing() {
     // Nothing is seen on top of what is higher than the lidar, and a view above the horizon has no end.
     assert_eq!(reach(&mount(0.3, down), 0.31, 0.0), 0.0);
     assert_eq!(reach(&mount(0.3, -0.1), 0.1, 0.0), f32::INFINITY);
+}
+
+#[test]
+fn the_gauges_carry_the_bar_and_the_cuff_wherever_that_is() {
+    for cuff in [0.25, 0.30, 0.36] {
+        let load = upright(cuff).load;
+        // Both parts on their own, turned around the axis of the actuator.
+        let alone = BAR_LOAD.turns
+            + BAR_LOAD.kg * BAR_LOAD.middle.powi(2)
+            + CUFF_KG * (0.1_f32.powi(2) / 12.0 + cuff * cuff);
+        let together = load.turns + load.kg * load.middle.powi(2);
+        assert!((load.kg - BAR_LOAD.kg - CUFF_KG).abs() < 1e-6);
+        assert!((together - alone).abs() < 1e-6, "{together} {alone}");
+    }
+}
+
+#[test]
+fn everything_on_the_bar_has_its_place() {
+    // From below: the actuator with a radius of 5 cm, two gauges with room for the line between them, the IMU and the lidar.
+    let [low, high] = GAUGES;
+    let (imu, lidar) = (BAR_IMU.place[2], LIDAR.place[2]);
+    assert!(low > 0.06 && high - low >= 0.08 && imu - high >= 0.03 && lidar - imu >= 0.02);
+    // The IMU on the cuff moves with the leg, and not with the bar.
+    assert_eq!(CUFF_IMU.part, Part::Cuff);
+    assert_eq!(upright(0.3).imu, imu);
 }

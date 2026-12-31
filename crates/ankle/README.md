@@ -19,7 +19,9 @@ In mm from the origin. *Outward* is away from the other leg, so the left device 
 
 | What | On | Forward | Outward | Up | How it is turned |
 | --- | --- | --- | --- | --- | --- |
-| Cuff | slides on the bar | | | above the lidar | |
+| Cuff | slides on the bar | | | above the lidar, 300 for 1.63 to 1.75 m | |
+| IMU on the cuff | fabric, front of the shin | 50 | -60 | as high as the cuff | Any. A short walk shows it |
+| Strain gauges | bar | 0 | 0 | 70 and 150 | On the front and the back of the bar |
 | Middle of the ankle | | 0 | -60 | 0 | |
 | Lower side of the plate | plate | | | -80 | |
 | IMU of the foot | plate | 60 | 0 | -60 | Its axes are x, y and z of the plate |
@@ -30,7 +32,7 @@ Both IMUs have the same attitude, so they read the same while the ankle is at a 
 
 The lidar does not use the inner 35 % of its view, because the foot and the actuator may be in it.
 
-**The cuff slides, and no sensor moves with it.** The controller does not need to know how high it is.
+**The cuff slides, and only the IMU on its fabric moves with it.** The controller does not need that IMU, and does not need to know how high the cuff is.
 
 ## Why the lidar is there
 
@@ -58,10 +60,42 @@ Below 21.5 cm, no angle does all of that. 22 cm leave 44°. **If it sits higher,
 
 How well that predicts simulated walks is in [`python`](../../python/README.md#the-height-of-the-lidar-from-geometry).
 
+## What the prototype measures
+
+It has more sensors than the controller needs, to find out what matters. The controller works with the encoder, the two IMUs on the device and the lidar.
+
+| What | How | Where |
+| --- | --- | --- |
+| Torque at the ankle, force on the leg | Two gauges on the bar: how the bending falls off upward ([`bar::Bar`](../outrigger/src/bar.rs)) | bar |
+| How high the cuff sits | The same: torque divided by force | bar |
+| How far the leg moves in the cuff | IMU on the fabric against the one on the bar ([`bar::Give`](../outrigger/src/bar.rs)) | cuff, bar |
+| What the motor makes, and how warm it is | Current and temperature, from the motor's driver | motor |
+| Friction and inertia of the motor | Torque at the gauges against the current | bar, motor |
+| Sideways load and twist, from a cuff that sits crooked | Two more bridges on the bar. Only to look at, nothing uses them, and no simulation has them | bar |
+| Angle of the ankle, how foot and shank move | Encoder, IMUs | axis, plate, bar |
+| Floor below and ahead | Lidar | bar |
+
+**What it still does not measure:** how hard the cuff presses on the skin, how much weight is on the foot, and what the muscles do. An insole would give the second one, and
+[`insole`](../outrigger/src/insole.rs) can read it.
+
+### The gauges
+
+- **Four full bridges:** two for bending forward and backward, one for bending sideways, one for twist. An ADC with four channels that reads all at once, such as the
+  [TI ADS131M04](https://www.ti.com/product/ads131m04) on SPI, does all of them.
+- **How large the signal is.** With 25 N·m at the ankle and the cuff at 30 cm, the bar bends by 19 N·m at the lower gauge and 12.5 at the upper one. For an aluminum bar of 25 x 6 mm that is
+  440 and 290 µm/m, or about 0.9 and 0.6 mV for each V of supply. The bar is a guess, so work that out again for the real one.
+- **Calibrate** with a known weight on the bar at two heights. Then call `Bar::zero` each time before somebody puts the device on.
+- **Weigh** the cuff and the bar above the upper gauge, and put that into `BAR_LOAD` and `CUFF_KG`. Without it, each swing looks like a push.
+
+### The IMU on the cuff
+
+- Sew it to the fabric at the front of the shin, where the skin is thin. The fabric follows both the leg and the bar, so it shows less movement than there is.
+- It needs a cable that is long enough for the cuff to slide.
+
+How well both work in the simulation is in [`sim`](../../sim/README.md#the-gauges-and-the-imu-on-the-cuff).
+
 ## What this cannot tell
 
-- **How loose the cuff is.** Both IMUs and the encoder are on the device. All three measure how the plate moves against the bar, and none how the
-  leg moves in the cuff. That takes a sensor on the leg.
 - **How the axis of the ankle runs in a real person.** It is not quite straight across, and moves a little.
 
 ## Measure these on the real device

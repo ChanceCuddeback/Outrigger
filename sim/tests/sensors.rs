@@ -363,6 +363,7 @@ fn an_imu_on_the_frame_turns_with_the_frame() {
     sensors.frames.right = Some(Frame {
         lean: 0.2,
         rate: 1.5,
+        ..Frame::default()
     });
     let on_frame = sensors.read(&world, encoders, 0.002).unwrap().right;
     println!(

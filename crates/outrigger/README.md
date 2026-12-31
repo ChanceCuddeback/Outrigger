@@ -26,6 +26,8 @@ Control of exoskeletons, for chips and computers. It has no `std`, no heap and n
 - `prefer` looks for the best value of one setting while somebody walks, with nothing but the sensors of the device. It is off by default, and not worth
   it yet.
 - `fit` measures how loose the cuff is, with a slow sweep of the motor.
+- `bar` measures what the leg really gets, with strain gauges on the bar, and how far the leg moves in the cuff, with an IMU on its fabric. For a prototype:
+  no controller needs it.
 - `limits` keeps the motor within its torque, its rate and its heat.
 
 For two legs, take one `Assist` for each. They need to know nothing about each other. Two `Reactive` should tell each other how hard the

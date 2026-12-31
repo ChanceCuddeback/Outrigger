@@ -102,6 +102,8 @@ pub struct Cuff {
     pub back: Flank,
     /// Whether the IMU of the shank sits on the frame, and turns with it. Otherwise it sits on the bone.
     pub carries_imu: bool,
+    /// How far it is above the ankle, in m. It is in the numbers above already, so this only says where the bar feels the push.
+    pub height: f64,
 }
 
 /// What is special about the flesh on one side of the leg.
@@ -184,6 +186,7 @@ impl Default for Cuff {
             front: Flank::default(),
             back: Flank::default(),
             carries_imu: false,
+            height: 0.3,
         }
     }
 }
@@ -207,6 +210,7 @@ impl Cuff {
     pub fn on_flesh(lever: f64, stiffness: f64) -> Self {
         Self {
             stiffness: stiffness * lever * lever,
+            height: lever,
             ..Self::default()
         }
     }
@@ -243,6 +247,7 @@ impl Cuff {
                 bulge: 0.001 / lever,
             },
             carries_imu: true,
+            height: strap.height,
             ..Self::default()
         }
     }

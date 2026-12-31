@@ -40,7 +40,7 @@ use trimline::{
 
 use crate::{
     PerSide, Side,
-    sensors::{ANKLE, LIFT, PLACES, SOLE, Sensors, ankle_height, upright},
+    sensors::{ANKLE, LIFT, OnBar, PLACES, SOLE, Sensors, ankle_height, upright},
     world::{Blueprint, Error, World},
 };
 
@@ -70,6 +70,9 @@ pub trait Exo {
     /// A picture of the lidar on this leg has arrived: points forward and up from the axis along the bar, in m. `old` is how many steps of the physics ago
     /// the light came back. It comes right after the torque of that step.
     fn see(&mut self, _side: Side, _points: &[[f32; 2]], _old: usize) {}
+
+    /// What the strain gauges on the bar and the IMU on the cuff of this leg read. It comes right before the torque of the same step.
+    fn touch(&mut self, _side: Side, _on_bar: &OnBar) {}
 
     /// Whether it needs the readings at all. If not, they are 0, and the simulation is much faster.
     fn feels(&self) -> bool {
