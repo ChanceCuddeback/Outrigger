@@ -466,7 +466,7 @@ impl Smooth {
         if let Some(need) = self.need {
             self.needed = need.start();
         }
-        self.ahead.stand();
+        self.ahead.stand(square - encoder);
         self.state = State::START;
         true
     }

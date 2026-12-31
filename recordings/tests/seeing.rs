@@ -283,3 +283,57 @@ fn finds_its_way_after_a_gap_in_time() {
     }
     assert!(lost);
 }
+
+/// How far the board thinks that the lidar leans back after somebody stood still on a level floor, each time with the shank this far forward, in rad.
+/// The lidar really leans back by `slipped`.
+fn learned(leans: &[f64], slipped: f64) -> f32 {
+    let (mut seeing, mut dice) = (seeing(), Dice(8));
+    for lean in leans {
+        let (sin, cos) = lean.sin_cos();
+        let up = Vector3::new(0.0, 0.0, 9.81);
+        let shank = Vector3::new(-9.81 * sin, 0.0, 9.81 * cos);
+        let imus = [up, shank].map(|accel| Imu {
+            gyro: Vector3::zeros(),
+            accel: accel.map(|x| x as f32),
+        });
+        // The floor is level, and the board believes that the lidar sits as drawn.
+        let place = [0.07 * cos + 0.38 * sin, 0.38 * cos - 0.07 * sin + 0.083];
+        for i in 0..1000 {
+            let encoder = SQUARE + *lean as f32;
+            let answer = seeing.step(&imus, encoder, Some(1.0), Elapsed::seconds(DT as f32));
+            assert!(answer.is_some());
+            if i % EVERY == 0 {
+                let points: Vec<_> = (0..24 * 6)
+                    .map(|zone| {
+                        let down = 0.305 + 0.04 * f64::from(zone / 6);
+                        let far = place[1] / (down + lean - slipped).sin() + 0.008 * dice.noise();
+                        [0.07 + far * down.cos(), 0.38 - far * down.sin()].map(|x| x as f32)
+                    })
+                    .collect();
+                seeing.see(&points, LATE);
+            }
+        }
+        assert!(seeing.stand_square(SQUARE));
+    }
+    seeing.smooth().lean()
+}
+
+#[test]
+fn bent_knees_are_no_lidar_that_leans() {
+    for slipped in [0.0, 0.035] {
+        for leans in [
+            &[0.0][..],
+            &[0.3],
+            &[-0.1],
+            &[0.3, 0.3],
+            &[0.0, 0.3],
+            &[0.3, 0.0],
+        ] {
+            let lean = learned(leans, slipped);
+            assert!(
+                (lean - slipped as f32).abs() < 0.012,
+                "{leans:?}: {lean} and not {slipped}"
+            );
+        }
+    }
+}

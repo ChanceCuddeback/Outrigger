@@ -113,9 +113,14 @@ impl Ahead {
 
     /// Learns how the lidar sits, from a person who stands still on level ground: the floor that it sees has to be level.
     ///
-    /// Call it after some pictures. It also takes care of somebody who does not stand as upright as the board thinks.
-    pub fn stand(&mut self) {
-        self.lean -= self.floor;
+    /// Call it after some pictures. `tilt` is how far the shank leans back at that moment, in rad. With bent knees, it leans forward, and that is no lidar
+    /// that sits crooked. A number that makes no sense counts as upright.
+    pub fn stand(&mut self, tilt: f32) {
+        let tilt = if tilt.is_finite() { tilt } else { 0.0 };
+        // The last pictures were turned by what was known then. Before somebody stood for the first time, that is 0.
+        let last = self.tilts[(self.next + KEPT - 1) % KEPT];
+        self.lean += last - tilt - self.floor;
+        self.tilts = [tilt; KEPT];
         (self.floor, self.rise) = (0.0, 0.0);
     }
 

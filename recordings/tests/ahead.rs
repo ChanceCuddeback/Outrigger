@@ -178,7 +178,7 @@ fn finds_out_how_it_sits_from_somebody_who_stands() {
                 ahead.see(&picture(tilt + wrong, 9.0, 0.0, 0.0, 0.008, dice), 0);
             }
             if n == 299 && stands {
-                ahead.stand();
+                ahead.stand(tilt);
             }
             if n >= 300 {
                 most = most.max(ahead.rise());
