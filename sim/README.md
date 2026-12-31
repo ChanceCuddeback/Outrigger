@@ -204,17 +204,27 @@ changes. *Used to it* has 90 m of level ground first, with learning:
 
 So nobody should start on a ramp. Once used to it, no difference can be seen with so few walks. This walker falls on bumps without any help, too.
 
-**How high the cuff is does not matter for the controller.** The lidar was at 28 cm for the tables above. Now it is at 22 cm, 44° down, below a cuff that slides. `sturdy`, 12 walks of 40 s each:
+**How high the cuff is does not matter for the controller.** The lidar was at 28 cm for the tables above. Now it is at 22 cm, 44° down, below a cuff that slides. December 31, 2026, after the
+[fix for bent knees](../python/README.md#standing-with-bent-knees-is-fine-now). `sturdy`, 12 walks of 40 s each:
 
-| Middle of the cuff above the ankle (`--strap snug:HEIGHT`) | Drop foot, fell | Healthy, fell | Shape, size of the push |
+| Middle of the cuff above the ankle (`--strap snug:HEIGHT`) | Drop foot, fell | Healthy, fell | Shape, size of the push, healthy |
 | --- | --- | --- | --- |
 | 27 cm | 1 | 0 | 0.99, 0.74 |
-| 30 cm | 0 | 0 | 0.99, 0.75 |
+| 30 cm | 1 | 0 | 0.99, 0.74 |
 | 33 cm | 1 | 0 | 0.99, 0.75 |
-| 36 cm | 0 | 0 | 0.99, 0.75 |
+| 36 cm | 1 | 0 | 0.99, 0.75 |
 
-Without help, all 12 with drop foot fell (cuff at 27 cm). The middle error of the gap is 4 mm in all of them. On ramps, bumps and the step, 14 of 48 fell who had got used to the motor, and 15 of 48 without help.
-A low cuff has to press harder on the leg for the same torque.
+Without help, 10 of 12 with drop foot fell. The middle error of the gap is 4 to 5 mm in all of them. A low cuff has to press harder on the leg for the same torque.
+
+On other grounds, falls in 12 walks each, with the lidar at 22 cm:
+
+| Ground | At once: no help, with it | Used to it: no help, with it |
+| --- | --- | --- |
+| Uphill 2.4° | 4, 10 | 2, 2 |
+| Downhill 2.4° | 0, 2 | 2, 2 |
+| Bumps of 1 cm | 4, 10 | 8, 9 |
+| Step of 5 cm | 0, 2 | 3, 4 |
+| **All, of 48** | **8, 24** | **15, 17** |
 
 ### The sensor at the joint and the IMU on the cuff
 

@@ -284,6 +284,19 @@ fn finds_its_way_after_a_gap_in_time() {
     assert!(lost);
 }
 
+/// One picture of a level floor by somebody who stands with a flat foot and the shank this far forward, in rad. The lidar really leans back by `slipped`.
+fn level(lean: f64, slipped: f64, dice: &mut Dice) -> Vec<[f32; 2]> {
+    let (sin, cos) = lean.sin_cos();
+    let above = 0.38 * cos - 0.07 * sin + 0.083;
+    (0..24 * 6)
+        .map(|zone| {
+            let down = 0.305 + 0.04 * f64::from(zone / 6);
+            let far = above / (down + lean - slipped).sin() + 0.008 * dice.noise();
+            [0.07 + far * down.cos(), 0.38 - far * down.sin()].map(|x| x as f32)
+        })
+        .collect()
+}
+
 /// How far the board thinks that the lidar leans back after somebody stood still on a level floor, each time with the shank this far forward, in rad.
 /// The lidar really leans back by `slipped`.
 fn learned(leans: &[f64], slipped: f64) -> f32 {
@@ -296,21 +309,12 @@ fn learned(leans: &[f64], slipped: f64) -> f32 {
             gyro: Vector3::zeros(),
             accel: accel.map(|x| x as f32),
         });
-        // The floor is level, and the board believes that the lidar sits as drawn.
-        let place = [0.07 * cos + 0.38 * sin, 0.38 * cos - 0.07 * sin + 0.083];
         for i in 0..1000 {
             let encoder = SQUARE + *lean as f32;
             let answer = seeing.step(&imus, encoder, Some(1.0), Elapsed::seconds(DT as f32));
             assert!(answer.is_some());
             if i % EVERY == 0 {
-                let points: Vec<_> = (0..24 * 6)
-                    .map(|zone| {
-                        let down = 0.305 + 0.04 * f64::from(zone / 6);
-                        let far = place[1] / (down + lean - slipped).sin() + 0.008 * dice.noise();
-                        [0.07 + far * down.cos(), 0.38 - far * down.sin()].map(|x| x as f32)
-                    })
-                    .collect();
-                seeing.see(&points, LATE);
+                seeing.see(&level(*lean, slipped, &mut dice), LATE);
             }
         }
         assert!(seeing.stand_square(SQUARE));
@@ -336,4 +340,31 @@ fn bent_knees_are_no_lidar_that_leans() {
             );
         }
     }
+}
+
+#[test]
+fn a_late_picture_after_standing_with_bent_knees_shows_no_step() {
+    let mut last = 0.0_f32;
+    for lean in [0.0_f64, 0.3] {
+        let (mut seeing, mut dice) = (seeing(), Dice(8));
+        let (sin, cos) = lean.sin_cos();
+        let shank = Vector3::new(-9.81 * sin, 0.0, 9.81 * cos);
+        let imus = [Vector3::new(0.0, 0.0, 9.81), shank].map(|accel| Imu {
+            gyro: Vector3::zeros(),
+            accel: accel.map(|x| x as f32),
+        });
+        for i in 0..1010 {
+            let step = Elapsed::seconds(DT as f32);
+            seeing.step(&imus, SQUARE + lean as f32, Some(1.0), step);
+            if i == 1000 {
+                assert!(seeing.stand_square(SQUARE));
+            }
+            // The last one was taken before somebody stood, and comes after that.
+            if i % EVERY == 0 || i == 1009 {
+                seeing.see(&level(lean, 0.0, &mut dice), LATE);
+            }
+        }
+        last = last.max(seeing.smooth().rise());
+    }
+    assert!(last < 0.015, "{last}");
 }

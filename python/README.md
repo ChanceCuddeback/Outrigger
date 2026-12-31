@@ -587,7 +587,7 @@ them. The distance sensor stays as the yardstick.
   quite the same: 10° for the toes with the lidar, and 5° with the distance sensor. The lidar only sees a flat floor there.
 - **The IMUs alone are not enough.** On 21 recorded walks, the shape falls from 0.98 to 0.81 without pictures, and on stairs only half of the push arrives.
 - **The weakest ground is stairs down,** with a shape of 0.87. The floor where the foot lands is in view only for a moment.
-- **It is no ruler for the toes.** On the floor, the gap is right to some mm, but in the middle of a swing it is off by about 40 mm. So `clearance` is not used with it.
+- **It is no ruler for the toes.** On the floor, the gap is right to some mm, but in the middle of a swing it is off by about 40 mm. So `clearance` is not used with it. (Since [the fix](#standing-with-bent-knees-is-fine-now), it is about 5 mm.)
 - `clearance` changed nothing any more once the lidar saw the steps. That is one part less.
 - A foot that is held still less than 4 cm above the floor counts as standing on it.
 
@@ -679,3 +679,48 @@ that is 22 cm is in [`crates/ankle`](../crates/ankle/README.md#why-the-lidar-is-
 | MyoAssist, weak shin | 5 → 7 of 27 | | |
 
 Half of the errors of the gap in the air are above 35 mm, and it was 34. With so few walks, 5 and 7 falls are no difference that one can be sure of.
+
+### Standing with bent knees is fine now
+
+December 31, 2026. **The lidar was believed to lean by as much as the knees were bent while the person stood to calibrate.** The people of `course` stand with the ankle bent by about 17°, so in all
+sections above, the board turned each picture by 17° too much. It did not show in the falls, so nobody noticed. It came to light when the controller was written a
+second time from the equations of the paper. A test in `recordings/tests/seeing.rs` guards it now.
+
+Everything with a lidar was run again, with the sensors where [`crates/ankle`](../crates/ankle/README.md) has them. People 0 to 2, before → after:
+
+| Errors drawn by chance | Falls | Shape of the push | Size of the push |
+| --- | --- | --- | --- |
+| Healthy, all grounds | 0 → 0 of 42 | 0.89 → 0.89 | 0.82 → 0.81 |
+| Drop foot, all grounds | 0 → 0 of 42 | 0.89 → 0.90 | 0.84 → 0.85 |
+| Drop foot, stairs up | 0 → 0 of 48 | 0.94 → 0.93 | 0.93 → 0.91 |
+| Drop foot, stairs up, errors at their limits | 0 → 0 of 12 | 0.95 → 0.94 | 0.89 → 0.87 |
+
+Without errors, 3 walks each, healthy / drop foot. Nobody fell:
+
+| Ground | Shape of the push | Size of the push | Ball lands, m/s |
+| --- | --- | --- | --- |
+| Level | 0.92 / 0.93 | 0.75 / 0.83 | 0.6 / 0.6 |
+| Level, fast | 0.88 / 0.89 | 0.72 / 0.76 | 0.6 / 0.7 |
+| Uphill | 0.88 / 0.90 | 0.88 / 0.95 | 0.8 / 0.9 |
+| Downhill | 0.89 / 0.88 | 0.78 / 0.84 | 0.7 / 1.3 |
+| Stairs up | 0.92 / 0.93 | 0.85 / 0.90 | 0.5 / 1.7 |
+| Stairs down | 0.93 / 0.94 | 0.86 / 0.87 | 0.6 / 1.9 |
+| Logs | 0.87 / 0.86 | 0.93 / 1.01 | 0.6 / 1.5 |
+
+In MyoAssist, nothing changed (0 of 18, and 7 of 27 with a weak shin), because that person stands straight.
+
+**The gap in the air is far better.** Played back on the 21 recorded walks, half of the errors in the swing are above 5 mm now, and 45 → 9 mm with the front mount of before. But the map takes the ball
+to be on the floor in 8 % of the moments in which it is more than 2 cm up (front mount: 2 → 5 %).
+
+**The rule for the height of the lidar still holds.** All mounts were walked again, 12 walks each. The mounts of the table [above](#the-height-of-the-lidar-from-geometry) let nobody fall any more, not even
+those that the rule calls bad. The 14 pairs that its limit was chosen on, with people 3 to 5:
+
+| Mount | 15 cm stairs: rule, falls | 19.6 cm stairs: rule, falls |
+| --- | --- | --- |
+| 28 cm, 55° | good, 0 | good, 0 |
+| 21 cm, 43° | good, 0 | good, 0 |
+| 21 cm, 52° | good, 0 | bad, 3 |
+| 15 cm, 40° | bad, 2 | bad, 12 |
+| 21 cm, 60° | bad, 12 | bad, 12 |
+| 12 cm, 35° | bad, 9 | bad, 12 |
+| 12 cm, 40° | bad, 12 | bad, 12 |
