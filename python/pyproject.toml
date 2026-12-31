@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "outrigger-python"
+version = "0.1.0"
+description = "The controllers of outrigger, for simulators in Python"
+requires-python = ">=3.11"
+license = "MIT OR Apache-2.0"
+
+[tool.maturin]
+module-name = "outrigger_python"

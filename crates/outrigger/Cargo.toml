@@ -1,0 +1,17 @@
+[package]
+name = "outrigger"
+description = "Control of exoskeletons: finds the steps, and helps at the right moment. No std, no heap."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["exoskeleton", "robotics", "gait", "control", "embedded"]
+categories = ["science::robotics", "embedded", "no-std", "no-std::no-alloc"]
+
+[dependencies]
+trimline.workspace = true
+
+[lints]
+workspace = true

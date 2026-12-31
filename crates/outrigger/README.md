@@ -1,0 +1,23 @@
+# outrigger
+
+Control of exoskeletons, for chips and computers. It has no `std`, no heap and no `unsafe`.
+
+> **Status:** just started, and not safe to wear.
+
+- `ankle` finds out how the IMUs on foot and shank sit, and works out the angle of the ankle.
+- `steps` finds heel strike, flat foot, heel off and swing from how fast both turn.
+- `assist` turns that into a torque that helps to push off.
+- `shaping` is another way to decide on that torque: it makes the leg feel lighter and springier, after the work of Robert Gregg's lab.
+- `insole` turns the readings of force sensors under the foot into a force and its center, and adds them to `shaping`. It is optional.
+- `reactive` is a controller that only reacts to what the floor does now. It knows no steps, so it also works on stairs and over logs. It is made
+  of three parts: `moment` works out what the ankle has to hold, `doubt` lets go when the sensors contradict each other, and `probe` checks
+  the insole with small pushes of the motor. It needs an insole under the plate and the encoder of the motor.
+- `rolling` is its smaller sister, and needs no force sensor: only the IMUs, the encoder of the motor, and a device on the other leg. `footing`
+  finds out for it which part of the foot stands on the floor. A distance sensor beside the ball of the foot can help it, but is not needed.
+- `fit` measures how loose the cuff is, with a slow sweep of the motor.
+- `limits` keeps the motor within its torque, its rate and its heat.
+
+For two legs, take one `Assist` for each. They need to know nothing about each other. Two `Reactive` should tell each other how hard the
+floor pushes, because both together have to carry the person.
+
+All of them only see the past, take one reading at a time, and are a `Controller` of [Skeg](https://github.com/ChanceCuddeback/Skeg).

@@ -1,0 +1,24 @@
+# The controllers of `outrigger` as a Python module, for simulators that are written in Python.
+# It is no part of the workspace, because it needs Python to build.
+[package]
+name = "outrigger-python"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[lib]
+name = "outrigger_python"
+crate-type = ["cdylib"]
+
+[dependencies]
+outrigger = { path = "../crates/outrigger" }
+pyo3 = { version = "0.27", features = ["abi3-py311"] }
+trimline = { git = "https://github.com/ChanceCuddeback/Trimline", rev = "64d5e292ac6b3bb1325d2490795fc8156993ad14" }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"

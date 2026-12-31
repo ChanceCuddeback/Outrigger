@@ -1,0 +1,60 @@
+"""Python has to get the same torque as Rust. Run: python -m unittest test_module, after `maturin develop`."""
+
+import csv
+import pathlib
+import subprocess
+import unittest
+
+import outrigger_python as outrigger
+
+HERE = pathlib.Path(__file__).parent
+LIMITS = [25.0, 10.0, 20.0, 500.0]
+
+
+def readings():
+    with open(HERE / "../recordings/tests/data/simulated.csv", encoding="utf8") as file:
+        for row in csv.DictReader(file):
+            yield [[float(row[f"{part}_{kind}_{axis}"]) for kind in ("gyro", "accel") for axis in "xyz"] for part in ("foot", "shank")]
+
+
+class Module(unittest.TestCase):
+    def test_same_torque_as_rust(self):
+        fit = outrigger.Fitting()
+        self.assertIsNone(fit.hinge())
+        for foot, shank in readings():
+            fit.add(foot, shank)
+        exo = outrigger.Exo(fit.hinge(), "profile", [15, 0.5, 0.85, 0.95], LIMITS)
+        ours = [exo.step(foot, shank, 0.008) for foot, shank in readings()]
+        self.assertGreater(max(ours), 14)
+        command = ["cargo", "run", "--quiet", "--release", "--example", "torque"]
+        rust = subprocess.run(command, cwd=HERE.parent / "recordings", check=True, capture_output=True, text=True)
+        self.assertEqual(ours, [float(line) for line in rust.stdout.split()])
+
+    def test_says_what_is_wrong(self):
+        hinge = [[0, 1, 0], [0, 1, 0], [0, 0, 1], [0, 0, 1]]
+        with self.assertRaisesRegex(ValueError, "no law push with 1 numbers"):
+            outrigger.Exo(hinge, "push", [1], LIMITS)
+        with self.assertRaisesRegex(ValueError, "no law shaping with 38 numbers"):
+            outrigger.Exo(hinge, "shaping", [1] * 38, LIMITS)
+        outrigger.Exo(hinge, "shaping", [1] * 39, LIMITS)
+        # This law needs an insole.
+        insole = ([0.03 * i - 0.04 for i in range(8)], 0.01)
+        with self.assertRaisesRegex(ValueError, "no law amplified"):
+            outrigger.Exo(hinge, "amplified", [1] * 61, LIMITS)
+        outrigger.Exo(hinge, "amplified", [1] * 61, LIMITS, insole)
+        exo = outrigger.Exo(hinge, "rest", [], LIMITS)
+        with self.assertRaisesRegex(ValueError, "no time"):
+            exo.step([0] * 6, [0] * 6, float("nan"))
+        self.assertEqual(exo.step([float("nan")] * 6, [0] * 6, 0.002), 0)
+
+    def test_learns_the_scale_of_an_insole(self):
+        fit = outrigger.Fitting()
+        self.assertIsNone(fit.scale())
+        # Half of the time in the air, and 800 otherwise.
+        for i in range(10_000):
+            fit.add_insole([100.0 if i % 500 < 250 else 0.0] * 8, 0.002)
+        self.assertAlmostEqual(fit.scale() * 800, 9.81, places=2)
+
+
+if __name__ == "__main__":
+    unittest.main()

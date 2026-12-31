@@ -1,0 +1,562 @@
+//! The controllers of `outrigger`, for simulators in Python.
+//!
+//! An IMU reading is a list of six numbers: how fast it turns around x, y and z in rad/s, and what pushes along them in m/s².
+
+use outrigger::{
+    ankle::{Ankle, FindHinge, Hinge},
+    assist::{Assist, Follow, Law, Profile, Rest},
+    doubt::Doubts,
+    fit::{FitCheck, Sweep},
+    footing::{Contact, Sole},
+    insole::{Amplified, FLOOR_TERMS, FitInsole, Insole, Load},
+    limits::Limits,
+    moment::{Correction, features, floor_moment},
+    reactive::{Answer, Senses, Settings},
+    rolling,
+    shaping::{Shaping, TERMS},
+    steps::{Gait, Phase},
+};
+use pyo3::{exceptions::PyValueError, prelude::*};
+use trimline::{
+    imu::Imu,
+    nalgebra::Vector3,
+    skeg::{Controller, Elapsed},
+};
+
+fn imu([a, b, c, x, y, z]: [f32; 6]) -> Imu<f32> {
+    Imu {
+        gyro: Vector3::new(a, b, c),
+        accel: Vector3::new(x, y, z),
+    }
+}
+
+/// Any of the laws, chosen while it runs.
+enum Any {
+    Rest,
+    Profile(Profile),
+    Follow(Follow),
+    Shaping(Shaping),
+    Amplified(Amplified),
+}
+
+impl Law for Any {
+    fn torque(&self, gait: &Gait, ankle: &Ankle) -> f32 {
+        match self {
+            Self::Rest => Rest.torque(gait, ankle),
+            Self::Profile(law) => law.torque(gait, ankle),
+            Self::Follow(law) => law.torque(gait, ankle),
+            Self::Shaping(law) => law.torque(gait, ankle),
+            Self::Amplified(law) => law.torque(gait, ankle),
+        }
+    }
+
+    fn torque_on(&self, gait: &Gait, ankle: &Ankle, load: Option<&Load>) -> f32 {
+        match self {
+            Self::Amplified(law) => law.torque_on(gait, ankle, load),
+            _ => self.torque(gait, ankle),
+        }
+    }
+}
+
+/// How many force sensors an insole has here.
+const CELLS: usize = 8;
+
+/// Finds out how the IMUs sit and how much the insole reads, while somebody walks.
+#[pyclass]
+#[derive(Default)]
+struct Fitting(FindHinge, FitInsole);
+
+#[pymethods]
+impl Fitting {
+    #[new]
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Watches one reading of foot and shank.
+    fn add(&mut self, foot: [f32; 6], shank: [f32; 6]) {
+        self.0.add(&[imu(foot), imu(shank)]);
+    }
+
+    /// Watches one reading of the insole, so many s after the last one.
+    fn add_insole(&mut self, readings: [f32; CELLS], seconds: f32) {
+        self.1.add(&readings, seconds);
+    }
+
+    /// What to multiply the readings of the insole with to get N/kg. `None` if it has not seen enough.
+    fn scale(&self) -> Option<f32> {
+        self.1.scale()
+    }
+
+    /// Four directions, each as three numbers: the hinge as foot and shank see it, and up as they do. `None` if this was no walking.
+    fn hinge(&self) -> Option<[[f32; 3]; 4]> {
+        let Hinge {
+            on_foot,
+            on_shank,
+            foot_up,
+            shank_up,
+        } = self.0.hinge()?;
+        Some([on_foot, on_shank, foot_up, shank_up].map(Into::into))
+    }
+}
+
+/// An exoskeleton for one ankle, from the readings to the torque.
+#[pyclass]
+struct Exo {
+    assist: Assist<Any>,
+    insole: Option<Insole<CELLS>>,
+    /// What came out last.
+    #[pyo3(get)]
+    phase: &'static str,
+    /// In s, or `None` without a step.
+    #[pyo3(get)]
+    since_strike: Option<f32>,
+    /// From 0 to 1, or `None` in the air.
+    #[pyo3(get)]
+    stance: Option<f32>,
+    /// Of the ankle, in rad.
+    #[pyo3(get)]
+    angle: Option<f32>,
+    /// In rad.
+    #[pyo3(get)]
+    shank_tilt: Option<f32>,
+}
+
+#[pymethods]
+impl Exo {
+    /// `hinge` comes from `Fitting`. `law` is `rest`, `profile` with torque, start, peak and end, or `follow` with stiffness and tilt,
+    /// or `shaping` with a scale in kg, 19 numbers for the stance and 19 for the swing. `amplified` has
+    /// 11 more for the force of the floor and 11 for its moment, and needs an insole: the places of its sensors in m in front of the ankle,
+    /// and its scale.
+    /// `limits` are the strongest torque, the average one, seconds to warm up, and the fastest change in N·m/s.
+    #[new]
+    #[pyo3(signature = (hinge, law, numbers, limits, insole=None))]
+    fn new(
+        hinge: [[f32; 3]; 4],
+        law: &str,
+        numbers: Vec<f32>,
+        limits: [f32; 4],
+        insole: Option<([f32; CELLS], f32)>,
+    ) -> PyResult<Self> {
+        let law = match (law, numbers.as_slice()) {
+            ("rest", []) => Any::Rest,
+            ("profile", &[torque, start, peak, end]) => Any::Profile(Profile {
+                torque,
+                start,
+                peak,
+                end,
+            }),
+            ("follow", &[stiffness, from]) => Any::Follow(Follow { stiffness, from }),
+            ("shaping", [scale, numbers @ ..]) if numbers.len() == 2 * TERMS => {
+                Any::Shaping(Shaping {
+                    stance: core::array::from_fn(|i| numbers[i]),
+                    swing: core::array::from_fn(|i| numbers[TERMS + i]),
+                    scale: *scale,
+                })
+            }
+            ("amplified", [scale, numbers @ ..])
+                if numbers.len() == 2 * (TERMS + FLOOR_TERMS) && insole.is_some() =>
+            {
+                Any::Amplified(Amplified {
+                    shaping: Shaping {
+                        stance: core::array::from_fn(|i| numbers[i]),
+                        swing: core::array::from_fn(|i| numbers[TERMS + i]),
+                        scale: *scale,
+                    },
+                    force: core::array::from_fn(|i| numbers[2 * TERMS + i]),
+                    moment: core::array::from_fn(|i| numbers[2 * TERMS + FLOOR_TERMS + i]),
+                })
+            }
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "no law {law} with {} numbers",
+                    numbers.len()
+                )));
+            }
+        };
+        let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
+        let [strongest, average, seconds, rate] = limits;
+        let hinge = Hinge {
+            on_foot,
+            on_shank,
+            foot_up,
+            shank_up,
+        };
+        let limits = Limits {
+            strongest,
+            average,
+            seconds,
+            rate,
+        };
+        Ok(Self {
+            assist: Assist::new(hinge, law, limits),
+            insole: insole.map(|(places, scale)| Insole::new(places, scale)),
+            phase: "unknown",
+            since_strike: None,
+            stance: None,
+            angle: None,
+            shank_tilt: None,
+        })
+    }
+
+    /// Uses a reading of foot and shank, so many s after the last one. Gives the torque that pushes the toes down, in N·m.
+    #[pyo3(signature = (foot, shank, seconds, insole=None))]
+    fn step(
+        &mut self,
+        foot: [f32; 6],
+        shank: [f32; 6],
+        seconds: f32,
+        insole: Option<[f32; CELLS]>,
+    ) -> PyResult<f32> {
+        let imus = [imu(foot), imu(shank)];
+        let time = Elapsed::seconds(seconds);
+        let load = self
+            .insole
+            .as_mut()
+            .zip(insole)
+            .and_then(|(insole, readings)| insole.step(&readings, time));
+        let command = self.assist.step_on(&imus, load.as_ref(), time);
+        let command =
+            command.ok_or_else(|| PyValueError::new_err(format!("{seconds} s is no time")))?;
+        self.phase = match command.gait.map(|gait| gait.phase) {
+            None | Some(Phase::Unknown) => "unknown",
+            Some(Phase::Swing) => "swing",
+            Some(Phase::HeelStrike) => "heel strike",
+            Some(Phase::Flat) => "flat",
+            Some(Phase::HeelOff) => "heel off",
+        };
+        self.since_strike = command.gait.and_then(|gait| gait.since_strike);
+        self.stance = command.gait.and_then(|gait| gait.stance);
+        self.angle = command.ankle.map(|ankle| ankle.angle);
+        self.shank_tilt = command.ankle.map(|ankle| ankle.shank_tilt);
+        Ok(command.torque)
+    }
+}
+
+/// The names of all doubts.
+fn names(doubts: Doubts) -> Vec<&'static str> {
+    [
+        (doubts.nonsense, "nonsense"),
+        (doubts.flying, "flying"),
+        (doubts.bent, "bent"),
+        (doubts.weight, "weight"),
+        (doubts.steep, "steep"),
+        (doubts.waiting, "waiting"),
+    ]
+    .into_iter()
+    .filter_map(|(doubt, name)| doubt.then_some(name))
+    .collect()
+}
+
+/// The controller that only reacts to what the floor does now, for one ankle.
+#[pyclass]
+struct Reactive {
+    device: outrigger::reactive::Reactive<CELLS>,
+    last: Option<Answer>,
+}
+
+#[pymethods]
+impl Reactive {
+    /// `hinge` and `scale` come from `Fitting`, and `places` are those of the force sensors, in m in front of the ankle. `settings` are the
+    /// weight in kg, the height of the ankle above the insole in m, the share, and the least torque and the wiggle in N·m.
+    /// `correction` has 8 numbers. `limits` are as in `Exo`.
+    #[new]
+    fn new(
+        hinge: [[f32; 3]; 4],
+        places: [f32; CELLS],
+        scale: f32,
+        settings: [f32; 5],
+        correction: [f32; 8],
+        limits: [f32; 4],
+    ) -> Self {
+        let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
+        let [strongest, average, seconds, rate] = limits;
+        let [kg, height, share, snug, wiggle] = settings;
+        Self {
+            device: outrigger::reactive::Reactive::new(
+                Hinge {
+                    on_foot,
+                    on_shank,
+                    foot_up,
+                    shank_up,
+                },
+                places,
+                scale,
+                Settings {
+                    kg,
+                    height,
+                    share,
+                    snug,
+                    wiggle,
+                    correction: Correction(correction),
+                },
+                Limits {
+                    strongest,
+                    average,
+                    seconds,
+                    rate,
+                },
+            ),
+            last: None,
+        }
+    }
+
+    /// Learns where 0 is, while the person stands upright.
+    fn stand(&mut self) -> bool {
+        self.device.stand()
+    }
+
+    /// Uses one reading. `other` is the force on the other foot in N/kg. Gives the torque that pushes the toes down, in N·m.
+    #[pyo3(signature = (foot, shank, insole, encoder, seconds, other=None))]
+    fn step(
+        &mut self,
+        foot: [f32; 6],
+        shank: [f32; 6],
+        insole: [f32; CELLS],
+        encoder: f32,
+        seconds: f32,
+        other: Option<f32>,
+    ) -> PyResult<f32> {
+        let senses = Senses {
+            imus: [imu(foot), imu(shank)],
+            insole,
+            encoder,
+            other,
+        };
+        self.last = self.device.step(&senses, Elapsed::seconds(seconds));
+        self.last
+            .map(|answer| answer.torque)
+            .ok_or_else(|| PyValueError::new_err(format!("{seconds} s is no time")))
+    }
+
+    /// What calf and motor hold together, in N·m.
+    #[getter]
+    fn needs(&self) -> Option<f32> {
+        self.last?.needs
+    }
+
+    /// In N/kg.
+    #[getter]
+    fn force(&self) -> Option<f32> {
+        Some(self.last?.load?.force)
+    }
+
+    /// The force in N/kg, its center in m, and the tilts of foot and shank in rad: what `corrections` needs.
+    #[getter]
+    fn seen(&self) -> Option<[f32; 4]> {
+        let (load, ankle) = (self.last?.load?, self.last?.ankle?);
+        Some([
+            load.force,
+            load.center,
+            ankle.angle + ankle.shank_tilt,
+            ankle.shank_tilt,
+        ])
+    }
+
+    /// Whether it is sure.
+    #[getter]
+    fn sure(&self) -> bool {
+        self.last.is_some_and(|answer| answer.doubts.sure())
+    }
+
+    /// What it doubts now.
+    #[getter]
+    fn doubts(&self) -> Vec<&'static str> {
+        self.last
+            .map_or_else(Vec::new, |answer| names(answer.doubts))
+    }
+
+    /// How much the insole reads for each N·m of the motor, and how uncertain that is.
+    #[getter]
+    fn insole_gain(&self) -> Option<(f32, f32)> {
+        self.device.insole_gain()
+    }
+}
+
+/// The controller that needs no force sensor, for one ankle.
+#[pyclass]
+struct Rolling {
+    device: rolling::Rolling,
+    last: Option<rolling::Answer>,
+}
+
+fn name(contact: Contact) -> &'static str {
+    match contact {
+        Contact::Air => "air",
+        Contact::Heel => "heel",
+        Contact::Flat => "flat",
+        Contact::Ball => "ball",
+    }
+}
+
+#[pymethods]
+impl Rolling {
+    /// `settings` are the weight in kg, the length of the leg in m, the share, and the least torque in N·m. `sole` has in m: heel, ball and tip
+    /// in front of the ankle, the height of the ankle, where the IMU is in front of the ankle and above it, and how far the distance sensor is in front.
+    /// `limits` are as in `Exo`.
+    #[new]
+    fn new(hinge: [[f32; 3]; 4], settings: [f32; 4], sole: [f32; 7], limits: [f32; 4]) -> Self {
+        let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
+        let [strongest, average, seconds, rate] = limits;
+        let [kg, leg, share, snug] = settings;
+        let [heel, ball, tip, height, ahead, above, eye] = sole;
+        let sole = Sole {
+            heel,
+            ball,
+            tip,
+            height,
+            imu: [ahead, above],
+            eye,
+        };
+        Self {
+            device: rolling::Rolling::new(
+                Hinge {
+                    on_foot,
+                    on_shank,
+                    foot_up,
+                    shank_up,
+                },
+                rolling::Settings {
+                    kg,
+                    leg,
+                    sole,
+                    share,
+                    snug,
+                },
+                Limits {
+                    strongest,
+                    average,
+                    seconds,
+                    rate,
+                },
+            ),
+            last: None,
+        }
+    }
+
+    /// Learns where 0 is, while the person stands upright.
+    fn stand(&mut self) -> bool {
+        self.device.stand()
+    }
+
+    /// Uses one reading. `other` is `contact` of the other foot, and `distance` what the distance sensor reads, in m. Gives the torque that pushes the toes down, in N·m.
+    #[pyo3(signature = (foot, shank, encoder, seconds, other=None, distance=None))]
+    fn step(
+        &mut self,
+        foot: [f32; 6],
+        shank: [f32; 6],
+        encoder: f32,
+        seconds: f32,
+        other: Option<&str>,
+        distance: Option<f32>,
+    ) -> PyResult<f32> {
+        let other = match other {
+            None => None,
+            Some("air") => Some(Contact::Air),
+            Some("heel") => Some(Contact::Heel),
+            Some("flat") => Some(Contact::Flat),
+            Some("ball") => Some(Contact::Ball),
+            Some(other) => return Err(PyValueError::new_err(format!("no contact {other}"))),
+        };
+        let senses = rolling::Senses {
+            imus: [imu(foot), imu(shank)],
+            encoder,
+            other,
+            distance,
+        };
+        self.last = self.device.step(&senses, Elapsed::seconds(seconds));
+        self.last
+            .map(|answer| answer.torque)
+            .ok_or_else(|| PyValueError::new_err(format!("{seconds} s is no time")))
+    }
+
+    /// What touches the floor: `air`, `heel`, `flat` or `ball`. `None` without good readings.
+    #[getter]
+    fn contact(&self) -> Option<&'static str> {
+        self.last?.contact.map(name)
+    }
+
+    /// What calf and motor hold together, in N·m.
+    #[getter]
+    fn needs(&self) -> Option<f32> {
+        self.last?.needs
+    }
+
+    /// Whether it is sure.
+    #[getter]
+    fn sure(&self) -> bool {
+        self.last.is_some_and(|answer| answer.doubts.sure())
+    }
+
+    /// What it doubts now.
+    #[getter]
+    fn doubts(&self) -> Vec<&'static str> {
+        self.last
+            .map_or_else(Vec::new, |answer| names(answer.doubts))
+    }
+
+    /// How long it takes to shift the weight, as learned, in s.
+    #[getter]
+    fn shifts(&self) -> f32 {
+        self.device.shifts()
+    }
+
+    /// How far the ball is in front of the ankle, as learned, in m.
+    #[getter]
+    fn ball(&self) -> f32 {
+        self.device.sole().ball
+    }
+}
+
+/// The torque by physics alone, in N·m/kg, and what each number of a correction would add. `seen` comes from `Reactive.seen`.
+#[pyfunction]
+fn corrections(seen: [f32; 4], height: f32) -> (f32, [f32; 8]) {
+    let [force, center, tilt, shank] = seen;
+    let load = Load { force, center };
+    (
+        floor_moment(&load, tilt, height),
+        features(&load, tilt, shank, height),
+    )
+}
+
+/// Finds slack, stiffness and friction from a slow sweep of the motor.
+#[pyclass]
+struct Fit(Sweep, FitCheck);
+
+#[pymethods]
+impl Fit {
+    /// Up to so many N·m, and so many s for one round.
+    #[new]
+    fn new(strongest: f32, seconds: f32) -> Self {
+        let sweep = Sweep { strongest, seconds };
+        Self(sweep, FitCheck::new(sweep))
+    }
+
+    /// What the motor has to do so many s after the start, in N·m.
+    fn torque(&self, time: f32) -> f32 {
+        self.0.torque(time)
+    }
+
+    /// Watches the torque, and the angle of the ankle by the encoder and by the IMUs, in rad.
+    fn add(&mut self, torque: f32, encoder: f32, ankle: f32) {
+        self.1.add(torque, encoder, ankle);
+    }
+
+    /// Slack in rad, stiffness in N·m/rad and friction in N·m.
+    #[getter]
+    fn found(&self) -> Option<(f32, f32, f32)> {
+        self.1
+            .fit()
+            .map(|fit| (fit.slack, fit.stiffness, fit.friction))
+    }
+}
+
+#[pymodule]
+fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<Fitting>()?;
+    module.add_class::<Exo>()?;
+    module.add_class::<Reactive>()?;
+    module.add_class::<Rolling>()?;
+    module.add_class::<Fit>()?;
+    module.add_function(wrap_pyfunction!(corrections, module)?)
+}
