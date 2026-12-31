@@ -551,6 +551,12 @@ impl Smooth {
         }
     }
 
+    /// How far foot and shank are tilted, in rad. `None` before the first reading.
+    #[getter]
+    fn tilts(&self) -> Option<[f32; 2]> {
+        self.device.smooth().tilts()
+    }
+
     /// The angle of the ankle by both IMUs and without the encoder, in rad. `None` without `places`.
     #[getter]
     fn checked(&self) -> Option<f32> {

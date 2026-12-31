@@ -11,8 +11,13 @@ use outrigger::{
     smooth::{Answer, Senses, Settings, Smooth, push_point},
     swing::Lift,
 };
-use recordings::made_up::{Dice, ROLLS, Roller, Touch};
-use trimline::{imu::Imu, nalgebra::Vector3, skeg::Elapsed};
+use recordings::made_up::{Dice, ROLLS, Roller, Toes, Touch, mounted};
+use trimline::{
+    Rotation,
+    imu::{GRAVITY, Imu},
+    nalgebra::Vector3,
+    skeg::Elapsed,
+};
 
 const LEG: Roller = Roller {
     heel: -0.06,
@@ -1492,4 +1497,72 @@ fn the_check_knows_about_bent_knees() {
         }
     }
     assert!(trust > 0.95, "{trust}");
+}
+
+/// The controller on somebody who walks on the toes and never lies down a foot. The shank stays upright. Returns the largest errors after 10 s: of
+/// the tilt in °, of the push on the IMU in m/s², and of the tilt by which it decides how much the foot carries, in °.
+fn on_toes(device: &Smooth) -> [f64; 3] {
+    let imu = [0.09, -0.033];
+    let toes = Toes {
+        arm: [imu[0] - LEG.ball, imu[1] + LEG.height],
+    };
+    let crooked = Rotation::exp::<f64>(&Vector3::new(0.0, 0.05, 0.0));
+    let (mut device, mut dice, mut worst) = (*device, Dice(3), [0.0_f64; 3]);
+    for i in 0..15_000 {
+        let time = f64::from(i) * DT - 2.0;
+        let ([_, up], tilt) = Toes::ball(time);
+        // The IMU sits 3° off from the drawing. Standing still shows that.
+        let mut foot = mounted(&toes.imu(time), &crooked);
+        // Every gyroscope reads something while it does not turn.
+        foot.gyro.y -= 0.01;
+        let shank = Imu {
+            gyro: Vector3::zeros(),
+            accel: Vector3::new(0.0, 0.0, GRAVITY),
+        };
+        let imus = [foot, shank].map(|imu| Imu {
+            gyro: imu.gyro.map(|x| (x + 0.002 * dice.noise()) as f32),
+            accel: imu.accel.map(|x| (x + 0.03 * dice.noise()) as f32),
+        });
+        let senses = Senses {
+            imus,
+            encoder: tilt as f32,
+            distance: Some((0.05 + up) as f32),
+            other: Some(if Toes::stands(time) { 0.0 } else { 1.0 }),
+        };
+        let answer = device.step(&senses, Elapsed::seconds(DT as f32)).unwrap();
+        if i == 500 {
+            assert!(device.stand_square(0.0));
+        }
+        if time < 10.0 {
+            continue;
+        }
+        let mut now = [0.0; 3];
+        now[0] = (f64::from(device.tilts().unwrap()[0]) - tilt).to_degrees();
+        let push = device.foot_push(&imus[0]).unwrap();
+        now[1] = (0..2)
+            .map(|k| f64::from(push[k]) - toes.moves(time).1[k])
+            .fold(0.0, |most: f64, error| most.max(error.abs()));
+        // The heel counts as this far up. At 0.2 rad, the foot holds half.
+        if (0.02..0.48).contains(&time.rem_euclid(1.0)) {
+            let up = 0.2 * (1.0 / f64::from(answer.hold.unwrap()) - 1.0).sqrt();
+            now[2] = (up - f64::from(device.ground()) + tilt).to_degrees();
+        }
+        for (worst, now) in worst.iter_mut().zip(now) {
+            *worst = worst.max(now.abs());
+        }
+    }
+    worst
+}
+
+#[test]
+fn knows_the_tilt_of_a_foot_that_is_never_flat() {
+    let device = || Smooth::new(hinge(), SETTINGS, LIMITS);
+    let floor = on_toes(&device().standing_on([0.09, -0.033]));
+    let calm = on_toes(&device());
+    println!("{floor:?} {calm:?}");
+    assert!(
+        floor[0] < 0.6 && floor[1] < 0.3 && floor[2] < 0.8,
+        "{floor:?}"
+    );
+    assert!((0..3).all(|k| calm[k] > 2.0 * floor[k]), "{calm:?}");
 }

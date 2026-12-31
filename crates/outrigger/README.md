@@ -6,6 +6,7 @@ Control of exoskeletons, for chips and computers. It has no `std`, no heap and n
 
 - `ankle` finds out how the IMUs on foot and shank sit, and works out the angle of the ankle.
 - `joint` works out that angle from the push that both sides of the joint feel, also while the leg moves. It checks the encoder.
+- `tilt` works out how the foot is tilted from the floor that its ball stands on. It is an error-state Kalman filter.
 - `steps` finds heel strike, flat foot, heel off and swing from how fast both turn.
 - `assist` turns that into a torque that helps to push off.
 - `shaping` is another way to decide on that torque: it makes the leg feel lighter and springier, after the work of Robert Gregg's lab.

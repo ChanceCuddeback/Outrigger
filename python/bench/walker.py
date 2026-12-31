@@ -298,6 +298,11 @@ class Walker(myoLeg_reflex):
                 start = data.qacc_warmstart.copy()
                 mujoco.mj_forward(model, data)
                 data.qacc_warmstart[:] = start
+                # MuJoCo damps the joints only after it has worked out how fast everything gets faster. For the light ankle, that is several times
+                # too much. So take how the speeds really changed in the last step.
+                if self.speeds is not None:
+                    data.qacc[:] = (data.qvel - self.speeds) / seconds
+                self.speeds = data.qvel.copy()
                 mujoco.mj_rnePostConstraint(model, data)
             for side in SIDES:
                 foot, shank, insole = [0.0] * 6, [0.0] * 6, [0.0] * len(PLACES)
@@ -333,6 +338,7 @@ class Walker(myoLeg_reflex):
         self.reset(self.numbers)
         self.log.clear()
         self.waiting = {side: [] for side in SIDES}
+        self.speeds = None
         self.seen = {side: None for side in SIDES}
         self.effort.clear()
         self.muscles.clear()
