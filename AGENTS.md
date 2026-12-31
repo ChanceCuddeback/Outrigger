@@ -10,7 +10,8 @@ Control of exoskeletons in Rust, for several devices. It builds on [Skeg](https:
 - **`python`** makes the controllers a Python module, and puts them on a simulated person in MyoAssist. MyoAssist itself never gets changed.
 - **`sim`** has a simulated person with muscles and reflexes, in Rust, on MuJoCo. It is a workspace of its own, because nothing that runs on a chip may link to MuJoCo.
 - **Math that fits any system goes into Skeg**, bodies in space and their sensors into Trimline, moving data into Surf.
-- **Numbers of a particular device** stay out of the library.
+- **Numbers of a particular device** stay out of the library. Those of the ankle device, such as where each sensor sits, are in **`crates/ankle`** and
+  nowhere else.
 
 ## Rules
 
@@ -29,9 +30,10 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
-cargo build --release -p outrigger --target thumbv7em-none-eabihf
+cargo build --release -p outrigger -p outrigger-ankle --target thumbv7em-none-eabihf
 python -m unittest discover tools
-cd python && maturin develop --release && python -m unittest test_module test_course
+cd python && maturin develop --release && python -m unittest test_module test_course test_checks
+cd sim && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --release   # needs MuJoCo, see sim/README.md
 ```
 
 ## Branches

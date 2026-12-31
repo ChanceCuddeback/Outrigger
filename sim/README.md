@@ -42,7 +42,10 @@ Or use the feature `download`, which takes a build of the people who make the bi
 | `sturdy -- walkers/sturdy.txt --like sturdy --shake 0.01 --exam 3000` | Says how many of 80 trials a walker passes, with four kinds of tendons |
 | `sturdy -- walkers/ground.txt --like sturdy --shake 0.01 --on ground --tread 0.7` | The same for steps, stairs, ramps and bumps |
 | `harden -- walkers/sturdy.txt new.txt --like sturdy --shake 0.01 --minutes 20` | Makes a walker sturdier, with new trials in each round |
+| `flesh -- walkers/sturdy.txt --like sturdy --strap snug --exo pjmc:0.26 --after 20` | Says what the flesh under the cuff does to the help |
 | `tendon -- senses walkers/level.txt` | Says what tendons that stretch do to the reflexes |
+| `ankle -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.15 --after 20 --ramp 10 --seconds 60 --walks 6` | Runs the ankle device with its lidar, and says how well it knows the gap and how much it helps. `--drop 0.1` makes the right shin weak after 5 s |
+| `measure -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.15 --after 5 --ramp 5 --seconds 40` | Says how well the sensor between actuator and bar and the IMU on the cuff measure what the leg gets |
 | `adapt -- walkers/tutorial.txt --device tutorial --exo reactive:0.15 --after 20 --ramp 40 --learn 10 --seconds 120` | Compares getting used to a motor with not doing so |
 
 Each one prints its options if it gets a wrong one.
@@ -55,12 +58,12 @@ Each one prints its options if it gets a wrong one.
 | `reflex.rs` | The reflexes, after Song and Geyer (2015) |
 | `walker.rs` | The person: puts everything together |
 | `muscle.rs` | Muscles with tendons that stretch |
-| `cuff.rs` | Slack, flesh and drag between the motor and the leg |
+| `cuff.rs` | Slack, strap, flesh and drag between the motor and the leg. The flesh gets firmer when the muscles work |
 | `ground.rs` | Slopes, stairs, single steps, logs and uneven ground |
 | `look.rs` | Where to put the feet, and how the gait shifts with the grade |
 | `nerves.rs` | How often the reflexes answer, and how late they feel |
 | `trial.rs` | Pushes, slopes, bumps, long walks, steps, stairs and ramps to judge walkers by |
-| `sensors.rs`, `exo.rs` | IMUs, insole, encoder and distance sensor, and the controllers of `outrigger` |
+| `sensors.rs`, `exo.rs` | IMUs, insole, encoder, distance sensor and lidar, and the controllers of `outrigger`. The ankle device has its sensors where [`crates/ankle`](../crates/ankle) says |
 | `tune.rs` | The search for the numbers of a walker (CMA-ES) |
 | `stride.rs`, `adapt.rs` | Getting used to a motor from stride to stride |
 
@@ -128,6 +131,140 @@ Stairs of 5 cm: still none.
 
 **What is a choice, and not a finding:** half the passive pull was picked because it scored best, and is what elastic muscles have at first. The curve that Thelen (2003) gives for young adults is weaker still for most
 muscles, so it goes the right way. The delay of 10 ms is the same for all senses. In people, it is longer for the ankle than for the hip.
+
+### Flesh under the cuff
+
+On December 30, 2026. **Use `--strap snug` for data of the exoskeleton.** `--cuff yes` is the simple one from before, and what was measured with it stays the same to the last bit.
+
+With `--strap`, the shin and the calf are two springs that a strap squeezes. They get firmer and thicker when the muscles under them work, and the IMU of the shank sits on the frame,
+which moves against the leg. [`cuff.rs`](src/cuff.rs) says which numbers were measured on people and which are guesses.
+
+`sturdy`, 6 walks of 90 s for each line, measured from 50 s on, with learning. *Snug* is 30 mmHg.
+
+| Controller | Fit | Motor's peak | At the ankle | Shank moves in the cuff | Ankle gets in each push-off | Effort of the calf |
+| --- | --- | --- | --- | --- | --- | --- |
+| PJMC, 0.26 N·m/kg | rigid | 18.8 N·m | 18.8 N·m | 0 mm | 6.7 J | 0.0345 |
+| | loose | 19.0 | **23.5** | 26 mm | 6.1 J | 0.0346 |
+| | snug | 18.9 | 18.1 | 12 mm | 6.2 J | 0.0348 |
+| Reactive, 15 % | rigid, snug | 18.8, 18.2 | 18.8, 17.6 | 0, 12 mm | 7.5, 6.4 J | 0.0335, 0.0337 |
+| IMUs only, 15 % | rigid, snug | 19.7, 20.5 | 19.7, 19.1 | 0, 12 mm | 8.4, 7.5 J | 0.0346, 0.0351 |
+| **Energy shaping, 15 %** | rigid, snug | 22.0, **17.4** | 22.0, 16.9 | 0, 12 mm | 6.5, **4.4 J** | 0.0338, 0.0361 |
+| Timed push, 20 N·m | rigid, snug | 19.9, 19.9 | 19.9, 19.8 | 0, 13 mm | 4.0, 3.4 J | 0.0347, 0.0358 (2 of 6 fell) |
+
+Without a motor, the calf's effort is 0.0469.
+
+- **Slack is worst.** The rotor runs through it and hits the leg, so the ankle feels a jolt of 23.5 N·m where the motor makes 19.
+- **Tighter than snug does not help.** In walks of 60 s with PJMC, 80 mmHg moved as much as 30 (12 mm), and the pressure on the skin doubled from 59 to 119 mmHg.
+- **Energy shaping goes by the angle of the shank,** and the frame leans up to 2.4° over it. With the IMU on the bone, its peak is 20.4 N·m and not 17.4.
+- **The activation of the muscles changes the pressure, and hardly the torque.** 4 to 7 mmHg more on shin and calf. The motor pushes through the flesh, so its torque arrives however firm that is.
+- **The guesses matter for motion, and not for torque.** With flesh half or twice as stiff, the shank moves 19 or 7 mm and the ankle gets 17.6 or 18.5 N·m.
+
+A rigid cuff has the drag of the motor as well, but no rotor. So these differences are not the flesh alone.
+
+**The controllers with a distance sensor cope well with flesh.** `smooth` and `seeing` should do 15 % of what the ankle holds. 6 walks of 90 s for each number, with learning, measured from 50 s on while the
+foot is on the floor. Nobody fell.
+
+| Fit | `smooth`: gives on average | off by (RMS, of 9 N·m) | `seeing`: gives | off by |
+| --- | --- | --- | --- | --- |
+| Rigid | 84 % of what it should | 2.2 N·m | 91 % | 2.2 N·m |
+| Tight, 80 mmHg | 83 % | 2.3 | 90 % | 2.4 |
+| Snug, 30 mmHg | 81 % | 2.4 | 88 % | 2.5 |
+| Snug, flesh half as stiff | 80 % | 2.5 | 88 % | 2.5 |
+| Loose | 77 % | 2.6 | 84 % | 2.8 |
+
+So most of what is missing is missing with a rigid cuff, too.
+
+### The ankle device with its lidar
+
+On December 30, 2026. The program `ankle`, with `--like sturdy --strap snug` and 15 % of the ankle's torque. Both IMUs sit on the device, and the lidar outside of the bar, 55° down.
+
+**The lidar does as well as a distance sensor, with flesh under the cuff, too.** The middle error of the gap is 3 to 5 mm, and 9 of 10 are below 13 to 21 mm. It is right about contact in 97 to 98 % of
+all moments. The shape of the push is 0.97 to 0.99, and 73 to 82 % of its size arrives, up to 14 N·m.
+
+**With drop foot, it keeps this person up.** `sturdy`, 12 walks of 40 s, where the right shin gets 10 % of its nerve signal from 5 s on:
+
+| Help | Fell | Most push and lift |
+| --- | --- | --- |
+| None | 10 of 12 | |
+| **Push and lift, finds out by itself** | **1 of 12** | 13.8 and 10.6 N·m |
+| Push and lift, knows it from the start | 1 of 12 | 13.8 and 11.4 N·m |
+| Lift only | 5 of 12 | 1.5 and 11.0 N·m |
+| Push and lift, healthy shin | 0 of 12 | 13.7 and 0 N·m |
+
+**On ramps and bumps, a person who has not got used to the motor falls more often with it.** `ground`, 12 walks for each number. *At once* starts the motors after 1 s, right before the ground
+changes. *Used to it* has 90 m of level ground first, with learning:
+
+| Ground | At once: no help, lidar, distance sensor | Used to it: no help, lidar, distance sensor |
+| --- | --- | --- |
+| Uphill 2.4° | 4, 10, 8 | 2, 2, 3 |
+| Downhill 2.4° | 0, 5, 2 | 2, 0, 2 |
+| Bumps of 1 cm | 4, 10, 8 | 8, 11, 6 |
+| Step of 5 cm | 0, 1, 2 | 3, 4, 3 |
+| **All, of 48** | **8, 26, 20** | **15, 17, 14** |
+
+So nobody should start on a ramp. Once used to it, no difference can be seen with so few walks. This walker falls on bumps without any help, too.
+
+**How high the cuff is does not matter for the controller.** The lidar was at 28 cm for the tables above. Now it is at 22 cm, 44° down, below a cuff that slides. December 31, 2026, after the
+[fix for bent knees](../python/README.md#standing-with-bent-knees-is-fine-now). `sturdy`, 12 walks of 40 s each:
+
+| Middle of the cuff above the ankle (`--strap snug:HEIGHT`) | Drop foot, fell | Healthy, fell | Shape, size of the push, healthy |
+| --- | --- | --- | --- |
+| 27 cm | 1 | 0 | 0.99, 0.74 |
+| 30 cm | 1 | 0 | 0.99, 0.74 |
+| 33 cm | 1 | 0 | 0.99, 0.75 |
+| 36 cm | 1 | 0 | 0.99, 0.75 |
+
+Without help, 10 of 12 with drop foot fell. The middle error of the gap is 4 to 5 mm in all of them. A low cuff has to press harder on the leg for the same torque.
+
+On other grounds, falls in 12 walks each, with the lidar at 22 cm:
+
+| Ground | At once: no help, with it | Used to it: no help, with it |
+| --- | --- | --- |
+| Uphill 2.4° | 4, 10 | 2, 2 |
+| Downhill 2.4° | 0, 2 | 2, 2 |
+| Bumps of 1 cm | 4, 10 | 8, 9 |
+| Step of 5 cm | 0, 2 | 3, 4 |
+| **All, of 48** | **8, 24** | **15, 17** |
+
+### The sensor at the joint and the IMU on the cuff
+
+On December 30, 2026. The program `measure`, `sturdy`, 6 walks of 40 s for each line, graded from 12 s on. The sensor is an SRI M3535E between actuator and bar. The board believes that the cuff is at 30 cm.
+Errors are the middle one, and what 95 of 100 are below.
+
+**The sensor is about nine times better than the current of the motor, except around jolts.** After calibration on the device, each axis is off by up to 0.5 % here, leaks into the others by up to
+0.5 % of the range, and its zero is off by up to 0.3 %. These are guesses. With the 1 and 3 % from the catalog, the middle error is 0.10 N·m.
+
+| Torque at the ankle, N·m off | Snug | Loose | Tight | Cuff at 27 cm | At 36 cm |
+| --- | --- | --- | --- | --- | --- |
+| By the current of the motor | 0.75, 2.2 | 0.74, 2.1 | 0.75, 2.2 | 0.75, 2.2 | 0.75, 2.2 |
+| **By the sensor** | **0.08**, 2.4 | 0.10, 4.6 | 0.08, 2.7 | 0.14, 2.1 | 0.30, 3.7 |
+
+What a single device finds, with 8 different sets of errors at each height:
+
+| The cuff is at | Height by the sensor | Friction by the sensor (0.75 N·m in truth) |
+| --- | --- | --- |
+| 27 cm | 26.2 to 27.8 cm | 0.62 to 0.68 N·m |
+| 30 cm | 29.1 to 30.9 cm | 0.65 to 0.72 N·m |
+| 36 cm | 34.7 to 37.1 cm | 0.77 to 0.82 N·m |
+
+- **Around a jolt it is worse than the current,** for about 15 ms after the heel lands. The sensor is beyond its range for about 1 % of the time then. The bar has no weight in the simulation, so real
+  jolts should be smaller.
+- **It finds the friction of the motor.** If the motor makes up for 0.7 N·m of it (`--friction 0.7`), the leg gets what it should to 0.12 N·m and not 0.67. Jolts stay as they were. With all that
+  friction and the rotor known exactly, the current alone is good to 0.09 N·m, and with a third less friction than there is, to 0.27. Real friction changes with load, warmth and wear, and the one here does not.
+- **Feeding the sensor back to the motor helps, but is not ready.** With `--feeds 1`, where the motor makes up for all that is missing, the middle error of what the leg gets falls from 0.67 to 0.37 N·m, and
+  0 of 6 fell. But what 95 of 100 are below grows from 2.2 to 2.7 N·m. When the readings were not cut off at the range of the sensor, 5 of 6 fell with it. So it hangs on the jolts, which are not
+  known well here. Making up for the friction does more, and nothing can start to swing.
+- **Strain gauges at 7 and 15 cm on the bar** were tried first. The middle error was 0.15 N·m, because two of them have to be compared.
+
+**The IMU on the fabric tells a loose cuff from a snug one, and not a snug one from a tight one.**
+
+| How far the leg moves in the cuff in each second | Loose | Snug | Tight |
+| --- | --- | --- | --- |
+| In truth | 6.4° | 2.8° | 3.2° |
+| By the two gyroscopes | 4.8° | 2.2° | 2.4° |
+
+It shows a quarter less than there is, because the fabric turns with the bar by a fifth here. That share is a guess. If it were
+half, a loose cuff would show 3.0°, hardly more than a snug one whose fabric only follows the leg (2.7°). So compare a cuff with itself, as when somebody tightens it.
 
 ### Ramps, steps and stairs
 

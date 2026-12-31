@@ -18,6 +18,22 @@ def readings():
 
 
 class Module(unittest.TestCase):
+    def test_the_simulated_lidar_looks_where_the_board_thinks(self):
+        import numpy as np
+
+        from course.lidar import MOUNTS, Lidar, ways
+
+        eye = Lidar()
+        _, forward, up = MOUNTS[eye.mount]
+        rows = ((np.arange(eye.rows) + 0.5) / eye.rows - 0.5) * eye.tall
+        columns = ((np.arange(eye.first, eye.first + eye.used) + 0.5) / eye.columns - 0.5) * eye.wide
+        hits = iter(np.array([forward, up]) + 0.5 * ways(eye)[:, [0, 2]])
+        for along in rows:
+            for across in columns:
+                np.testing.assert_allclose(outrigger.point(along, across, 0.5), next(hits), atol=1e-5)
+        # The first zone that is left out may see the foot.
+        self.assertIsNone(outrigger.point(0.0, columns[0] - eye.wide / eye.columns, 0.5))
+
     def test_same_torque_as_rust(self):
         fit = outrigger.Fitting()
         self.assertIsNone(fit.hinge())

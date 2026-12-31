@@ -428,6 +428,10 @@ class Run:
                 needed = -self.true[side]
                 # Without help, the person makes all of it. The help is known with some delay.
                 own = needed + felt[side]
+                if side == "r" and np.isfinite(self.body.shin):
+                    # Drop foot. The plan would hold the toes up, but the muscle is too weak. In the air, the calf rests, so the foot hangs.
+                    flies = not self.plan.touch[side][min(n, len(self.plan.time) - 1)].any()
+                    own = np.clip(own, 0.0 if flies else -np.inf, self.body.shin)
                 felt[side] += (cuff - felt[side]) * DT / 0.05
                 d.qfrc_applied[hip], d.qfrc_applied[knee], d.qfrc_applied[ankle] = torque[hip], torque[knee], own - cuff
                 axes = d.body(f"foot_{side}").xmat.reshape(3, 3)

@@ -4,7 +4,7 @@ use mujoco_rs::prelude::MjtObjBase;
 use outrigger_sim::{
     GRAVITY, PerSide, Side,
     exo::Readings,
-    sensors::{PLACES, SOLE, Sensors, ankle_height},
+    sensors::{Frame, PLACES, SOLE, Sensors, ankle_height},
     world::{Blueprint, Error, World},
 };
 
@@ -329,4 +329,57 @@ fn it_says_what_is_wrong_and_forgets_that() {
         Sensors::new(&empty, 0),
         Err(Error::Unknown { .. })
     ));
+}
+
+/// A frame that turns with the foot, with its IMU at the ankle, reads the same as one on the foot at the same place.
+#[test]
+fn an_imu_on_the_frame_turns_with_the_frame() {
+    let mut world = World::new(&walker());
+    let (ankle, heel, shank) = (
+        world.joint("ankle_angle_r").unwrap(),
+        world.body("calcn_r").unwrap(),
+        world.body("tibia_r").unwrap(),
+    );
+    world.set_position(ankle, 0.2);
+    world.set_speed(ankle, 1.5);
+    world.set_speed(world.joint("pelvis_tilt").unwrap(), -0.7);
+    world.look();
+    world.peek();
+    let mut sensors = Sensors::perfect(&world).unwrap();
+    let [foot, frame] = &mut sensors.imus.right;
+    for (imu, bone) in [(foot, heel), (frame, shank)] {
+        let (axes, origin, there) = (world.axes(bone), world.place(bone), world.anchor(ankle));
+        imu.turned = [0.0; 3];
+        // This person falls hard, and a full accelerometer would hide what is wrong.
+        imu.range = f64::INFINITY;
+        imu.place = std::array::from_fn(|i| {
+            (0..3)
+                .map(|j| axes[3 * j + i] * (there[j] - origin[j]))
+                .sum()
+        });
+    }
+    let encoders = PerSide::new(|_| 0.0);
+    let on_bone = sensors.read(&world, encoders, 0.002).unwrap().right;
+    sensors.frames.right = Some(Frame {
+        lean: 0.2,
+        rate: 1.5,
+        ..Frame::default()
+    });
+    let on_frame = sensors.read(&world, encoders, 0.002).unwrap().right;
+    println!(
+        "{:.3?}\n{:.3?}\n{:.3?}",
+        on_bone.shank, on_frame.shank, on_frame.foot
+    );
+    let off = |a: [f64; 6], b: [f64; 6]| {
+        a.iter()
+            .zip(b)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f64::max)
+    };
+    assert!(off(on_bone.shank, on_frame.foot) > 1.0);
+    assert!(off(on_frame.shank, on_frame.foot) < 1e-6);
+    // A frame that does not lean is the bone.
+    sensors.frames.right = Some(Frame::default());
+    let straight = sensors.read(&world, encoders, 0.002).unwrap().right;
+    assert!(off(straight.shank, on_bone.shank) < 1e-12);
 }

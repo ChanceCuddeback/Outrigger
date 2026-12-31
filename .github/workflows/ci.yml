@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --target thumbv7em-none-eabihf && rustup default stable
-      - run: cargo build --locked --release -p outrigger --target thumbv7em-none-eabihf
+      - run: cargo build --locked --release -p outrigger -p outrigger-ankle --target thumbv7em-none-eabihf
 
   tools:
     name: tools
@@ -71,7 +71,7 @@ jobs:
         working-directory: python
       - run: python3 -m venv .venv && .venv/bin/pip install maturin mujoco==3.4.0 numpy scipy && . .venv/bin/activate && maturin develop --release --locked
         working-directory: python
-      - run: .venv/bin/python -m unittest test_module test_course
+      - run: .venv/bin/python -m unittest test_module test_course test_checks
         working-directory: python
 
   # The simulated person. It links to MuJoCo's own library, which comes with its Python package.

@@ -20,6 +20,7 @@ download = ["mujoco-rs/download-static-mujoco"]
 [dependencies]
 mujoco-rs = "=7.2.1"
 outrigger = { path = "../crates/outrigger" }
+outrigger-ankle = { path = "../crates/ankle" }
 thiserror = "2"
 trimline = { git = "https://github.com/ChanceCuddeback/Trimline", rev = "64d5e292ac6b3bb1325d2490795fc8156993ad14" }
 

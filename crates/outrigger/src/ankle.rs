@@ -273,6 +273,24 @@ impl JointAngle {
         self.state.known.map(|both| both.map(|tilt| tilt.angle))
     }
 
+    /// How fast foot and shank turn, in rad/s, without the errors of the gyroscopes. `None` before the first reading.
+    #[must_use]
+    pub fn turning(&self) -> Option<[f32; 2]> {
+        self.state
+            .known
+            .map(|both| both.map(|tilt| tilt.rate - tilt.offset))
+    }
+
+    /// How far the shank seems to be tilted by its accelerometer alone, in rad. `None` if that makes no sense.
+    ///
+    /// It takes everything for gravity that pushes the shank. So it is only good to some degrees while the foot stands, and useless in the swing.
+    #[must_use]
+    pub fn shank_felt(&self, shank: &Imu<f32>) -> Option<f32> {
+        let strength = shank.accel.norm();
+        (strength.is_finite() && strength > 1.0)
+            .then(|| turned(&self.hinge.on_shank, &self.hinge.shank_up, &shank.accel))
+    }
+
     /// What pushes the IMU on the foot forward and up in the room, without gravity, in m/s². `None` before the first reading.
     ///
     /// Give it the same reading as the last [`step`](Controller::step).
@@ -292,15 +310,26 @@ impl JointAngle {
     ///
     /// `false` if there was no reading yet. It changes the [hinge](Self::hinge), so keep that for the next time.
     pub fn stand(&mut self) -> bool {
-        let Some([foot, shank]) = &mut self.state.known else {
+        self.stand_with(0.0)
+    }
+
+    /// The same, but the ankle does not have to be square: `angle` is how far it is bent just now, in rad. Toes up is positive. The foot has to be
+    /// flat on level ground, and then the shank leans forward by that angle.
+    pub fn stand_with(&mut self, angle: f32) -> bool {
+        let Some([foot, shank]) = self.state.known.as_mut().filter(|_| angle.is_finite()) else {
             return false;
         };
-        for (tilt, axis, up) in [
-            (foot, &self.hinge.on_foot, &mut self.hinge.foot_up),
-            (shank, &self.hinge.on_shank, &mut self.hinge.shank_up),
+        for (tilt, axis, up, now) in [
+            (foot, &self.hinge.on_foot, &mut self.hinge.foot_up, 0.0),
+            (
+                shank,
+                &self.hinge.on_shank,
+                &mut self.hinge.shank_up,
+                -angle,
+            ),
         ] {
-            *up = UnitQuaternion::new(-axis * tilt.angle) * *up;
-            tilt.angle = 0.0;
+            *up = UnitQuaternion::new(-axis * (tilt.angle - now)) * *up;
+            tilt.angle = now;
         }
         true
     }

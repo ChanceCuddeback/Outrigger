@@ -7,6 +7,8 @@
 //! | [`Off`] | Nothing | Never pushes |
 //! | [`Reactive`] | Insole, IMUs, encoder | A share of what the ankle has to hold now |
 //! | [`Rolling`] | IMUs, encoder | The same, worked out from which part of the foot stands on the floor |
+//! | [`Smooth`] | IMUs, encoder, distance sensor | The same in one formula, without states |
+//! | **[`Seeing`]** | IMUs, encoder, lidar | **The controller of the ankle device.** The same, and it holds up toes that hang |
 //! | [`Proportional`] | Insole | By how hard the toes push. That is PJMC of `OpenExo` |
 //! | [`Assisted::timed`] | IMUs | By how much of the step is over |
 //! | [`Assisted::shaping`] | IMUs | By where the leg is |
@@ -26,8 +28,9 @@ use outrigger::{
     insole::{Amplified, FLOOR_TERMS, FitInsole, Insole},
     limits::Limits,
     moment::Correction,
-    reactive, rolling,
+    reactive, rolling, seeing,
     shaping::{Shaping, TERMS},
+    smooth,
 };
 use trimline::{
     imu::Imu,
@@ -37,7 +40,7 @@ use trimline::{
 
 use crate::{
     PerSide, Side,
-    sensors::{ANKLE, LIFT, PLACES, SOLE, Sensors, ankle_height},
+    sensors::{ANKLE, LIFT, OnBar, PLACES, SOLE, Sensors, ankle_height, upright},
     world::{Blueprint, Error, World},
 };
 
@@ -63,6 +66,13 @@ pub trait Exo {
     /// What the motor of this leg should do now, in N·m. Positive pushes the toes down. It is called for the right leg first, at every step
     /// of the physics.
     fn torque(&mut self, side: Side, readings: &Readings) -> f64;
+
+    /// A picture of the lidar on this leg has arrived: points forward and up from the axis along the bar, in m. `old` is how many steps of the physics ago
+    /// the light came back. It comes right after the torque of that step.
+    fn see(&mut self, _side: Side, _points: &[[f32; 2]], _old: usize) {}
+
+    /// What the sensor between actuator and bar and the IMU on the cuff of this leg read. It comes right before the torque of the same step.
+    fn touch(&mut self, _side: Side, _on_bar: &OnBar) {}
 
     /// Whether it needs the readings at all. If not, they are 0, and the simulation is much faster.
     fn feels(&self) -> bool {
@@ -237,7 +247,7 @@ fn hardest(all: &[f64]) -> Option<f64> {
 }
 
 /// What a controller has to know about the person who wears it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Wearer {
     /// How heavy the person is with both devices, in kg.
     pub kg: f64,
@@ -249,6 +259,44 @@ pub struct Wearer {
     pub imu: PerSide<[f64; 3]>,
     /// What the sensors read while the person stands upright and still. This is where the angles are 0.
     pub standing: PerSide<Readings>,
+    /// The foot with its shoe and the device: how heavy it is in kg, how far its middle is in front of the ankle and above it in m, and how hard it is
+    /// to turn around the ankle in kg·m².
+    pub foot: [f64; 4],
+    /// What the lidar sees of a level floor then. Empty without a lidar.
+    pub view: Vec<[f32; 2]>,
+}
+
+/// How heavy the right foot is with its shoe and the device, in kg, how far its middle is in front of the ankle and above it, in m, and how hard it is to turn
+/// around the ankle, in kg·m².
+fn foot(blueprint: &Blueprint) -> Result<[f64; 4], Error> {
+    let world = upright(blueprint);
+    let ankle = world.joint("ankle_angle_r")?;
+    let (at, axis) = (world.anchor(ankle), world.axis(ankle));
+    let (data, first) = (world.mujoco(), world.body("talus_r")?.0);
+    let model = data.model();
+    let dot = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let [mut kg, mut ahead, mut above, mut turns] = [0.0; 4];
+    for body in 1..model.body_mass().len() {
+        let mut over = body;
+        while over != 0 && over != first {
+            over = model.body_parentid()[over] as usize;
+        }
+        if over != first {
+            continue;
+        }
+        let (mass, inertia) = (model.body_mass()[body], model.body_inertia()[body]);
+        let (place, axes) = (data.xipos()[body], data.ximat()[body]);
+        let arm: [f64; 3] = std::array::from_fn(|i| place[i] - at[i]);
+        let along = dot(arm, axis);
+        let across: [f64; 3] = std::array::from_fn(|i| arm[i] - axis[i] * along);
+        let around: [f64; 3] =
+            std::array::from_fn(|i| dot([axes[i], axes[3 + i], axes[6 + i]], axis).powi(2));
+        kg += mass;
+        ahead += mass * arm[0];
+        above += mass * arm[2];
+        turns += mass * dot(across, across) + dot(inertia, around);
+    }
+    Ok([kg, ahead / kg, above / kg, turns])
 }
 
 impl Wearer {
@@ -260,6 +308,8 @@ impl Wearer {
             leg: LEG,
             imu: PerSide::new(|side| sensors.imus[side][0].place),
             standing: sensors.standing(blueprint)?,
+            foot: foot(blueprint)?,
+            view: sensors.sees_standing(),
         })
     }
 }
@@ -459,6 +509,171 @@ impl Exo for Rolling {
     fn torque(&mut self, side: Side, readings: &Readings) -> f64 {
         let seconds = since(&mut self.first, side, readings.seconds);
         self.step(side, readings, self.other(side), seconds)
+    }
+}
+
+/// The controller that needs the distance sensors, and has no states. See [`outrigger::smooth`].
+///
+/// Both devices tell each other how much their foot is on the floor.
+#[derive(Clone, Copy, Debug)]
+pub struct Smooth {
+    devices: PerSide<smooth::Smooth>,
+    last: PerSide<Option<smooth::Answer>>,
+    first: PerSide<bool>,
+}
+
+impl Smooth {
+    /// Takes this `share` of the torque, from 0 to 0.5, such as 0.15. The person stands still for 2 s first.
+    #[must_use]
+    pub fn new(fit: &Fit, wearer: &Wearer, share: f64) -> Self {
+        let [heel, ball, _, height] = SOLE;
+        let settings = smooth::Settings {
+            kg: wearer.kg as f32,
+            leg: wearer.leg as f32,
+            heel: heel as f32,
+            ball: ball as f32,
+            height: height as f32,
+            share: share as f32,
+            snug: SNUG,
+        };
+        let mut both = Self {
+            devices: PerSide::new(|side| smooth::Smooth::new(fit.hinge[side], settings, LIMITS)),
+            last: PerSide::default(),
+            first: PerSide::default(),
+        };
+        for i in 1..=STANDS.0 {
+            for side in Side::BOTH {
+                // Before the first word of the other device, its foot stands.
+                let other = if i == 1 { Some(1.0) } else { both.other(side) };
+                both.step(side, &wearer.standing[side], other, 0.002);
+                if i == STANDS.1 {
+                    both.devices[side].stand();
+                }
+            }
+        }
+        both.first = PerSide::new(|_| true);
+        both
+    }
+
+    /// What came out last on this leg, and why. `None` before the first reading.
+    pub fn last(&self, side: Side) -> Option<&smooth::Answer> {
+        self.last[side].as_ref()
+    }
+
+    fn other(&self, side: Side) -> Option<f32> {
+        self.last[side.other()]?.hold
+    }
+
+    fn step(&mut self, side: Side, readings: &Readings, other: Option<f32>, seconds: f64) -> f64 {
+        let senses = smooth::Senses {
+            imus: imus(readings),
+            encoder: readings.encoder as f32,
+            distance: readings.distance.map(|far| far as f32),
+            other,
+        };
+        self.last[side] = self.devices[side].step(&senses, time(seconds));
+        self.last[side].map_or(0.0, |answer| f64::from(answer.torque))
+    }
+}
+
+impl Exo for Smooth {
+    fn torque(&mut self, side: Side, readings: &Readings) -> f64 {
+        let seconds = since(&mut self.first, side, readings.seconds);
+        self.step(side, readings, self.other(side), seconds)
+    }
+}
+
+/// The controller of the ankle device, `outrigger_ankle::controller`: pushes the toes down while the foot carries, and holds them up if they hang while
+/// the leg swings. It needs [`Sensors::sit_on_device`].
+#[derive(Debug)]
+pub struct Seeing {
+    devices: PerSide<seeing::Seeing>,
+    last: PerSide<Option<smooth::Answer>>,
+    first: PerSide<bool>,
+}
+
+impl Seeing {
+    /// Takes this `share` of the push, from 0 to 0.5, such as 0.15. The person stands still for 2 s first. `drop_foot` says on which legs the person is
+    /// known to have it.
+    ///
+    /// It is an error if the device cannot stand, such as without a lidar.
+    pub fn new(wearer: &Wearer, share: f64, drop_foot: PerSide<bool>) -> Result<Self, Error> {
+        let [heel, ball, _, height] = SOLE;
+        let [kg, ahead, above, turns] = wearer.foot.map(|number| number as f32);
+        let worn = |side: Side| outrigger_ankle::Wearer {
+            kg: wearer.kg as f32,
+            leg: wearer.leg as f32,
+            sole: [heel, ball, height].map(|far| far as f32),
+            foot: kg,
+            middle: [ahead, above],
+            turns,
+            drop_foot: drop_foot[side],
+        };
+        let mut both = Self {
+            devices: PerSide::new(|side| {
+                let leg = match side {
+                    Side::Right => outrigger_ankle::Side::Right,
+                    Side::Left => outrigger_ankle::Side::Left,
+                };
+                outrigger_ankle::controller(leg, &worn(side), share as f32)
+            }),
+            last: PerSide::default(),
+            first: PerSide::default(),
+        };
+        for i in 1..=STANDS.0 {
+            for side in Side::BOTH {
+                // Before the first word of the other device, its foot stands.
+                let other = if i == 1 { Some(1.0) } else { both.other(side) };
+                both.step(side, &wearer.standing[side], other, 0.002);
+                if i % 15 == 0 {
+                    both.see(side, &wearer.view, 0);
+                }
+                if i == STANDS.1 {
+                    let square = wearer.standing[side].encoder as f32;
+                    if !both.devices[side].stand_square(square) {
+                        return Err(Error::Input(
+                            "the ankle device needs a lidar, see `Sensors::sit_on_device`".into(),
+                        ));
+                    }
+                }
+            }
+        }
+        both.first = PerSide::new(|_| true);
+        Ok(both)
+    }
+
+    /// What came out last on this leg, and why. `None` before the first reading.
+    pub fn last(&self, side: Side) -> Option<&smooth::Answer> {
+        self.last[side].as_ref()
+    }
+
+    /// The device on this leg, to look at.
+    pub fn device(&self, side: Side) -> &seeing::Seeing {
+        &self.devices[side]
+    }
+
+    fn other(&self, side: Side) -> Option<f32> {
+        self.last[side.other()]?.hold
+    }
+
+    fn step(&mut self, side: Side, readings: &Readings, other: Option<f32>, seconds: f64) -> f64 {
+        let rise = self.devices[side.other()].smooth().rise();
+        let device = &mut self.devices[side];
+        device.smooth_mut().hear(rise);
+        let encoder = readings.encoder as f32;
+        self.last[side] = device.step(&imus(readings), encoder, other, time(seconds));
+        self.last[side].map_or(0.0, |answer| f64::from(answer.torque))
+    }
+}
+
+impl Exo for Seeing {
+    fn torque(&mut self, side: Side, readings: &Readings) -> f64 {
+        let seconds = since(&mut self.first, side, readings.seconds);
+        self.step(side, readings, self.other(side), seconds)
+    }
+
+    fn see(&mut self, side: Side, points: &[[f32; 2]], old: usize) {
+        self.devices[side].see(points, old);
     }
 }
 

@@ -417,6 +417,11 @@ impl World {
         self.data.xanchor()[joint.id]
     }
 
+    /// Around which line a hinge turns, as a direction in the world. Looking along it, positive is clockwise.
+    pub fn axis(&self, joint: Joint) -> [f64; 3] {
+        self.data.xaxis()[joint.id]
+    }
+
     /// What all muscles and motors do to a joint, in N·m or N.
     pub fn actuated(&self, joint: Joint) -> f64 {
         self.data.qfrc_actuator()[joint.speed]

@@ -3,18 +3,27 @@
 //! An IMU reading is a list of six numbers: how fast it turns around x, y and z in rad/s, and what pushes along them in m/s².
 
 use outrigger::{
+    ahead::Look,
     ankle::{Ankle, FindHinge, Hinge},
     assist::{Assist, Follow, Law, Profile, Rest},
+    clearance::Clearance,
     doubt::Doubts,
+    feel,
     fit::{FitCheck, Sweep},
+    floor::Foot,
     footing::{Contact, Sole},
     insole::{Amplified, FLOOR_TERMS, FitInsole, Insole, Load},
     limits::Limits,
     moment::{Correction, features, floor_moment},
+    need::Need,
+    prefer,
     reactive::{Answer, Senses, Settings},
     rolling,
+    seeing::Seeing,
     shaping::{Shaping, TERMS},
+    smooth,
     steps::{Gait, Phase},
+    swing::Lift,
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 use trimline::{
@@ -389,6 +398,336 @@ fn name(contact: Contact) -> &'static str {
     }
 }
 
+/// With a distance sensor on the foot, or with the map of a lidar.
+enum Device {
+    Smooth(Box<smooth::Smooth>),
+    Seeing(Box<Seeing>),
+}
+
+impl Device {
+    fn smooth(&self) -> &smooth::Smooth {
+        match self {
+            Self::Smooth(device) => device,
+            Self::Seeing(device) => device.smooth(),
+        }
+    }
+
+    fn smooth_mut(&mut self) -> &mut smooth::Smooth {
+        match self {
+            Self::Smooth(device) => device,
+            Self::Seeing(device) => device.smooth_mut(),
+        }
+    }
+}
+
+/// The controller without states, see `outrigger::smooth`.
+#[pyclass]
+struct Smooth {
+    device: Device,
+    last: Option<smooth::Answer>,
+}
+
+/// The share, the weight in kg, how far its middle is in front of the ankle and above it in m, how hard it is to turn in kg·m², the neutral angle
+/// in rad, the time in s, and the most torque in N·m.
+fn lift_from([share, kg, ahead, above, turns, neutral, returns, most]: [f32; 8]) -> Lift {
+    Lift {
+        share,
+        kg,
+        middle: [ahead, above],
+        turns,
+        neutral,
+        returns,
+        most,
+    }
+}
+
+#[pymethods]
+impl Smooth {
+    /// `settings` are the weight in kg, the length of the leg in m, the share, and the least torque in N·m. `foot` has in m: heel and ball in
+    /// front of the ankle, and the height of the ankle. The distance sensor sits beside the ball. `limits` are as in `Exo`.
+    /// `lift` holds up the toes: the share, the weight of the foot in kg, how far its middle is in front of the ankle and above it in m, how
+    /// hard it is to turn in kg·m², the neutral angle in rad, the time in s, and the most torque in N·m. See `outrigger::swing`.
+    #[new]
+    ///
+    /// `clearance` lifts the toes higher for the next steps if they came too close to the floor: the least gap in m, the highest angle of the ankle
+    /// in rad, and how long it keeps that in s. `need` lifts them only if they hang while the leg swings: the angles in rad from which on it takes all
+    /// of the lift, and none, and how much there is at the start, from 0 to 1.
+    ///
+    /// `look` lifts them before a step up that a small lidar sees: how much in rad, from which height on it counts and from which in full, in m, how
+    /// long it keeps that in s, and where it begins to look, in m in front of the ankle. Give the pictures to `see`.
+    ///
+    /// With `sight`, the gap comes from the pictures as well, and `distance` is not used: where the IMU on the foot is, forward and up from the ankle, and
+    /// where the floor begins in front of the ankle, in m. See `outrigger::seeing`.
+    #[pyo3(signature = (hinge, settings, foot, limits, lift=None, clearance=None, need=None, look=None, sight=None))]
+    #[allow(clippy::too_many_arguments, reason = "Python names them")]
+    fn new(
+        hinge: [[f32; 3]; 4],
+        settings: [f32; 4],
+        foot: [f32; 3],
+        limits: [f32; 4],
+        lift: Option<[f32; 8]>,
+        clearance: Option<[f32; 3]>,
+        need: Option<[f32; 3]>,
+        look: Option<[f32; 5]>,
+        sight: Option<[f32; 3]>,
+    ) -> Self {
+        let [on_foot, on_shank, foot_up, shank_up] = hinge.map(Vector3::from);
+        let [strongest, average, seconds, rate] = limits;
+        let [kg, leg, share, snug] = settings;
+        let [heel, ball, height] = foot;
+        let lift = lift.map_or(Lift::NONE, lift_from);
+        let device = smooth::Smooth::new(
+            Hinge {
+                on_foot,
+                on_shank,
+                foot_up,
+                shank_up,
+            },
+            smooth::Settings {
+                kg,
+                leg,
+                heel,
+                ball,
+                height,
+                share,
+                snug,
+            },
+            Limits {
+                strongest,
+                average,
+                seconds,
+                rate,
+            },
+        )
+        .lifting(lift)
+        .clearing(
+            clearance.map_or(Clearance::NONE, |[least, highest, keeps]| Clearance {
+                least,
+                highest,
+                keeps,
+            }),
+        )
+        .looking(
+            look.map_or(Look::NONE, |[raise, from_height, full, keeps, from]| Look {
+                raise,
+                counts: [from_height, full],
+                keeps,
+                from,
+            }),
+        );
+        let device = match need {
+            Some([hangs, fine, starts]) => device.as_needed(Need {
+                hangs,
+                fine,
+                starts,
+            }),
+            None => device,
+        };
+        Self {
+            device: match sight {
+                Some([forward, up, from]) => Device::Seeing(Box::new(Seeing::new(
+                    device,
+                    Foot {
+                        imu: [forward, up],
+                        ball: [ball, -height],
+                        from,
+                    },
+                ))),
+                None => Device::Smooth(Box::new(device)),
+            },
+            last: None,
+        }
+    }
+
+    /// How much of the lift the person needs, from 0 to 1.
+    #[getter]
+    fn needed(&self) -> f32 {
+        self.device.smooth().needed()
+    }
+
+    /// One picture of the lidar: points forward and up from the ankle along the shank, in m, and how many steps ago the light came back.
+    fn see(&mut self, points: Vec<[f32; 2]>, old: usize) {
+        match &mut self.device {
+            Device::Smooth(device) => device.see(&points, old),
+            Device::Seeing(device) => device.see(&points, old),
+        }
+    }
+
+    /// Hears what step the lidar on the other leg sees, in m, which is its `rise`.
+    fn hear(&mut self, rise: f32) {
+        self.device.smooth_mut().hear(rise);
+    }
+
+    /// The highest step up that the lidar has seen lately, in m.
+    #[getter]
+    fn rise(&self) -> f32 {
+        self.device.smooth().rise()
+    }
+
+    /// How much higher than neutral it holds the toes now, in rad.
+    #[getter]
+    fn raised(&self) -> f32 {
+        self.device.smooth().raised()
+    }
+
+    /// The same, but the person may stand with bent knees. `square` is what the encoder reads with a right angle between shank and foot, in rad.
+    fn stand_square(&mut self, square: f32) -> bool {
+        match &mut self.device {
+            Device::Smooth(device) => device.stand_square(square),
+            Device::Seeing(device) => device.stand_square(square),
+        }
+    }
+
+    /// Changes how it holds up the toes. Do that while the foot is on the floor.
+    fn set_lift(&mut self, lift: [f32; 8]) {
+        self.device.smooth_mut().set_lift(lift_from(lift));
+    }
+
+    /// A small torque for the next steps, in N·m, only for a foot in the air. See `Feel`.
+    fn set_test(&mut self, torque: f32) {
+        self.device.smooth_mut().set_test(torque);
+    }
+
+    /// Learns where 0 is, while the person stands upright.
+    fn stand(&mut self) -> bool {
+        self.device.smooth_mut().stand()
+    }
+
+    /// Uses one reading. `other` is `hold` of the other foot, and `distance` what the distance sensor reads, in m. Gives the torque that pushes
+    /// the toes down, in N·m.
+    #[pyo3(signature = (foot, shank, encoder, seconds, other=None, distance=None))]
+    fn step(
+        &mut self,
+        foot: [f32; 6],
+        shank: [f32; 6],
+        encoder: f32,
+        seconds: f32,
+        other: Option<f32>,
+        distance: Option<f32>,
+    ) -> PyResult<f32> {
+        let (imus, time) = ([imu(foot), imu(shank)], Elapsed::seconds(seconds));
+        self.last = match &mut self.device {
+            Device::Smooth(device) => device.step(
+                &smooth::Senses {
+                    imus,
+                    encoder,
+                    distance,
+                    other,
+                },
+                time,
+            ),
+            Device::Seeing(device) => device.step(&imus, encoder, other, time),
+        };
+        self.last
+            .map(|answer| answer.torque)
+            .ok_or_else(|| PyValueError::new_err(format!("{seconds} s is no time")))
+    }
+
+    /// How much this foot is on the floor to stay, from 0 to 1. `None` without good readings.
+    #[getter]
+    fn hold(&self) -> Option<f32> {
+        self.last?.hold
+    }
+
+    /// What calf and motor hold together, in N·m.
+    #[getter]
+    fn needs(&self) -> Option<f32> {
+        self.last?.needs
+    }
+
+    /// How far the distance sensor has moved away from the floor since the person stood, as learned, in m.
+    #[getter]
+    fn shift(&self) -> f32 {
+        self.device.smooth().shift()
+    }
+
+    /// How far the ball is above the floor in the map of the lidar, in m. `None` without `sight`, or if no
+    /// picture has shown the floor yet.
+    #[getter]
+    fn gap(&self) -> Option<f32> {
+        match &self.device {
+            Device::Smooth(_) => None,
+            Device::Seeing(device) => device.floor().gap(),
+        }
+    }
+
+    /// How steep the ground seems, in rad.
+    #[getter]
+    fn ground(&self) -> f32 {
+        self.device.smooth().ground()
+    }
+
+    /// Where the ankle is in the map of the lidar, forward and up, in m. `None` without `sight`.
+    #[getter]
+    fn place(&self) -> Option<[f32; 2]> {
+        match &self.device {
+            Device::Smooth(_) => None,
+            Device::Seeing(device) => Some(device.floor().ankle()),
+        }
+    }
+
+    /// How far it trusts its sensors, from 0 to 1.
+    #[getter]
+    fn trust(&self) -> f32 {
+        self.last.map_or(0.0, |answer| answer.trust)
+    }
+}
+
+/// Finds out how hard a foot is to turn, see `outrigger::feel`.
+#[pyclass]
+struct Feel(feel::Feel);
+
+#[pymethods]
+impl Feel {
+    /// The size of the test torque in N·m, how hard the foot is to turn by a table, the least and the most of that in kg·m², and where the chance
+    /// begins.
+    #[new]
+    fn new(size: f32, table: f32, least: f32, most: f32, seed: u32) -> Self {
+        Self(feel::Feel::new(feel::Settings {
+            size,
+            table,
+            least,
+            most,
+            seed,
+        }))
+    }
+
+    /// Uses one reading: how fast the foot turns in rad/s, what the motor gives in N·m, `hold` and `trust` of the controller, and the time in s.
+    /// Gives the torque for `Smooth.set_test`.
+    #[pyo3(signature = (rate, motor, hold, trust, seconds))]
+    fn step(
+        &mut self,
+        rate: f32,
+        motor: Option<f32>,
+        hold: Option<f32>,
+        trust: f32,
+        seconds: f32,
+    ) -> PyResult<f32> {
+        let reading = feel::Reading {
+            rate,
+            motor,
+            hold,
+            trust,
+        };
+        self.0
+            .step(&reading, Elapsed::seconds(seconds))
+            .ok_or_else(|| PyValueError::new_err(format!("{seconds} s is no time")))
+    }
+
+    /// The number to use, in kg·m².
+    #[getter]
+    fn turns(&self) -> f32 {
+        self.0.turns()
+    }
+
+    /// The value and one standard deviation of it, in kg·m², from how many swings, and whether it believes that.
+    #[getter]
+    fn found(&self) -> (f32, f32, u16, bool) {
+        let found = self.0.found();
+        (found.turns, found.unsure, found.swings, found.believed)
+    }
+}
+
 #[pymethods]
 impl Rolling {
     /// `settings` are the weight in kg, the length of the leg in m, the share, and the least torque in N·m. `sole` has in m: heel, ball and tip
@@ -551,12 +890,156 @@ impl Fit {
     }
 }
 
+/// Looks at the steps of one leg, see `outrigger::prefer`.
+#[pyclass]
+struct Meter {
+    meter: prefer::Meter,
+}
+
+#[pymethods]
+impl Meter {
+    /// `on_foot` is the first axis of the hinge, and `long` how far the ball is in front of the heel, in m.
+    #[new]
+    fn new(on_foot: [f32; 3], long: f32) -> Self {
+        Self {
+            meter: prefer::Meter::new(on_foot.into(), long),
+        }
+    }
+
+    /// Uses one reading of the foot, and what the controller answered to it. When the foot has landed, it gives the stride: how close the toes
+    /// came to the floor in m, how fast the ball landed in m/s, the warmth in (N·m)²·s, and the least trust.
+    fn step(
+        &mut self,
+        foot: [f32; 6],
+        distance: Option<f32>,
+        hold: Option<f32>,
+        trust: f32,
+        torque: f32,
+        seconds: f32,
+    ) -> Option<[f32; 4]> {
+        let imu = imu(foot);
+        let reading = prefer::Reading {
+            gyro: imu.gyro,
+            accel: imu.accel,
+            distance,
+            hold,
+            trust,
+            torque,
+        };
+        self.meter
+            .step(&reading, Elapsed::seconds(seconds))
+            .map(|stride| [stride.toes, stride.slap, stride.warmth, stride.trust])
+    }
+}
+
+/// Looks for the cheapest value of one setting while somebody walks, see `outrigger::prefer`.
+#[pyclass]
+struct Prefer {
+    prefer: prefer::Prefer,
+}
+
+#[pymethods]
+impl Prefer {
+    /// `range` has the least, the most and the first value, how close the toes may come in m, and the least trust. `price` has what a slap costs
+    /// for each m/s, the warmth for each (N·m)²·s, toes that are too close for each m, and how far they should stay away in m.
+    #[new]
+    fn new(range: [f32; 5], price: [f32; 4]) -> Self {
+        let [from, to, start, toes, trust] = range;
+        let [slap, warmth, close, clear] = price;
+        Self {
+            prefer: prefer::Prefer::new(
+                prefer::Range {
+                    from,
+                    to,
+                    start,
+                    toes,
+                    trust,
+                },
+                prefer::Price {
+                    slap,
+                    warmth,
+                    close,
+                    clear,
+                },
+            ),
+        }
+    }
+
+    /// Uses one stride of a `Meter`, and gives the value for the next swing.
+    fn step(&mut self, stride: [f32; 4]) -> f32 {
+        let [toes, slap, warmth, trust] = stride;
+        self.prefer.step(&prefer::Stride {
+            toes,
+            slap,
+            warmth,
+            trust,
+        })
+    }
+
+    #[getter]
+    fn value(&self) -> f32 {
+        self.prefer.value()
+    }
+
+    /// "tries", "proves", "keeps" or "leaves".
+    #[getter]
+    fn phase(&self) -> &'static str {
+        match self.prefer.phase() {
+            prefer::Phase::Tries => "tries",
+            prefer::Phase::Proves => "proves",
+            prefer::Phase::Keeps => "keeps",
+            prefer::Phase::Leaves => "leaves",
+        }
+    }
+
+    /// How much cheaper each step was with the new value, and how many times that is larger than its error. `None` before that is proved.
+    #[getter]
+    fn sure(&self) -> Option<(f32, f32)> {
+        self.prefer.sure()
+    }
+}
+
+/// Where the sensors of the ankle device sit, see `outrigger_ankle`. For each one its place in m from the axis of the actuator: forward, outward and up. For the
+/// lidar also how far its middle looks down in rad, what it sees along and across the way of walking in rad, and which part of that across is clear.
+#[pyfunction]
+fn device(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
+    use outrigger_ankle::{BAR_IMU, CLEAR, HEIGHT, LIDAR, OUTSIDE, PLATE_IMU, VIEW};
+    let all = pyo3::types::PyDict::new(py);
+    all.set_item("outside", OUTSIDE)?;
+    all.set_item("height", HEIGHT)?;
+    all.set_item("plate_imu", PLATE_IMU.place)?;
+    all.set_item("bar_imu", BAR_IMU.place)?;
+    all.set_item("lidar", LIDAR.place)?;
+    all.set_item("down", LIDAR.turn[1])?;
+    all.set_item("view", VIEW)?;
+    all.set_item("clear", CLEAR)?;
+    all.set_item("begins", outrigger_ankle::foot(0.0).from)?;
+    let (look, need) = (outrigger_ankle::LOOK, outrigger_ankle::NEED);
+    let [from, to] = look.counts;
+    all.set_item("look", [look.raise, from, to, look.keeps, look.from])?;
+    all.set_item("need", [need.hangs, need.fine, need.starts])?;
+    all.set_item("neutral", outrigger_ankle::NEUTRAL)?;
+    Ok(all)
+}
+
+/// Where one zone of that lidar has hit something, see `outrigger_ankle::point`.
+#[pyfunction]
+fn point(along: f32, across: f32, far: f32) -> Option<[f32; 2]> {
+    outrigger_ankle::point(along, across, far)
+}
+
 #[pymodule]
 fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Fitting>()?;
     module.add_class::<Exo>()?;
     module.add_class::<Reactive>()?;
     module.add_class::<Rolling>()?;
+    module.add_class::<Smooth>()?;
+    module.add_class::<Meter>()?;
+    module.add_class::<Prefer>()?;
+    module.add_class::<Feel>()?;
     module.add_class::<Fit>()?;
+    module.add_function(wrap_pyfunction!(device, module)?)?;
+    module.add_function(wrap_pyfunction!(point, module)?)?;
     module.add_function(wrap_pyfunction!(corrections, module)?)
 }

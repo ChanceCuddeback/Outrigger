@@ -24,6 +24,7 @@ GRAVITY = 9.81
 # The foot is on the floor if the floor pushes harder than this, in N. Labs use the same.
 TOUCH = 20.0
 CALF = ("soleus", "gastroc")
+SHIN = ("tibant", "edl")
 SIDES = "rl"
 
 
@@ -131,8 +132,11 @@ class ForceSensors:
 class Walker(myoLeg_reflex):
     """Walks with the reflexes of MyoAssist's tutorial, and wears a `Device` on each leg."""
 
-    def __init__(self, seconds, device=TUTORIAL, seed=0, numbers=None, sensors=True, slope=0.0):
-        """`slope` is in degrees, and positive uphill."""
+    def __init__(self, seconds, device=TUTORIAL, seed=0, numbers=None, sensors=True, slope=0.0, shin=1.0, weak_from=5.0):
+        """`slope` is in degrees, and positive uphill. `shin` is how strong the muscles are that lift the toes of the right leg, as a share.
+
+        With 0.1 or less, that is drop foot. They get weak after `weak_from` s, when the walk is steady and the devices trust their sensors.
+        """
         found = glob.glob(str(HOME / "ctrl_optim/results/optim_results/tutorial_example/*BestLast.txt"))
         # 81 numbers say how strong each reflex is. Without IMUs, it runs about twice as fast.
         self.numbers = np.loadtxt(found[0]) if numbers is None else np.asarray(numbers)
@@ -186,6 +190,8 @@ class Walker(myoLeg_reflex):
                 model.body_mass[body] *= share
                 model.body_inertia[body] *= share
         mujoco.mj_setConst(model, mujoco.MjData(model))
+        self.shin, self.weak_from = shin, weak_from
+        self.strength = {name: model.actuator(f"{name}_r").gainprm[2] for name in SHIN}
         # The tutorial's motors only push the toes down. A motor that drives the ankle directly can lift them, too.
         self.lever = model.actuator_gear[:, 0].copy()
         for side in SIDES:
@@ -200,13 +206,17 @@ class Walker(myoLeg_reflex):
 
     def look(self, side):
         """100 times per second, 10 ms late, with 2 mm of noise and 2 % of missing readings, as in `course`."""
-        _, data = self.physics()
+        far = self.sees(self.physics()[1], side)
+        return max(far + self.eyes.normal(0, 0.002), 0.001) if far is not None and self.eyes.random() > 0.02 else None
+
+    def sees(self, data, side):
+        """How far it is from the distance sensor to the floor, in m, along the foot. `None` if that is too far."""
         axes = data.body(f"calcn_{side}").xmat.reshape(3, 3)
         heel, ball, tip, height = SOLE
         # 5 cm above the sole. The second axis of the bone points up.
         place = data.joint(f"ankle_angle_{side}").xanchor + axes @ [ball, 0.05 - height, 0]
         far = place[2] / axes[2, 1] if axes[2, 1] > 0.1 else np.inf
-        return max(far + self.eyes.normal(0, 0.002), 0.001) if far < 1.3 and self.eyes.random() > 0.02 else None
+        return max(far, 0.001) if far < 1.3 else None
 
     def standing(self, side):
         """What foot, shank, insole and encoder read while the person stands upright on both feet, without noise."""
@@ -227,6 +237,28 @@ class Walker(myoLeg_reflex):
         """Of the person with both devices, in kg."""
         return float(self.physics()[0].body_mass.sum())
 
+    def foot(self, side="r"):
+        """The foot with its shoe and the device: kg, how far its middle is in front of the ankle and above it in m, and kg·m² around the ankle."""
+        model, _ = self.physics()
+        data = mujoco.MjData(model)
+        data.qpos[:] = model.qpos0
+        mujoco.mj_forward(model, data)
+        ankle, first = data.joint(f"ankle_angle_{side}"), model.joint(f"ankle_angle_{side}").bodyid[0]
+        kg, middle, turns = 0.0, np.zeros(3), 0.0
+        for body in range(model.nbody):
+            above = body
+            while above not in (0, first):
+                above = model.body_parentid[above]
+            if above != first:
+                continue
+            arm = data.xipos[body] - ankle.xanchor
+            around = data.ximat[body].reshape(3, 3).T @ ankle.xaxis
+            across = arm - ankle.xaxis * (ankle.xaxis @ arm)
+            kg += model.body_mass[body]
+            middle += model.body_mass[body] * arm
+            turns += model.body_mass[body] * across @ across + model.body_inertia[body] @ around**2
+        return float(kg), float(middle[0] / kg), float(middle[2] / kg), float(turns)
+
     def ankle_height(self):
         """How far the ankle is above the sole, in m."""
         model, _ = self.physics()
@@ -242,6 +274,9 @@ class Walker(myoLeg_reflex):
         model, data = self.physics()
         sim = self.env.sim
         seconds = model.opt.timestep
+        for name, strength in self.strength.items():
+            # The third number is the strength. What the muscle does without being active stays.
+            model.actuator_gainprm[model.actuator(f"{name}_r").id][2] = strength * (self.shin if data.time >= self.weak_from else 1.0)
         sim.data.ctrl[:] = muscles
         late = round(self.device.delay / seconds)
         for _ in range(round(self.env.dt / seconds)):

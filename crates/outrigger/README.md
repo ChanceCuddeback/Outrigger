@@ -14,7 +14,20 @@ Control of exoskeletons, for chips and computers. It has no `std`, no heap and n
   the insole with small pushes of the motor. It needs an insole under the plate and the encoder of the motor.
 - `rolling` is its smaller sister, and needs no force sensor: only the IMUs, the encoder of the motor, and a device on the other leg. `footing`
   finds out for it which part of the foot stands on the floor. A distance sensor beside the ball of the foot can help it, but is not needed.
+- `feel` finds out how hard a foot is to turn, from a small test torque. Nothing uses it yet.
+- **`seeing` is the whole controller, for both directions of the ankle.** It has a small lidar on the device, and no sensor below the foot.
+  [`outrigger-ankle`](../ankle) has its settings for the ankle device. `floor` keeps a map of what the lidar has seen, and follows the foot over it.
+- `smooth` is the law inside: one formula without any states. It takes the gap below the foot from `floor`, or from a distance sensor.
+- `need` finds out whether the toes hang at all, and leaves a healthy shin alone.
+- `clearance` lifts the toes higher for the next steps if they came too close to the floor, such as on stairs.
+- `ahead` sees a step up with a small lidar on the device, and lifts the toes before it. Both legs should tell each other (`hear`), because the first stair may be in view of one
+  of them only.
+- `swing` holds the toes up in the air and lowers them softly after the heel has landed, for people with drop foot. `smooth` can use it.
+- `prefer` looks for the best value of one setting while somebody walks, with nothing but the sensors of the device. It is off by default, and not worth
+  it yet.
 - `fit` measures how loose the cuff is, with a slow sweep of the motor.
+- `bar` measures what the leg really gets, with a force and torque sensor between actuator and bar, and how far the leg moves in the cuff, with an IMU on its fabric. For a prototype:
+  no controller needs it.
 - `limits` keeps the motor within its torque, its rate and its heat.
 
 For two legs, take one `Assist` for each. They need to know nothing about each other. Two `Reactive` should tell each other how hard the

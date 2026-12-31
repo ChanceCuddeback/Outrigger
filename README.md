@@ -17,6 +17,7 @@ It builds on a family of libraries:
 | Folder | What it is for |
 | --- | --- |
 | [`crates/outrigger`](crates/outrigger) | Gait events, the angle of the ankle, how much to push, and limits of the motor. For chips and computers |
+| [`crates/ankle`](crates/ankle) | The ankle device: where the actuator and every sensor sit, in which frame, and all settings of its controller |
 | [`python`](python) | The same code in Python, on two simulated persons: one in MyoAssist, and one who walks over slopes, stairs and logs |
 | [`sim`](sim) | A simulated person with muscles and reflexes, all in Rust: tendons that stretch, a cuff on flesh, slopes and steps, and getting used to a motor |
 | [`recordings`](recordings) | Runs that on recorded people, and says how good it is |

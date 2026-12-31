@@ -16,6 +16,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 outrigger = { path = "../crates/outrigger" }
+outrigger-ankle = { path = "../crates/ankle" }
 pyo3 = { version = "0.27", features = ["abi3-py311"] }
 trimline = { git = "https://github.com/ChanceCuddeback/Trimline", rev = "64d5e292ac6b3bb1325d2490795fc8156993ad14" }
 

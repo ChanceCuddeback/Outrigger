@@ -199,10 +199,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "outrigger-ankle"
+version = "0.1.0"
+dependencies = [
+ "outrigger",
+ "trimline",
+]
+
+[[package]]
 name = "outrigger-python"
 version = "0.1.0"
 dependencies = [
  "outrigger",
+ "outrigger-ankle",
  "pyo3",
  "trimline",
 ]

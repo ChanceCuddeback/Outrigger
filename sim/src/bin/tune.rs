@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+use outrigger_sim::Side;
 use outrigger_sim::look::Look;
 use outrigger_sim::setup::{Kind, OPTIONS, Setup};
 use outrigger_sim::tune::{Way, towards};
@@ -16,10 +17,13 @@ use outrigger_sim::walker::{Device, Muscles, Numbers, Person, Walk, Walker};
 use outrigger_sim::world::Error;
 
 const MINE: &str = "Only for tune:
-  --grow WHAT   what becomes harder step by step: ground, muscles, exo, device, balance or tilt. More than one with commas. The rest is there from
+  --grow WHAT   what becomes harder step by step: ground, muscles, exo, device, balance, tilt or gait (from --from-speed and
+                --from-pace to --speed and --pace). More than one with commas. The rest is there from
                 the start
   --speed V     how fast the person should walk, in m/s. 1.25 at first
   --from-speed  how fast the start walks, if it is not the same
+  --pace M      how long a step should be, in m. Without it, that does not matter
+  --from-pace M how long the steps of the start are, if it is not the same
   --look HOW    whether it learns to look where to step: no, too (with the reflexes) or only (without them). no at first
   --run-ups N   each try walks N times, with other run-ups, and a proof 2 N times. Without it, there is one walk after 5 m
   --spread S    how widely the search begins. 0.008 at first
@@ -48,6 +52,8 @@ struct Goal {
     grow: Vec<String>,
     speed: f64,
     from_speed: f64,
+    /// How long a step should be at the start and at the end, in m.
+    pace: Option<(f64, f64)>,
     /// So many run-ups for each try. 0 is a single walk after the usual one.
     run_ups: usize,
     /// How long a walk has to be that proves something, in s.
@@ -117,6 +123,8 @@ impl Goal {
                     }
                 }
                 "exo" => setup.kind = setup.kind.scaled(share),
+                // Only the cost knows it.
+                "gait" => {}
                 "balance" => setup.settings.balance *= share,
                 "device" => {
                     setup.settings.device = Device::TUTORIAL.between(&setup.settings.device, share);
@@ -166,7 +174,22 @@ impl Goal {
         // People choose another speed on a slope, too.
         let spare = if level { 0.05 } else { 0.25 };
         let off = ((walk.speed - self.speed_at(share)).abs() - spare).max(0.0);
-        100.0 * walk.effort / walk.speed.max(0.1) + 200.0 * off
+        let far = self.pace.map_or(0.0, |(from, to)| {
+            // Not from `footsteps`, because a heel that bounces counts twice there.
+            let times: Vec<f64> = Side::BOTH
+                .iter()
+                .flat_map(|&side| &walk.strides[side])
+                .map(|strode| strode.stride.seconds)
+                .collect();
+            // Somebody who shuffles has no strides, and that is no way to climb stairs.
+            let pace = if times.is_empty() {
+                0.0
+            } else {
+                walk.speed * times.iter().sum::<f64>() / times.len() as f64 / 2.0
+            };
+            ((pace - (from + (to - from) * share)).abs() - 0.03).max(0.0)
+        });
+        100.0 * walk.effort / walk.speed.max(0.1) + 200.0 * off + 400.0 * far
     }
 }
 
@@ -178,6 +201,7 @@ fn number(name: &str, value: &str) -> Result<f64, Error> {
 
 fn run() -> Result<(), Error> {
     let (mut grow, mut speed, mut from_speed) = (Vec::new(), 1.25, None);
+    let (mut pace, mut from_pace) = (None, None);
     let (mut learns, mut run_ups, mut minutes) = (Learns::Reflexes, 0, f64::INFINITY);
     let mut proof = 30.0;
     let mut way = Way {
@@ -189,6 +213,8 @@ fn run() -> Result<(), Error> {
             "grow" => grow = value.split(',').map(str::to_owned).collect(),
             "speed" => speed = number(name, value)?,
             "from-speed" => from_speed = Some(number(name, value)?),
+            "pace" => pace = Some(number(name, value)?),
+            "from-pace" => from_pace = Some(number(name, value)?),
             "look" => {
                 learns = match value {
                     "no" => Learns::Reflexes,
@@ -213,7 +239,10 @@ fn run() -> Result<(), Error> {
         Ok(true)
     })?;
     if let Some(odd) = grow.iter().find(|what| {
-        !["ground", "muscles", "exo", "device", "balance", "tilt"].contains(&what.as_str())
+        ![
+            "ground", "muscles", "exo", "device", "balance", "tilt", "gait",
+        ]
+        .contains(&what.as_str())
     }) {
         return Err(Error::Input(format!("--grow does not know {odd:?}")));
     }
@@ -238,6 +267,7 @@ fn run() -> Result<(), Error> {
     let goal = Goal {
         from_speed: from_speed.unwrap_or(speed),
         speed,
+        pace: pace.map(|to| (from_pace.unwrap_or(to), to)),
         grow,
         setup,
         run_ups,

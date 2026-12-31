@@ -34,13 +34,14 @@ class Goal:
     kind: str = ""  # of help, see `bench.exos`
     amount: float = 0.0
     hinges: dict | None = None
+    shin: float = 1.0  # how strong the right leg lifts the toes, see `Walker`
 
 
 def cost(job):
     """Low for a walk that does not fall, is as fast as it should be, and needs little effort."""
     numbers, goal, seconds = job
     try:
-        walker = Walker(seconds, goal.device, numbers=numbers, sensors=bool(goal.kind), slope=goal.slope)
+        walker = Walker(seconds, goal.device, numbers=numbers, sensors=bool(goal.kind), slope=goal.slope, shin=goal.shin, weak_from=3.0)
         if goal.kind:
             put_on(walker, goal.hinges, goal.kind, goal.amount)
         log, fell = walker.walk()
@@ -67,6 +68,7 @@ def walk_towards(numbers, start, end, pool, say, rounds=10, seed=1):
             end.kind,
             end.amount * to,
             end.hinges,
+            start.shin + (end.shin - start.shin) * to,
         )
         search = cma.CMAEvolutionStrategy(numbers, SPREAD, {"popsize": 16, "verbose": -9, "seed": seed})
         found = None
@@ -94,14 +96,15 @@ def main():
     parser.add_argument("--start", help="a file of this program, for level ground at 1.25 m/s with our device")
     parser.add_argument("--speed", type=float, default=1.25)
     parser.add_argument("--slope", type=float, default=0.0)
-    parser.add_argument("--help-from", default="", help="timed, shaping, insole, pjmc or reactive")
+    parser.add_argument("--help-from", default="", help="timed, shaping, insole, pjmc, reactive, rolling, seeing, smooth, lifting, clearing or needing")
     parser.add_argument("--amount", type=float, default=0.0)
+    parser.add_argument("--shin", type=float, default=1.0, help="how strong the right leg lifts the toes. 0.1 is drop foot")
     parser.add_argument("--rounds", type=int, default=10)
     parser.add_argument("--seed", type=int, default=1, help="another one learns another way to walk")
     args = parser.parse_args()
     numbers = np.loadtxt(args.start) if args.start else Walker(1).numbers
     start = Goal(Device() if args.start else TUTORIAL, 1.25, 0.0)
-    end = Goal(Device(), args.speed, args.slope, args.help_from, args.amount)
+    end = Goal(Device(), args.speed, args.slope, args.help_from, args.amount, shin=args.shin)
     if args.help_from:
         end.hinges = fitting(numbers, Device())
     began = time.time()

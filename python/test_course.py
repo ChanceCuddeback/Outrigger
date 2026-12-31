@@ -4,11 +4,14 @@ import unittest
 
 import numpy as np
 
-from course.exos import SHARE, reactive, rolling_for
+from checks.draws import RANGES, Draw, nominal, put_on, with_lidar
+from course import drop, terrain
+from course.exos import CLEARANCE, LOOK, NEED, SHARE, reactive, rolling_for, smooth_for
 from course.fit import check
-from course.people import fit, run
+from course.lidar import Eye, Lidar
+from course.people import PEOPLE, fit, run
 from course.person import GRAVITY, SIDES, Exo
-from course.walk import STAND, column
+from course.walk import STAND, Run, column
 
 
 class Walks(unittest.TestCase):
@@ -65,6 +68,145 @@ class Walks(unittest.TestCase):
             air = (column(log, "r_load") <= 0) & (column(log, "time") > STAND + 1)
             invented[sees] = np.mean(np.array(contacts)[air])
         self.assertLess(invented[True], 0.6 * invented[False])
+
+    def test_the_controller_without_states_follows_the_ankle_and_never_jumps(self):
+        for course in ("level", "stairs up"):
+            walk = run(course, 0)
+            walk.controllers, _ = smooth_for(walk, self.known)
+            log, fell = walk.go()
+            self.assertIsNone(fell)
+            walks = column(log, "time") > STAND + 1
+            for side in "rl":
+                motor, needs = column(log, f"{side}_motor")[walks], np.maximum(column(log, f"{side}_calf") + column(log, f"{side}_cuff"), 0)[walks]
+                self.assertGreater(motor @ needs / np.sqrt((motor @ motor) * (needs @ needs)), 0.85)
+                # In 10 ms, by no more than 5 N·m.
+                self.assertLess(np.abs(motor[5:] - motor[:-5]).max(), 5)
+
+    def test_a_person_with_drop_foot_climbs_stairs_with_the_lift(self):
+        found = {}
+        for lifts in (False, True):
+            _, log, fell = drop.walk("stairs up", 0, True, True, lifts, self.known)
+            found[lifts] = fell, log
+        # Without it, the toes catch on a stair.
+        self.assertIsNotNone(found[False][0])
+        self.assertIsNone(found[True][0])
+        log = found[True][1]
+        # It only ever lifts while there is little load on the foot.
+        self.assertGreater(-column(log, "r_motor").min(), 2)
+        carries = column(log, "r_load") > 0.5 * self.walk.weight * GRAVITY
+        self.assertLess(np.percentile(-column(log, "r_motor")[carries], 99), 2)
+
+    def test_the_lift_leaves_the_push_off_of_a_healthy_person_alone(self):
+        push = {}
+        for lifts in (False, True):
+            _, log, fell = drop.walk("level", 0, False, True, lifts, self.known)
+            self.assertIsNone(fell)
+            push[lifts] = np.percentile(column(log, "r_motor"), 99)
+        self.assertAlmostEqual(push[True] / push[False], 1, delta=0.05)
+
+    def test_a_distance_sensor_that_has_moved_finds_the_floor_again(self):
+        for moved in (0.01, -0.01):
+            walk = run("stairs up", 0)
+            walk.controllers, devices = smooth_for(
+                walk, self.known, harm=lambda side, time, foot, shank, encoder, far: (foot, shank, encoder, far and max(far + moved * (time > 2.5), 0.001))
+            )
+            log, fell = walk.go()
+            self.assertIsNone(fell)
+            for side in "rl":
+                self.assertAlmostEqual(devices[side].shift, moved, delta=0.004)
+
+    def test_a_long_walk_keeps_its_trust(self):
+        # The short courses end before an average over many steps can go wrong.
+        walk = Run(terrain.level(np.random.default_rng(700), 50), PEOPLE[0], seed=0)
+        walk.controllers, devices = smooth_for(walk, self.known)
+        least, inner = [1.0], walk.controllers["r"]
+
+        def step(*senses):
+            torque = inner(*senses)
+            least[0] = min(least[0], devices["r"].trust) if len(walk.poses) > 2500 else 1.0
+            return torque
+
+        walk.controllers["r"] = step
+        _, fell = walk.go(40)
+        self.assertIsNone(fell)
+        self.assertGreater(least[0], 0.95)
+
+    def test_toes_that_came_too_low_go_higher_on_the_next_stairs(self):
+        # Drop foot, with a foot that is heavier than the board believes, a loose cuff and more friction, each half way to its limit.
+        errors = tuple({"foot": -0.5, "slack": 0.5, "drag": 0.5}.get(name, 0.0) for name in RANGES)
+        # One walk says little, because a stair can always be hit by bad luck.
+        falls = {True: 0, False: 0}
+        for seed in range(95000, 95004):
+            for clearance in (None, CLEARANCE):
+                walk, devices = put_on(Draw("stairs up", 0, True, errors, seed), self.known, clearance=clearance)
+                falls[clearance is None] += walk.go()[1] is not None
+        self.assertEqual(falls[True], 4)
+        self.assertLessEqual(falls[False], 1)
+        self.assertGreater(devices["r"].raised, 0.02)
+
+    def test_the_lift_leaves_a_healthy_shin_alone(self):
+        needed = {}
+        for weak in (False, True):
+            walk, devices = put_on(nominal("level", 0, weak), self.known, need=NEED)
+            _, fell = walk.go()
+            self.assertIsNone(fell)
+            needed[weak] = devices["r"].needed
+        self.assertLess(needed[False], 0.1)
+        self.assertGreater(needed[True], 0.9)
+
+    def test_a_lidar_sees_the_first_stair_in_time(self):
+        # All of the three worst errors at their limits. Without a view ahead, the toes catch on the first stair.
+        errors = tuple({"foot": -1.0, "slack": 1.0, "drag": 1.0}.get(name, 0.0) for name in RANGES)
+        falls = {}
+        for look in (None, LOOK):
+            walk, _ = put_on(Draw("stairs up", 0, True, errors, 95000), self.known, clearance=CLEARANCE, look=look, lidar=Lidar() if look else None)
+            falls[look is None] = walk.go()[1]
+        self.assertLess(falls[True], 7)
+        self.assertIsNone(falls[False])
+
+    def test_a_lidar_sees_no_steps_on_level_ground(self):
+        walk, devices = put_on(nominal("level", 0), self.known, clearance=CLEARANCE, look=LOOK, lidar=Lidar())
+        rises, inner = [], walk.controllers["r"]
+        walk.controllers["r"] = lambda *senses: (inner(*senses), rises.append(devices["r"].rise))[0]
+        walk.go()
+        self.assertLess(max(rises[1000:]), LOOK[1])
+
+    def test_the_lidar_hits_what_is_there(self):
+        # On paper: from a height of h, a ray that points down by an angle meets the floor after h / sin(angle).
+        walk = run("level", 0)
+        eye = Eye(walk, "r", Lidar(noise=0.0, error=0.0, misses=0.0))
+        body = walk.data.body(eye.part)
+        height = (body.xpos + body.xmat.reshape(3, 3) @ eye.place)[2]
+        far, _ = eye.cast(walk.data)
+        down = -(eye.ways @ body.xmat.reshape(3, 3).T)[:, 2]
+        seen = (far > 0) & (down > 0.4)
+        self.assertGreater(seen.sum(), 50)
+        np.testing.assert_allclose(far[seen], height / down[seen], atol=1e-6)
+
+    def test_with_the_lidar_alone_it_pushes_like_with_a_distance_sensor(self):
+        # Going down stairs is the hardest: the floor below the foot was in view only for a moment.
+        for course, least in (("level", 0.9), ("stairs up", 0.9), ("stairs down", 0.8)):
+            walk, devices = put_on(nominal(course, 0), self.known, **with_lidar(False))
+            log, fell = walk.go()
+            self.assertIsNone(fell)
+            walks = column(log, "time") > STAND + 1
+            motor = np.maximum(column(log, "r_motor")[walks], 0)
+            ankle = np.maximum(column(log, "r_calf") + column(log, "r_cuff"), 0)[walks]
+            self.assertGreater(motor @ ankle / np.sqrt((motor @ motor) * (ankle @ ankle)), least)
+            self.assertGreater(devices["r"].trust, 0.9)
+
+    def test_with_the_lidar_alone_a_weak_shin_gets_up_the_stairs(self):
+        # Foot, slack and friction at their limits. With a push only, this person falls on the first stair.
+        errors = tuple({"foot": -1.0, "slack": 1.0, "drag": 1.0}.get(name, 0.0) for name in RANGES)
+        draw = Draw("stairs up", 0, True, errors, 95000)
+        walk, _ = put_on(draw, self.known, **with_lidar(True))
+        log, fell = walk.go()
+        self.assertIsNone(fell)
+        # It pushes the toes down and lifts them.
+        walks = column(log, "time") > STAND + 1
+        self.assertGreater(column(log, "r_motor")[walks].max(), 5)
+        self.assertLess(column(log, "r_motor")[walks].min(), -5)
+        self.assertIsNotNone(put_on(draw, self.known, lifts=False)[0].go()[1])
 
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)

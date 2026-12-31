@@ -533,11 +533,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "outrigger-ankle"
+version = "0.1.0"
+dependencies = [
+ "outrigger",
+ "trimline",
+]
+
+[[package]]
 name = "outrigger-sim"
 version = "0.1.0"
 dependencies = [
  "mujoco-rs",
  "outrigger",
+ "outrigger-ankle",
  "thiserror",
  "trimline",
 ]

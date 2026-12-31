@@ -4,11 +4,14 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use crate::adapt::Rates;
-use crate::cuff::Cuff;
-use crate::exo::{Assisted, Exo, Fit, Off, Proportional, Reactive, Readings, Rolling, Wearer};
+use crate::cuff::{Cuff, Strap};
+use crate::exo::{
+    Assisted, Exo, Fit, Off, Proportional, Reactive, Readings, Rolling, Seeing, Smooth, Wearer,
+};
 use crate::ground::Ground;
 use crate::muscle::{Speeds, Traits};
 use crate::nerves::Nerves;
+use crate::sensors::Lidar;
 use crate::walker::{Device, Muscles, Numbers, Person, Settings, Walk, Walker};
 use crate::world::Error;
 use crate::{PerSide, Side};
@@ -23,13 +26,21 @@ pub const OPTIONS: &str = "Options:
   --like sturdy the body and nerves that walkers/sturdy.txt was tuned with: --muscles elastic --nerves 2:10 --plumb yes.
                 Options after it can change that again
   --traits T    how elastic muscles are otherwise: hill, damping:0.1, same-at:0.4, slower:1.5, passive:1 (as in MuJoCo, 0.5 at first), with commas in between
-  --cuff yes    puts slack and flesh between the motor and the leg
+  --cuff yes    puts slack and flesh between the motor and the leg. The simple one, which most results are from
+  --strap P     a cuff with a shin and a calf, whose flesh gets firmer and thicker when the muscles work. P is how tight it is: loose, snug, tight,
+                or a pressure in mmHg. The IMU of the shank sits on its frame. snug:0.24 has its middle 24 cm above the ankle, and not 30 cm
+  --flesh T     changes that of --strap, which has to come before: soft:1 (times as stiff at rest), firmer:1 (so much stiffer in a muscle that
+                is fully active), bulge:1 (times as much swelling), frame:0 (the IMU of the
+                shank sits on the bone), with commas in between. firmer:0,bulge:0 is flesh that knows no muscles
   --balance yes the nerves feel how fast the trunk leans over. Only for walkers that were tuned with it
   --nerves T    the reflexes answer every 2, 4, 10 or 20 ms. 20 at first. T:LATE makes all senses so many ms late, 2:12 is close to 20. And
                 T:LATE:SHARE adds this share of the delays of people, such as 2:0:1
   --plumb yes   with --tilt, the nerves feel the lean of the trunk against true upright, and not against the floor
   --device D    ours or tutorial
-  --exo E       off, timed:N·m, pjmc:N·m/kg, shaping:SHARE, reactive:SHARE, rolling:SHARE, seeing:SHARE
+  --exo E       off, timed:N·m, pjmc:N·m/kg, shaping:SHARE, reactive:SHARE, rolling:SHARE, seeing:SHARE, smooth:SHARE, or lidar:SHARE, which is the controller of the
+                ankle device. With it, the IMUs sit where they do on that device
+  --drop SHARE  the right leg has drop foot from 5 s on: the muscle on its shin only gets this share of what the nerves send, such as 0.1
+  --known yes   the device knows about the drop foot from the start
   --fit FILE    another walker of the same body, who finds out on level ground how the sensors sit. For walkers who only walk elsewhere
   --after S     the motors start so many s after the person
   --ramp S      the motors take so many s until they do all that the controller wants. 0 at first
@@ -57,6 +68,10 @@ pub enum Kind {
     Rolling(f64),
     /// The same with a distance sensor.
     Seeing(f64),
+    /// The one without states, which needs the distance sensor, for this share.
+    Smooth(f64),
+    /// The controller of the ankle device, with a lidar and no sensor below the foot, for this share of the torque.
+    Lidar(f64),
 }
 
 impl Kind {
@@ -71,6 +86,8 @@ impl Kind {
             Self::Reactive(a) => Self::Reactive(a * share),
             Self::Rolling(a) => Self::Rolling(a * share),
             Self::Seeing(a) => Self::Seeing(a * share),
+            Self::Smooth(a) => Self::Smooth(a * share),
+            Self::Lidar(a) => Self::Lidar(a * share),
         }
     }
 }
@@ -174,6 +191,8 @@ pub struct Setup {
     pub settings: Settings,
     /// The controller.
     pub kind: Kind,
+    /// Whether the ankle device knows from the start that the right leg has drop foot.
+    pub known: bool,
     /// The motors start so many s after the person.
     pub after: f64,
     /// So many s the motors take until they do all that the controller wants. They grow evenly.
@@ -200,6 +219,7 @@ impl Default for Setup {
             traits: Traits::default(),
             settings: Settings::default(),
             kind: Kind::Off,
+            known: false,
             after: 0.0,
             ramp: 0.0,
             until: f64::INFINITY,
@@ -310,6 +330,46 @@ impl Setup {
                     }
                 }
                 "cuff" => setup.settings.cuff = yes(name, &value)?.then(Cuff::default),
+                "strap" => {
+                    let pressure = match kind {
+                        "loose" => 0.0,
+                        "snug" => 30.0,
+                        "tight" => 80.0,
+                        _ => amount(name, kind, false)?,
+                    };
+                    let height = if size.is_empty() {
+                        Strap::default().height
+                    } else {
+                        amount(name, size, false)?
+                    };
+                    if pressure > 200.0 || !(0.1..=0.5).contains(&height) {
+                        return Err(unknown());
+                    }
+                    setup.settings.cuff = Some(Cuff::strapped(Strap {
+                        pressure,
+                        height,
+                        ..Strap::default()
+                    }));
+                }
+                "flesh" => {
+                    let Some(cuff) = &mut setup.settings.cuff else {
+                        return Err(Error::Input("--flesh needs --strap before it".to_owned()));
+                    };
+                    for part in value.split(',') {
+                        let (kind, size) = part.split_once(':').unwrap_or((part, ""));
+                        let size = amount(name, size, false)?;
+                        match kind {
+                            "soft" => cuff.stiffness *= size,
+                            "firmer" => (cuff.front.firmer, cuff.back.firmer) = (size, size),
+                            "frame" => cuff.carries_imu = size > 0.0,
+                            "bulge" => {
+                                cuff.front.bulge *= size;
+                                cuff.back.bulge *= size;
+                            }
+                            _ => return Err(unknown()),
+                        }
+                    }
+                }
                 "balance" => setup.settings.balance = f64::from(u8::from(yes(name, &value)?)),
                 "nerves" => {
                     let (late, people) = size.split_once(':').unwrap_or((size, "0"));
@@ -351,9 +411,13 @@ impl Setup {
                         "reactive" => Kind::Reactive(amount),
                         "rolling" => Kind::Rolling(amount),
                         "seeing" => Kind::Seeing(amount),
+                        "smooth" => Kind::Smooth(amount),
+                        "lidar" => Kind::Lidar(amount),
                         _ => return Err(unknown()),
                     }
                 }
+                "drop" => setup.settings.drop_foot = Some(amount(name, &value, false)?),
+                "known" => setup.known = yes(name, &value)?,
                 "after" => setup.after = amount(name, &value, false)?,
                 "ramp" => setup.ramp = amount(name, &value, false)?,
                 "until" => setup.until = amount(name, &value, true)?,
@@ -452,6 +516,9 @@ impl Setup {
         if let Some(rates) = self.learn {
             walker.learn_at(rates);
         }
+        if matches!(self.kind, Kind::Lidar(_)) {
+            walker.sit_on_device(Lidar::default());
+        }
         let mut exo: Box<dyn Exo> = if self.kind == Kind::Off {
             Box::new(Off)
         } else {
@@ -487,6 +554,14 @@ impl Setup {
             Kind::Reactive(share) => Box::new(Reactive::new(fit, &wearer, share)),
             Kind::Rolling(share) => Box::new(Rolling::new(fit, &wearer, share)),
             Kind::Seeing(share) => Box::new(Rolling::seeing(fit, &wearer, share)),
+            Kind::Smooth(share) => Box::new(Smooth::new(fit, &wearer, share)),
+            Kind::Lidar(share) => {
+                let drop_foot = PerSide {
+                    right: self.known,
+                    left: false,
+                };
+                Box::new(Seeing::new(&wearer, share, drop_foot)?)
+            }
         })
     }
 }
@@ -540,6 +615,10 @@ impl Exo for Later<'_> {
         let torque = self.exo.torque(side, readings);
         let share = self.share();
         if share > 0.0 { share * torque } else { 0.0 }
+    }
+
+    fn see(&mut self, side: Side, points: &[[f32; 2]], old: usize) {
+        self.exo.see(side, points, old);
     }
 
     fn feels(&self) -> bool {
