@@ -181,7 +181,8 @@ fn everything_on_the_bar_has_its_place() {
     let (imu, lidar) = (BAR_IMU.place[2], LIDAR.place[2]);
     assert!(imu > 0.06 && lidar - imu >= 0.02);
     // The lidar looks past the actuator, whose half is 22 mm thick, to the floor beside it.
-    assert!(LIDAR.place[1] > 0.022);
+    let [_, outward, _] = LIDAR.place;
+    assert!(outward > 0.022, "{outward}");
     // The IMU on the cuff moves with the leg, and not with the bar.
     assert_eq!(CUFF_IMU.part, Part::Cuff);
     assert_eq!(upright(0.3).imu, imu);

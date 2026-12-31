@@ -241,7 +241,9 @@ What a single device finds, with 8 different sets of errors at each height:
   jolts should be smaller.
 - **It finds the friction of the motor.** If the motor makes up for 0.7 N·m of it (`--friction 0.7`), the leg gets what it should to 0.12 N·m and not 0.67. Jolts stay as they were. With all that
   friction and the rotor known exactly, the current alone is good to 0.09 N·m, and with a third less friction than there is, to 0.27. Real friction changes with load, warmth and wear, and the one here does not.
-- **Do not feed the sensor back to the motor as it is.** With `--feeds 1`, where the motor makes up for all that is missing, 5 of 6 fell.
+- **Feeding the sensor back to the motor helps, but is not ready.** With `--feeds 1`, where the motor makes up for all that is missing, the middle error of what the leg gets falls from 0.67 to 0.37 N·m, and
+  0 of 6 fell. But what 95 of 100 are below grows from 2.2 to 2.7 N·m. When the readings were not cut off at the range of the sensor, 5 of 6 fell with it. So it hangs on the jolts, which are not
+  known well here. Making up for the friction does more, and nothing can start to swing.
 - **Strain gauges at 7 and 15 cm on the bar** were tried first. The middle error was 0.15 N·m, because two of them have to be compared.
 
 **The IMU on the fabric tells a loose cuff from a snug one, and not a snug one from a tight one.**
