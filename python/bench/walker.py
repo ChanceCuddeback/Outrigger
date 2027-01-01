@@ -51,8 +51,8 @@ class Device:
 # What MyoAssist's tutorial has on both legs. Its muscles are tuned for that, and fall over with other weights.
 TUTORIAL = Device(motor=0.325, cuff=0.09, foot=0.75, drag=0.0, rubs=0.0, rotor=0.0)
 
-# Ours as it was until December 30, 2026: a perfect motor without a rotor. These walkers of `bench/walkers` learned with it, and fall over with the other one:
-# all `used_...`, but for `used_smooth`, `used_smooth_2` and `used_drop_lifting`.
+# Ours as it was until December 30, 2026: a perfect motor without a rotor. All `used_...` in `bench/walkers` learned with it and fall over with the other one,
+# but for those with `lidar` in their name.
 BEFORE = Device(rotor=0.0, rubs=0.0)
 
 

@@ -239,7 +239,7 @@ impl Motor {
             housing: next.housing,
         };
         let numbers = [current, torque, pushed.drag, next.winding, next.housing];
-        numbers.iter().all(|x| x.is_finite()).then(|| {
+        numbers.into_iter().all(f64::is_finite).then(|| {
             *self = next;
             pushed
         })

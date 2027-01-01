@@ -188,8 +188,8 @@ Both legs carry the first device: a guess of 1.5 kg on each, the motor of [`crat
 walkers that learned to walk with it.
 
 **Since December 31, 2026, the motor has a rotor.** Before, it was a perfect one with friction. With the rotor, which makes the foot about 60 % harder to turn, most of the old walkers fell within
-a second, even with the motor off. `level`, `slow`, `up`, `used_smooth`, `used_smooth_2` and `used_drop_lifting` have learned
-anew since, from where they were. The walkers of the older controllers have not, and keep the old device, which is `BEFORE` in `bench/walker.py`. All tables here with an earlier date are
+a second, even with the motor off. `level`, `slow` and `up` have learned anew since, and so
+have `used_lidar`, `used_lidar_2` and `used_drop_lidar` with the lidar controller. The walkers of the older controllers have not, and keep the old device, which is `BEFORE` in `bench/walker.py`. All tables here with an earlier date are
 from before.
 
 ### What came out so far
@@ -829,3 +829,26 @@ All numbers in this file from before December 31, 2026 are from the old sensors.
 **What it needs:** both IMUs on stiff parts, and their places to about a cm. In reality, the bar and the plate bend a little, which nobody has measured. Look at the difference on the bench before trusting
 the 6°.
 
+### With a real motor
+
+December 31, 2026. Before, the simulated motors did at once what they were told to, but for 4 ms of delay and 0.75 N·m of friction. Now all three simulators have the motor of [`crates/ankle`](../crates/ankle/README.md#the-motor).
+Its rotor is twice as hard to turn as we had thought, its friction grows with the load, a new torque needs about 10 ms, and it gets warm. Nobody has measured ours, so `checks` also draws motors that are 15 % weaker or 10 % stronger than their datasheet.
+
+**The controller does as well as before.** Nothing in it was changed.
+
+| Falls | Old motor | Real motor |
+| --- | --- | --- |
+| `course`: drop foot, errors by chance, all grounds | 1 of 42 | 0 of 42 |
+| `course`: healthy, the same | 0 of 42 | 0 of 42 |
+| `course`: drop foot, stairs up, errors by chance | 0 of 48 | 0 of 48 |
+| `course`: drop foot, stairs up, errors at their limits | 0 of 12 | 0 of 12 |
+| MyoAssist: healthy, used to the device | 0 of 72 | 0 of 72 |
+| MyoAssist: weak shin, and learned to walk with it | 9 of 36 | 11 of 36 |
+| [With muscles](../sim/README.md#the-motor): drop foot, healthy | 5, 0 of 48 | 1, 0 of 48 |
+
+- **What reaches the leg** in `course`: 0.83 of what it should without errors, and it was 0.82. The similarity is 0.855, and it was 0.866. With errors by chance, it is 0.80 and 0.872.
+- **The walkers of MyoAssist had to learn anew, and that matters more than the motor.** One that had learned with the older controller `smooth` and the real motor fell after 2.5 s with the lidar controller, in 36 of 36 walks. After it had
+  learned with the lidar controller, it fell in none of 36.
+- **Whoever learned with healthy shins mostly falls when one gets weak all of a sudden:** 61 of 72 with the real motor. The same learning with the old motor gives 63 of 72. The older walkers fell in 21 of 72. So this test says more about
+  the walker than about the device.
+- **How warm it gets** is in [`crates/ankle`](../crates/ankle/README.md#the-motor).
