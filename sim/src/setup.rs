@@ -39,6 +39,7 @@ pub const OPTIONS: &str = "Options:
   --device D    ours or tutorial
   --exo E       off, timed:N·m, pjmc:N·m/kg, shaping:SHARE, reactive:SHARE, rolling:SHARE, seeing:SHARE, smooth:SHARE, or lidar:SHARE, which is the controller of the
                 ankle device. With it, the IMUs sit where they do on that device
+  --warm A:W:H  how warm the air is, and winding and housing of the motors at the start, in °C. 25:25:25 at first
   --drop SHARE  the right leg has drop foot from 5 s on: the muscle on its shin only gets this share of what the nerves send, such as 0.1
   --known yes   the device knows about the drop foot from the start
   --fit FILE    another walker of the same body, who finds out on level ground how the sensors sit. For walkers who only walk elsewhere
@@ -417,6 +418,17 @@ impl Setup {
                     }
                 }
                 "drop" => setup.settings.drop_foot = Some(amount(name, &value, false)?),
+                "warm" => {
+                    let parts: Vec<_> = value.split(':').collect();
+                    let [air, winding, housing] = parts[..] else {
+                        return Err(unknown());
+                    };
+                    setup.settings.warm = Some([
+                        finite(name, air)?,
+                        finite(name, winding)?,
+                        finite(name, housing)?,
+                    ]);
+                }
                 "known" => setup.known = yes(name, &value)?,
                 "after" => setup.after = amount(name, &value, false)?,
                 "ramp" => setup.ramp = amount(name, &value, false)?,
@@ -619,6 +631,10 @@ impl Exo for Later<'_> {
 
     fn see(&mut self, side: Side, points: &[[f32; 2]], old: usize) {
         self.exo.see(side, points, old);
+    }
+
+    fn warm(&mut self, side: Side, celsius: f64) {
+        self.exo.warm(side, celsius);
     }
 
     fn feels(&self) -> bool {

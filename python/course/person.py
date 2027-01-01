@@ -59,6 +59,7 @@ class Exo:
     rotor: float = 0.0079  # kg·m², as felt at the ankle. The same datasheet, see `MOTOR` in `crates/ankle`
     strength: float = 1.0  # how much torque the motor makes for the same current, compared to its datasheet
     air: float = 25.0  # °C
+    hot: tuple | None = None  # °C of winding and housing when the walk begins. As warm as the air if nothing else is said
     strongest: float = 25.0  # N·m
     slack: float = np.radians(1.5)  # rad that the frame turns to each side before the cuff touches
     stiffness: float = 300.0  # N·m/rad of cuff and leg

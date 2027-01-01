@@ -74,6 +74,10 @@ pub trait Exo {
     /// What the sensor between actuator and bar and the IMU on the cuff of this leg read. It comes right before the torque of the same step.
     fn touch(&mut self, _side: Side, _on_bar: &OnBar) {}
 
+    /// What the thermistor in the motor of this leg reads, in °C. It comes once per second, right after the torque. Without a [motor](outrigger::motor), it
+    /// never comes.
+    fn warm(&mut self, _side: Side, _celsius: f64) {}
+
     /// Whether it needs the readings at all. If not, they are 0, and the simulation is much faster.
     fn feels(&self) -> bool {
         true
@@ -676,6 +680,10 @@ impl Exo for Seeing {
 
     fn see(&mut self, side: Side, points: &[[f32; 2]], old: usize) {
         self.devices[side].see(points, old);
+    }
+
+    fn warm(&mut self, side: Side, celsius: f64) {
+        self.devices[side].smooth_mut().feel_warmth(celsius as f32);
     }
 }
 

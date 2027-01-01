@@ -69,6 +69,7 @@ use crate::{
     need::{Need, Needed},
     swing::Lift,
     tilt::{FootTilt, Tilted},
+    warmth::Warmth,
 };
 
 /// What belongs to the person and to what they want.
@@ -144,6 +145,9 @@ pub struct Smooth {
     tilted: Option<Tilted>,
     /// For how long the angles of the ankle, the check and the foot have had no good reading, in s. They turned in that time.
     missed: [f32; 3],
+    /// Keeps the motor cool, and which shares of push and lift it can afford now.
+    warmth: Option<Warmth>,
+    shares: [f32; 2],
 }
 
 /// What changes from moment to moment. None of it is a decision.
@@ -277,7 +281,7 @@ impl State {
 }
 
 /// 1 up to the first number, 0 from the second one on, and smooth in between.
-fn fades(x: f32, (from, to): (f32, f32)) -> f32 {
+pub(crate) fn fades(x: f32, (from, to): (f32, f32)) -> f32 {
     let left = ((to - x) / (to - from)).clamp(0.0, 1.0);
     left * left * (3.0 - 2.0 * left)
 }
@@ -358,7 +362,36 @@ impl Smooth {
             foot: None,
             tilted: None,
             missed: [0.0; 3],
+            warmth: None,
+            shares: [1.0; 2],
         }
+    }
+
+    /// The same, but it pushes less before the motor gets too [warm](crate::warmth). Without this, only the average torque of the [limits](crate::limits) protects it,
+    /// and that knows nothing of a hot day.
+    #[must_use]
+    pub const fn cooled(mut self, warmth: Warmth) -> Self {
+        self.warmth = Some(warmth);
+        self
+    }
+
+    /// Takes a reading of the thermistor in the motor, in °C, whenever there is one. Once per second is enough.
+    pub fn feel_warmth(&mut self, celsius: f32) {
+        if let Some(warmth) = &mut self.warmth {
+            warmth.feel(celsius);
+        }
+    }
+
+    /// How warm the motor is. `None` if it is not [`cooled`](Self::cooled).
+    #[must_use]
+    pub const fn warmth(&self) -> Option<&Warmth> {
+        self.warmth.as_ref()
+    }
+
+    /// Which shares of push and lift the motor can afford now, from 0 to 1. Tell the person if the first one falls: the motor is warm.
+    #[must_use]
+    pub const fn shares(&self) -> [f32; 2] {
+        self.shares
     }
 
     /// The same, but it checks the encoder with what both IMUs feel at the [joint](crate::joint), if they sit at these places.
@@ -619,6 +652,7 @@ impl Smooth {
             self.state.doubt = MOST_DOUBT;
             self.state.motor = None;
             self.state.torque = self.guard.step(&None, time)?;
+            self.spend(seconds);
             return Some(Answer {
                 torque: self.state.torque,
                 needs: None,
@@ -708,15 +742,34 @@ impl Smooth {
             1.0
         };
         let lift = needed * state.air * lift.torque(tilt, bend, ankle.rate, state.pushed);
-        let wanted = trust
-            * (help * ((share * needs).max(snug * state.load) - lift) + state.air * self.test);
-        state.torque = self.guard.step(&Some(wanted), time)?;
+        let push = (share * needs).max(snug * state.load);
+        // Who needs the lift cannot do without the device.
+        let depends = needed * self.lift.share.clamp(0.0, 1.0);
+        if let Some(warmth) = &mut self.warmth {
+            self.shares = warmth.shares(
+                [push, lift].map(|torque| trust * help * torque),
+                depends,
+                seconds,
+            );
+        }
+        let [pushes, lifts] = self.shares;
+        let wanted = trust * (help * (pushes * push - lifts * lift) + state.air * self.test);
+        let torque = self.guard.step(&Some(wanted), time)?;
+        state.torque = torque;
+        self.spend(seconds);
         Some(Answer {
-            torque: state.torque,
+            torque,
             needs: Some(needs),
             hold: Some(hold),
             trust,
         })
+    }
+
+    /// Notes what the motor has to do now.
+    fn spend(&mut self, seconds: f32) {
+        if let Some(warmth) = &mut self.warmth {
+            warmth.spend(self.state.torque, seconds);
+        }
     }
 
     /// Takes the tilt of the foot from the floor that its ball stands on, if it [may](Self::standing_on).

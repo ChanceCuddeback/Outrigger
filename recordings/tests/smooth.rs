@@ -1,5 +1,6 @@
 //! The controller without states: one smooth formula, with a distance sensor.
 
+use outrigger::warmth::Warmth;
 use outrigger::{
     ahead::Look,
     ankle::Hinge,
@@ -11,6 +12,7 @@ use outrigger::{
     smooth::{Answer, Senses, Settings, Smooth, push_point},
     swing::Lift,
 };
+use outrigger_ankle::COOLING;
 use recordings::made_up::{Dice, ROLLS, Roller, Toes, Touch, mounted};
 use trimline::{
     Rotation,
@@ -1565,4 +1567,57 @@ fn knows_the_tilt_of_a_foot_that_is_never_flat() {
         "{floor:?}"
     );
     assert!((0..3).all(|k| calm[k] > 2.0 * floor[k]), "{calm:?}");
+}
+
+/// How warm the winding is by the controller at the end of a walk, and which share of the push it could afford at least. The torques of the first leg, too.
+fn walk_warm(reads: Option<f32>) -> (Vec<f32>, f32, f32) {
+    let mut device = Smooth::new(hinge(), SETTINGS, LIMITS).cooled(Warmth::new(COOLING));
+    if let Some(reads) = reads {
+        device.feel_warmth(reads);
+    }
+    let (warm, least) = (std::cell::Cell::new(0.0), std::cell::Cell::new(1.0_f32));
+    let answers = walk_and_look(
+        &device,
+        &LEG,
+        20.0,
+        |_, _| {},
+        |device| {
+            warm.set(device.warmth().unwrap().knows().winding);
+            least.set(least.get().min(device.shares()[0]));
+        },
+    );
+    let torques = answers.iter().map(|[first, _]| first.torque).collect();
+    (torques, warm.get(), least.get())
+}
+
+#[test]
+fn a_cool_motor_changes_nothing_and_a_hot_one_pushes_less() {
+    let usual = walk(SETTINGS, &LEG, 20.0, |_, _| {});
+    let (cool, warm, least) = walk_warm(Some(30.0));
+    assert!(least >= 1.0);
+    assert!(
+        usual
+            .iter()
+            .zip(&cool)
+            .all(|([a, _], b)| (a.torque - b).abs() < 1e-5)
+    );
+    // It knows that its own torque has heated the winding. 15 % of the push makes some W for 20 s.
+    assert!(warm > 32.0, "{warm}");
+    let (hot, _, least) = walk_warm(Some(115.0));
+    let highest = |torques: &[f32]| {
+        torques[torques.len() / 2..]
+            .iter()
+            .copied()
+            .fold(0.0, f32::max)
+    };
+    assert!(
+        least < 0.5 && highest(&hot) < 0.7 * highest(&cool),
+        "{least} {} {}",
+        highest(&hot),
+        highest(&cool)
+    );
+    // Nobody told the motor to cool without this, so there is nothing to ask.
+    let mut bare = Smooth::new(hinge(), SETTINGS, LIMITS);
+    bare.feel_warmth(150.0);
+    assert!(bare.warmth().is_none() && bare.shares() == [1.0; 2]);
 }
