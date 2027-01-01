@@ -585,6 +585,12 @@ impl Smooth {
         *smooth = smooth.cooled(Warmth::new(outrigger_ankle::COOLING));
     }
 
+    /// From now on, somebody who needs all of the lift only gets this share of the push, and it is in between for the others.
+    fn spare(&mut self, share: f32) {
+        let smooth = self.device.smooth_mut();
+        *smooth = smooth.sparing(share);
+    }
+
     /// A reading of the thermistor in the motor, in °C. Only counts after `cool`.
     fn warm(&mut self, celsius: f32) {
         self.device.smooth_mut().feel_warmth(celsius);

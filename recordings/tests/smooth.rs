@@ -1621,3 +1621,33 @@ fn a_cool_motor_changes_nothing_and_a_hot_one_pushes_less() {
     bare.feel_warmth(150.0);
     assert!(bare.warmth().is_none() && bare.shares().iter().all(|share| *share >= 1.0));
 }
+
+#[test]
+fn who_needs_the_lift_gets_a_smaller_push() {
+    let pushes = |share: f32, lift: f32, weak: Option<f32>| -> Vec<f32> {
+        let settings = Settings { share, ..SETTINGS };
+        let mut device = Smooth::new(hinge(), settings, LIMITS).lifting(Lift {
+            share: lift,
+            ..LIFT
+        });
+        if let Some(weak) = weak {
+            device = device.sparing(weak);
+        }
+        let answers = walk_with(&device, &LEG, 12.0, |_, _| {});
+        answers.iter().map(|[first, _]| first.torque).collect()
+    };
+    let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
+    // Somebody who needs no lift gets all of the push, who needs all of it gets the smaller one, and in between it is in between.
+    for (lift, share) in [(0.0, 0.2), (0.5, 0.15), (1.0, 0.1)] {
+        let (spared, plain) = (pushes(0.2, lift, Some(0.1)), pushes(share, lift, None));
+        assert!(same(&spared, &plain), "{lift}");
+        assert!(plain.iter().copied().fold(0.0, f32::max) > 3.0);
+    }
+    // It never makes the push larger, and without a number there is nothing for those who need the lift.
+    assert!(same(&pushes(0.1, 1.0, Some(0.3)), &pushes(0.1, 1.0, None)));
+    assert!(
+        pushes(0.2, 1.0, Some(f32::NAN))
+            .iter()
+            .all(|torque| *torque < 0.5)
+    );
+}

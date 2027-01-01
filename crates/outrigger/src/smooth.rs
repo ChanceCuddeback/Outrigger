@@ -148,6 +148,8 @@ pub struct Smooth {
     /// Keeps the motor cool, and which shares of push and lift it can afford now.
     warmth: Option<Warmth>,
     shares: [f32; 2],
+    /// The share of the push for somebody who needs all of the lift. `None` if it is the same for all.
+    weak: Option<f32>,
 }
 
 /// What changes from moment to moment. None of it is a decision.
@@ -364,6 +366,7 @@ impl Smooth {
             missed: [0.0; 3],
             warmth: None,
             shares: [1.0; 2],
+            weak: None,
         }
     }
 
@@ -372,6 +375,14 @@ impl Smooth {
     #[must_use]
     pub const fn cooled(mut self, warmth: Warmth) -> Self {
         self.warmth = Some(warmth);
+        self
+    }
+
+    /// The same, but it pushes less the more somebody needs the lift, and only takes this share of the push if they need all of it. In the simulations, people with
+    /// drop foot fell more often the stronger the push was. It never makes the push larger. Something that is not a number means no push for them.
+    #[must_use]
+    pub const fn sparing(mut self, share: f32) -> Self {
+        self.weak = Some(if share > 0.0 { share } else { 0.0 });
         self
     }
 
@@ -742,9 +753,10 @@ impl Smooth {
             1.0
         };
         let lift = needed * state.air * lift.torque(tilt, bend, ankle.rate, state.pushed);
-        let push = (share * needs).max(snug * state.load);
         // Who needs the lift cannot do without the device.
         let depends = needed * self.lift.share.clamp(0.0, 1.0);
+        let weak = self.weak.map_or(share, |weak| weak.min(share));
+        let push = ((share + (weak - share) * depends) * needs).max(snug * state.load);
         if let Some(warmth) = &mut self.warmth {
             self.shares = warmth.shares(
                 [push, lift].map(|torque| trust * help * torque),

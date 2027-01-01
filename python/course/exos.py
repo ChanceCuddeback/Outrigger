@@ -14,6 +14,7 @@ CUTOFF = 40.0  # Hz, as in the reactive controller
 # The temperature estimate in `Smooth` takes care of the heat (see `cool`), so its average is only a second line.
 COOLED = [25.0, 18.0, 20.0, 1500.0]
 SHARE = 0.15  # of the push, for the older controllers and those without a lidar
+WEAK_PUSH = 0.2 / 1.16  # with the lidar, for somebody who needs all of the lift. With more, people with drop foot fall in the other simulators
 PUSH = 0.3 / 1.16  # the same with the lidar: 0.3 N·m per kg, where people make up to about 1.16 with their own ankle
 SNUG = 1.5  # N·m, twice the friction of the motor
 

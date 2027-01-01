@@ -9,7 +9,7 @@ import dataclasses
 import numpy as np
 
 from course.drop import WEAK
-from course.exos import LOOK, NEED, NEUTRAL, NEUTRAL_WITH_LIDAR, PUSH, SHARE, SNUG, cool, lift_for, places_on_device, smooth
+from course.exos import LOOK, NEED, NEUTRAL, NEUTRAL_WITH_LIDAR, PUSH, SHARE, SNUG, WEAK_PUSH, cool, lift_for, places_on_device, smooth
 from course.lidar import Lidar, wear
 from course.people import PEOPLE, TESTED
 from course.person import PLATE_IMU, SIDES, Exo
@@ -112,6 +112,8 @@ def put_on(draw, known, lifts=True, share=None, returns=0.15, clearance=None, ne
     if lidar:
         wear(run, devices, lidar, draw.seed)
     if sees:
+        for device in devices.values():
+            device.spare(WEAK_PUSH)
         run.controllers = cool(run.controllers, devices, lambda: getattr(run, "motors", {}), draw.seed)
     return run, devices
 

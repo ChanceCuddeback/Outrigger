@@ -96,20 +96,20 @@ It has more sensors than the controller needs, to find out what matters. The con
 
 - **Above 83 kg, the motor is too weak for it** and stays at 25 N·m. For 92 kg, that is 0.27 N·m per kg.
 - **Only light people get it for hours,** see the next table.
-- **It may be too much with drop foot.** With muscles, 21 of 48 such walks ended in a fall, and with 0.2 N·m per kg none of 48, see [`sim`](../../sim/README.md#a-stronger-push). Give `controller` a smaller share for them
-  until that is solved.
+- **With drop foot, it is 0.2 N·m per kg** (`WEAK_SHARE`). With muscles, 21 of 48 such walks ended in a fall with 0.3, and none of 48 with 0.2, see [`sim`](../../sim/README.md#a-stronger-push). Nobody has to set that: the
+  controller measures how much somebody needs the lift, and the push gets smaller with that, smoothly. Set `drop_foot` if it is known, so that it is there from the first step on.
 
 What 3 hours without a break do to the motor, with the torques of `python/course`. "Alone" is without the rule [below](#it-pushes-less-before-it-gets-too-hot), and "left" is how much of the push is left in the last half hour with it.
 
 | Person, ground | Torque (root mean square) | 25 °C: alone, with the rule, left | 40 °C: alone, with the rule, left |
 | --- | --- | --- | --- |
 | 62 kg (1.63 m), level | 7.6 N·m | 67, 67 °C, all | 85, 85 °C, all |
-| 62 kg, drop foot, stairs up | 10.4 N·m | 116, 105 °C, 95 % | 137, 106 °C, 87 % |
+| 62 kg, drop foot, stairs up | 7.2 N·m | 59, 59 °C, all | 76, 76 °C, all |
 | 78 kg (1.75 m), level | 9.9 N·m | 111, 96 °C, 94 % | 131, 97 °C, 85 % |
-| 78 kg, drop foot, stairs up | 13.4 N·m | burns, 104 °C, 73 % | burns, 105 °C, 66 % |
+| 78 kg, drop foot, stairs up | 9.3 N·m | 91, 91 °C, all | 110, 106 °C, 98 % |
 | 92 kg (1.86 m), level | 11.4 N·m | 163, 96 °C, 81 % | 186, 98 °C, 73 % |
 | 92 kg, stairs up | 14.6 N·m | burns, 94 °C, 64 % | burns, 94 °C, 57 % |
-| 92 kg, drop foot, stairs up | 15.3 N·m | burns, 103 °C, 63 % | burns, 104 °C, 58 % |
+| 92 kg, drop foot, stairs up | 11.1 N·m | 139, 105 °C, 88 % | 161, 106 °C, 80 % |
 
 These are temperatures of the winding. With the rule, the housing stayed at or below 82 °C, and at 84 °C in air of 45 °C. "Burns" is above 250 °C: hot copper resists more, so it makes more heat, and that never ends.
 

@@ -251,8 +251,9 @@ January 1, 2027. `PUSH` went from 0.17 to 0.3 N·m per kg, see [`crates/ankle`](
 | 0.30, and it gets there within 15 s in place of 2 | 21 |
 
 - **Healthy people do not mind:** 0 of 48 fell with 0.3 N·m per kg.
-- **With drop foot, 0.2 N·m per kg is the most that is safe here.** Why is not known yet. This walker never got used to a device, and those of MyoAssist that did are [here](../python/README.md#a-stronger-push).
-- **A motor at its limits** (`--warm 40:105:80`), which has to push less, did no harm on top of that: 14 of 48 with drop foot fell, and 0 of 48 healthy ones.
+- **With drop foot, 0.2 N·m per kg is the most that is safe here.** So the controller goes down to that by itself, the more somebody needs the lift (`WEAK_SHARE`). With `--exo lidar:0.26`, none of 48 fall now, though it is not
+  told that they have drop foot, and 7 of 48 with a motor at its limits. The table above was made before that. Why a stronger push is bad for them is not known yet. This walker never got used to a device, and those of MyoAssist that did are [here](../python/README.md#a-stronger-push).
+- **Healthy people with a motor at its limits** (`--warm 40:105:80`) do not fall either (0 of 48).
 
 ### When the motor is hot
 
