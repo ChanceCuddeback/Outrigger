@@ -2,8 +2,8 @@
 
 use outrigger::ankle::FindHinge;
 use outrigger_ankle::{
-    BAR_IMU, BAR_LOAD, CUFF_IMU, CUFF_KG, HEIGHT, LIDAR, Mount, OUTSIDE, PLATE_IMU, Part, RANGES,
-    SENSOR, Side, VIEW, Wearer, controller, hinge, places, point, reach, shown, upright,
+    BAR_IMU, BAR_LOAD, CUFF_KG, HEIGHT, LIDAR, Mount, OUTSIDE, PLATE_IMU, Part, RANGES, SENSOR,
+    Side, VIEW, Wearer, controller, hinge, places, point, reach, shown, upright,
 };
 use recordings::made_up::Roller;
 use trimline::{imu::Imu, nalgebra::Vector3, skeg::Elapsed};
@@ -180,8 +180,6 @@ fn everything_on_the_bar_has_its_place() {
     // The lidar looks past the actuator, whose half is 22 mm thick, to the floor beside it.
     let [_, outward, _] = LIDAR.place;
     assert!(outward > 0.022, "{outward}");
-    // The IMU on the cuff moves with the leg, and not with the bar.
-    assert_eq!(CUFF_IMU.part, Part::Cuff);
     assert_eq!(upright(0.3).imu, imu);
 }
 

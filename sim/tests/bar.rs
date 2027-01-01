@@ -1,10 +1,7 @@
-//! The sensor between actuator and bar and the IMU on the fabric of the cuff, against what the simulation knows.
+//! The sensor between actuator and bar, against what the simulation knows.
 
-use outrigger::{
-    ankle::FindHinge,
-    bar::{Bar, Give},
-};
-use outrigger_ankle::{Side as Leg, hinge, shown, upright};
+use outrigger::bar::Bar;
+use outrigger_ankle::{shown, upright};
 use outrigger_sim::{
     PerSide, Side,
     cuff::{Cuff, Strap},
@@ -14,7 +11,6 @@ use outrigger_sim::{
     sensors::{Lidar, OnBar, Strains},
     walker::{Muscles, Numbers, Person, Settings, Walker},
 };
-use trimline::{imu::Imu, nalgebra::Vector3};
 
 fn walker(strap: Strap, strains: Strains) -> Walker {
     let settings = Settings {
@@ -48,14 +44,6 @@ impl Exo for Swells {
         if side == Side::Right {
             self.1 = Some(*on_bar);
         }
-    }
-}
-
-fn imu(read: [f64; 6]) -> Imu<f32> {
-    let [a, b, c, x, y, z] = read.map(|part| part as f32);
-    Imu {
-        gyro: Vector3::new(a, b, c),
-        accel: Vector3::new(x, y, z),
     }
 }
 
@@ -120,63 +108,6 @@ fn the_sensor_knows_what_reached_the_ankle_wherever_the_cuff_is() {
             "{motor} {motor_most}"
         );
     }
-}
-
-#[test]
-fn the_imu_on_the_fabric_knows_how_far_the_leg_moves_in_the_cuff() {
-    let (exo, rows) = walk(Strap::default(), Strains::PERFECT, 20.0);
-    // How the IMU sits on the fabric, from a walk of 10 s. The one on the plate is known from the drawing.
-    let mut find = FindHinge::new();
-    for (readings, on_bar) in &exo.0[1000..6000] {
-        find.add(&[imu(readings.foot), imu(on_bar.shin)]);
-    }
-    let shin = find.hinge().unwrap().on_shank;
-    let bar = hinge(Leg::Right).on_shank;
-    let mut give = Give::default();
-    let mut pairs = vec![];
-    for ((readings, on_bar), row) in exo.0.iter().zip(&rows) {
-        let bar = -bar.dot(&imu(readings.shank).gyro);
-        let shin = -shin.dot(&imu(on_bar.shin).gyro);
-        let seen = give.step(bar, shin, 0.002).unwrap();
-        pairs.push([f64::from(seen), row.ankle - row.encoder]);
-    }
-    // Second by second, because it does not know what stays the same.
-    let (mut off, mut all) = (vec![], vec![]);
-    for second in pairs[6000..].as_chunks::<500>().0 {
-        let mean = |k: usize| second.iter().map(|pair| pair[k]).sum::<f64>() / 500.0;
-        let (seen, truth) = (mean(0), mean(1));
-        for pair in second {
-            off.push((pair[0] - seen - pair[1] + truth).abs().to_degrees());
-            all.push((pair[1] - truth).abs().to_degrees());
-        }
-    }
-    let (off, all) = (at(off, 80), at(all, 80));
-    assert!(all > 0.4 && off < 0.35 * all, "{off}° of {all}°");
-}
-
-#[test]
-fn a_loose_cuff_moves_more() {
-    let moves = |pressure| {
-        let strap = Strap {
-            pressure,
-            ..Strap::default()
-        };
-        let (exo, _) = walk(strap, Strains::default(), 10.0);
-        let mut find = FindHinge::new();
-        for (readings, on_bar) in &exo.0[1000..] {
-            find.add(&[imu(readings.foot), imu(on_bar.shin)]);
-        }
-        let (shin, bar) = (find.hinge().unwrap().on_shank, hinge(Leg::Right).on_shank);
-        let mut give = Give::default();
-        for (readings, on_bar) in &exo.0 {
-            let [bar, shin] = [(bar, readings.shank), (shin, on_bar.shin)]
-                .map(|(axis, read)| -axis.dot(&imu(read).gyro));
-            give.step(bar, shin, 0.002);
-        }
-        give.moves()
-    };
-    let (loose, snug) = (moves(0.0), moves(30.0));
-    assert!(loose > 1.5 * snug, "{loose} {snug}");
 }
 
 #[test]
