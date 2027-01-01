@@ -52,7 +52,7 @@ class Device:
 TUTORIAL = Device(motor=0.325, cuff=0.09, foot=0.75, drag=0.0, rubs=0.0, rotor=0.0)
 
 # Ours as it was until December 30, 2026: a perfect motor without a rotor. All `used_...` in `bench/walkers` learned with it and fall over with the other one,
-# but for those with `lidar` in their name.
+# but for those with `lidar` or `strong` in their name.
 BEFORE = Device(rotor=0.0, rubs=0.0)
 
 
@@ -184,6 +184,8 @@ class Walker(myoLeg_reflex):
         self.distances = {side: None for side in SIDES}
         self.eyes = np.random.default_rng(seed + 2000)
         self.log = []
+        # °C of the air, and of winding and housing of the motors when the walk begins.
+        self.warm = (25.0, 25.0, 25.0)
         # How active the calf muscles of both legs are, 100 times per second, from 0 to 1.
         self.effort = []
         # The average of the squares of all muscles' activity, 100 times per second.
@@ -359,9 +361,9 @@ class Walker(myoLeg_reflex):
         self.reset(self.numbers)
         self.log.clear()
         self.waiting = {side: [] for side in SIDES}
-        device = self.device
+        device, (air, *hot) = self.device, self.warm
         self.motors = {
-            side: Motor(sticks=device.drag * carries, rubs=device.rubs * carries) if device.rotor else None
+            side: Motor(air, sticks=device.drag * carries, rubs=device.rubs * carries, hot=hot) if device.rotor else None
             for side, carries in (("r", 1.0), ("l", device.left))
         }
         self.speeds = None

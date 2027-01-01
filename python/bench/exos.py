@@ -178,6 +178,9 @@ def put_on(walker, fits, kind, amount):
         sight = [place[0] - ANKLE, place[1] - LIFT, Lidar().begins]
         lift = lift_for(walker, neutral=course.NEUTRAL_WITH_LIDAR)
         both, walker.devices = course.smooth(settings, [heel, ball, height], hinges, walker.distances, lift=lift, need=need, look=course.LOOK, sight=sight, places=walker.imu_places())
+        for device in walker.devices.values():
+            device.spare(course.WEAK_PUSH)
+        both = course.cool(both, walker.devices, lambda: getattr(walker, "motors", {}))
         start_standing(walker, wear(walker, both))
         return
     if kind in ("smooth", "lifting", "clearing", "needing") and amount:

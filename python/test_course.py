@@ -254,6 +254,23 @@ class Walks(unittest.TestCase):
         self.assertAlmostEqual(model.dof_armature[walk.frame[0]], walk.motors["r"].inertia, delta=1e-4)
         self.assertGreater(walk.motors["r"].winding, walk.motors["l"].winding + 0.5)
 
+    def test_a_hot_motor_pushes_less_but_not_for_somebody_who_depends_on_it(self):
+        seen = {}
+        for name, weak, hot in (("cool", False, None), ("healthy", False, (105.0, 92.0)), ("drop foot", True, (105.0, 92.0))):
+            walk, devices = put_on(nominal("stairs up", 0, weak), self.known, **with_lidar(weak))
+            walk.exo.air, walk.exo.hot = 40.0, hot
+            log, fell = walk.go()
+            self.assertIsNone(fell)
+            seen[name] = devices["r"].shares, column(log, "r_motor")[column(log, "time") > STAND + 2].max()
+            # It knows how warm the winding is.
+            self.assertAlmostEqual(devices["r"].temperatures[0], walk.motors["r"].winding, delta=6)
+        self.assertEqual(seen["cool"][0], [1.0, 1.0])
+        self.assertLess(seen["healthy"][0][0], 0.6)
+        self.assertLess(seen["healthy"][1], seen["cool"][1] - 1)
+        # The housing is too warm, but the winding can still bear it.
+        self.assertGreater(seen["drop foot"][0][0], seen["healthy"][0][0] + 0.2)
+        self.assertEqual(seen["drop foot"][0][1], 1.0)
+
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)
 

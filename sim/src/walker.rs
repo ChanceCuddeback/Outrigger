@@ -33,8 +33,8 @@ const STIFFEST_CUFF: f64 = 1000.0;
 pub(crate) const TURNS: usize = 10;
 /// How long a step of the physics has to be, in s. The numbers of the walkers were found with it.
 pub const TURN: f64 = 0.002;
-/// How warm the air is around the motors, in °C.
-const AIR: f64 = 25.0;
+/// How often the thermistor in a motor gets read, in s.
+const THERMISTOR: f64 = 1.0;
 /// How long a step of the muscles is, in s.
 pub const STEP: f64 = 0.02;
 /// Averages of a [`Walk`] begin after this time, in s, because the first steps are not like the others.
@@ -426,13 +426,13 @@ impl Device {
     }
 
     /// The motor of a leg that has `carries` of the device, or `None` for a perfect one. `drag` is its friction without a load, in N·m.
-    fn drive(&self, drag: f64, carries: f64) -> Option<Motor> {
+    fn drive(&self, drag: f64, carries: f64, [air, winding, housing]: [f64; 3]) -> Option<Motor> {
         let build = Build {
             sticks: drag * carries,
             rubs: self.rubs * carries,
             ..MOTOR
         };
-        (self.rotor > 0.0).then(|| Motor::new(build, AIR))
+        (self.rotor > 0.0).then(|| Motor::new(build, air).warmed(winding, housing))
     }
 
     /// Puts it on both legs, in place of the tutorial's.
@@ -543,6 +543,8 @@ pub struct Settings {
     /// Drop foot on the right leg, from [`DROPS`] on: the muscle on the shin only gets this share of what the nerves send. The muscle itself stays strong,
     /// as after a damaged nerve at the start.
     pub drop_foot: Option<f64>,
+    /// How warm the air is, and winding and housing of the motors at the start, in °C. 25 °C if nothing else is said.
+    pub warm: Option<[f64; 3]>,
 }
 
 /// What a leg did in one step of the physics.
@@ -918,7 +920,9 @@ impl Walker {
             } else {
                 settings.device.left
             };
-            settings.device.drive(drag, carries)
+            settings
+                .device
+                .drive(drag, carries, settings.warm.unwrap_or([25.0; 3]))
         });
         let late = (settings.device.delay / TURN).round() as usize;
         let mut walker = Self {
@@ -1346,6 +1350,9 @@ impl Walker {
                     return Err(Error::Input(format!("no motor turns with {turns} rad/s")));
                 };
                 torque = pushed.torque;
+                if (self.world.time() / THERMISTOR).fract() < TURN / THERMISTOR {
+                    exo.warm(side, pushed.winding);
+                }
                 match &mut self.cuffs[side] {
                     Some(cuff) => cuff.hold(pushed.drag),
                     None => self.world.hold(parts.ankle, pushed.drag),

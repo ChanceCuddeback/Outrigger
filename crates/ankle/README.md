@@ -90,23 +90,45 @@ It has more sensors than the controller needs, to find out what matters. The con
 | How fast a new torque comes | 10 ms from 10 to 90 % | The sister with another driver ([Zhao and others 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11548846/)) |
 | Heat | winding 17 s, housing 17 minutes | A motor of the same kind, from the code of the [Open Source Leg](https://github.com/neurobionics/opensourceleg) |
 
-How warm it gets after 3 hours without a break, with 15 % of the push and the lift (walks of `python/course`). The Open Source Leg stops at 110 °C in the winding and 80 °C
-at the housing.
+### How hard it pushes
 
-| Ground | Person | Torque (root mean square) | Winding, housing at 25 °C | At 40 °C |
-| --- | --- | --- | --- | --- |
-| Level | 62 kg, 1.63 m | 4.5 N·m | 37, 33 °C | 53, 48 °C |
-| Stairs up | 62 kg, drop foot | 6.3 N·m | 49, 41 °C | 66, 57 °C |
-| Level | 78 kg, 1.75 m | 5.9 N·m | 46, 39 °C | 63, 55 °C |
-| Stairs up | 78 kg | 7.7 N·m | 64, 51 °C | 82, 67 °C |
-| Level | 92 kg, 1.86 m, drop foot | 7.6 N·m | 64, 51 °C | 81, 67 °C |
-| Stairs up | 92 kg, drop foot | 9.8 N·m | 98, 73 °C | **118, 91 °C** |
-| What `LIMITS` allow at most | | 10 N·m | 99, 73 °C | **119, 91 °C** |
+`PUSH` is 0.3 N·m per kg on level ground. That is 26 % of what people make with their own ankle (`SHARE`), which was up to about 1.16 N·m per kg in `python/course`. Until December 2026, it was 15 %, or 0.17 N·m per kg.
 
-- **`LIMITS` protect the winding at 25 °C, and not on a hot day.** At 40 °C, 9 N·m are about the most (99 and 78 °C). `LIMITS` do not know how warm the air is.
+- **Above 83 kg, the motor is too weak for it** and stays at 25 N·m. For 92 kg, that is 0.27 N·m per kg.
+- **Only light people get it for hours,** see the next table.
+- **With drop foot, it is 0.2 N·m per kg** (`WEAK_SHARE`). With muscles, 21 of 48 such walks ended in a fall with 0.3, and none of 48 with 0.2, see [`sim`](../../sim/README.md#a-stronger-push). Nobody has to set that: the
+  controller measures how much somebody needs the lift, and the push gets smaller with that, smoothly. Set `drop_foot` if it is known, so that it is there from the first step on.
+
+What 3 hours without a break do to the motor, with the torques of `python/course`. "Alone" is without the rule [below](#it-pushes-less-before-it-gets-too-hot), and "left" is how much of the push is left in the last half hour with it.
+
+| Person, ground | Torque (root mean square) | 25 °C: alone, with the rule, left | 40 °C: alone, with the rule, left |
+| --- | --- | --- | --- |
+| 62 kg (1.63 m), level | 7.6 N·m | 67, 67 °C, all | 85, 85 °C, all |
+| 62 kg, drop foot, stairs up | 7.2 N·m | 59, 59 °C, all | 76, 76 °C, all |
+| 78 kg (1.75 m), level | 9.9 N·m | 111, 96 °C, 94 % | 131, 97 °C, 85 % |
+| 78 kg, drop foot, stairs up | 9.3 N·m | 91, 91 °C, all | 110, 106 °C, 98 % |
+| 92 kg (1.86 m), level | 11.4 N·m | 163, 96 °C, 81 % | 186, 98 °C, 73 % |
+| 92 kg, stairs up | 14.6 N·m | burns, 94 °C, 64 % | burns, 94 °C, 57 % |
+| 92 kg, drop foot, stairs up | 11.1 N·m | 139, 105 °C, 88 % | 161, 106 °C, 80 % |
+
+These are temperatures of the winding. With the rule, the housing stayed at or below 82 °C, and at 84 °C in air of 45 °C. "Burns" is above 250 °C: hot copper resists more, so it makes more heat, and that never ends.
+
 - **The housing gets too hot to touch.** It needs a cover with air under it, and some distance to the leg. A tight cover makes the motor warmer.
 - **Measure on a bench:** hold 5 N·m for an hour and write down the temperature of the winding (from its sensor or its resistance) and of the housing. That gives all four numbers of `Heat`. The
   sensor at the joint gives the rest, see [`measure`](../../sim/README.md#the-sensor-at-the-joint-and-the-imu-on-the-cuff).
+
+### It pushes less before it gets too hot
+
+The controller knows how warm the winding is, and lowers the push in time ([`outrigger::warmth`](../outrigger/src/warmth.rs)). Its limits are in `COOLING`: 110 °C for the winding and 80 °C for the housing. Nothing
+changes as long as the motor is cool.
+
+- **Connect the thermistor.** The AK80-8 [has one](https://aifitlab.com/products/cubemars-ak80-8-motor) (NTC MF51B 103F3950), and the ODrive Pro [can read it](https://docs.odriverobotics.com/v/latest/manual/hardware-config.html). Give it to
+  `smooth_mut().feel_warmth(celsius)` about once per second. Without it, the board goes by the torque alone, and is more careful.
+- **Keep the limit of the ODrive as a second one,** such as from 120 to 130 °C. It cuts the current of push and lift alike, so it should never be the first. It reads the same thermistor, so it does not help if that has come off.
+- **Show `smooth().shares()` to the person.** If the first number falls below 1, it is time for a break.
+
+- **Without this rule, 0.3 N·m per kg would destroy the motor,** see the table [above](#how-hard-it-pushes). `LIMITS` are only a second line behind it, and do not save the motor on their own. Before, they held the average at
+  10 N·m, but that would cut off the peaks of the stronger push.
 
 ### The force and torque sensor
 

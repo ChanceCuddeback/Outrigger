@@ -9,7 +9,7 @@ import dataclasses
 import numpy as np
 
 from course.drop import WEAK
-from course.exos import LOOK, NEED, NEUTRAL, NEUTRAL_WITH_LIDAR, SHARE, SNUG, lift_for, places_on_device, smooth
+from course.exos import LOOK, NEED, NEUTRAL, NEUTRAL_WITH_LIDAR, PUSH, SHARE, SNUG, WEAK_PUSH, cool, lift_for, places_on_device, smooth
 from course.lidar import Lidar, wear
 from course.people import PEOPLE, TESTED
 from course.person import PLATE_IMU, SIDES, Exo
@@ -68,7 +68,7 @@ def with_lidar(weak):
     return {"need": [*NEED[:2], float(weak)], "look": LOOK, "lidar": Lidar(), "sees": True}
 
 
-def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, need=None, square=0.0, look=None, lidar=None, sees=False, tells=True):
+def put_on(draw, known, lifts=True, share=None, returns=0.15, clearance=None, need=None, square=0.0, look=None, lidar=None, sees=False, tells=True):
     """The walk of a draw, and its devices. `known` is `fit` of the person.
 
     With `sees`, the lidar takes the place of the distance sensor, see `with_lidar`. Without it, the distance sensor is what the lidar gets compared to.
@@ -89,6 +89,9 @@ def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, n
     run = Run(COURSES[draw.course](np.random.default_rng(draw.seed)), body, exo, seed=draw.seed, sensors=sensors)
     lift = lift_for(run, returns=returns, neutral=NEUTRAL_WITH_LIDAR if look else NEUTRAL)
     lift[1], lift[4] = lift[1] * value("foot"), lift[4] * value("foot")
+    if share is None:
+        # Without the lidar, the stronger push makes people with drop foot fall on stairs.
+        share = PUSH if sees else SHARE
     settings = [run.weight * value("weight"), 0.53 * body.height * value("leg"), share, SNUG]
     hinges = {side: known[side][0] for side in SIDES}
 
@@ -108,6 +111,10 @@ def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, n
         )
     if lidar:
         wear(run, devices, lidar, draw.seed)
+    if sees:
+        for device in devices.values():
+            device.spare(WEAK_PUSH)
+        run.controllers = cool(run.controllers, devices, lambda: getattr(run, "motors", {}), draw.seed)
     return run, devices
 
 

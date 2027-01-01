@@ -31,6 +31,7 @@ Control of exoskeletons, for chips and computers. It has no `std`, no heap and n
 - `bar` measures what the leg really gets, with a force and torque sensor between actuator and bar, and how far the leg moves in the cuff, with an IMU on its fabric. For a prototype:
   no controller needs it.
 - `motor` is a model of a geared motor: current, torque, friction, the inertia of the rotor, and how warm winding and housing get. All simulators use it.
+- `warmth` knows how warm winding and housing are, and makes the push smaller before they get too hot. `smooth` can use it.
 - `limits` keeps the motor within its torque, its rate and its heat.
 
 For two legs, take one `Assist` for each. They need to know nothing about each other. Two `Reactive` should tell each other how hard the

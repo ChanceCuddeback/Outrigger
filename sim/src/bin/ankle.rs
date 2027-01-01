@@ -54,6 +54,12 @@ impl Exo for Later<'_> {
             device.see(side, points, old);
         }
     }
+
+    fn warm(&mut self, side: Side, celsius: f64) {
+        if let Device::Lidar(device) = self.device {
+            device.warm(side, celsius);
+        }
+    }
 }
 
 fn walk(setup: &Setup, numbers: &Numbers, found: &mut Found) -> Result<(), Error> {

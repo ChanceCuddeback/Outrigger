@@ -44,8 +44,8 @@ Or use the feature `download`, which takes a build of the people who make the bi
 | `harden -- walkers/sturdy.txt new.txt --like sturdy --shake 0.01 --minutes 20` | Makes a walker sturdier, with new trials in each round |
 | `flesh -- walkers/sturdy.txt --like sturdy --strap snug --exo pjmc:0.26 --after 20` | Says what the flesh under the cuff does to the help |
 | `tendon -- senses walkers/level.txt` | Says what tendons that stretch do to the reflexes |
-| `ankle -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.15 --after 20 --ramp 10 --seconds 60 --walks 6` | Runs the ankle device with its lidar, and says how well it knows the gap and how much it helps. `--drop 0.1` makes the right shin weak after 5 s |
-| `measure -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.15 --after 5 --ramp 5 --seconds 40` | Says how well the sensor between actuator and bar and the IMU on the cuff measure what the leg gets |
+| `ankle -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.26 --after 20 --ramp 10 --seconds 60 --walks 6` | Runs the ankle device with its lidar, and says how well it knows the gap and how much it helps. `--drop 0.1` makes the right shin weak after 5 s |
+| `measure -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.26 --after 5 --ramp 5 --seconds 40` | Says how well the sensor between actuator and bar and the IMU on the cuff measure what the leg gets |
 | `adapt -- walkers/tutorial.txt --device tutorial --exo reactive:0.15 --after 20 --ramp 40 --learn 10 --seconds 120` | Compares getting used to a motor with not doing so |
 
 Each one prints its options if it gets a wrong one.
@@ -236,6 +236,42 @@ rotor was half as heavy and only there with a cuff.
   rotor (`Device { rotor: 0.0, .. }`) has the old motor.
 - **It brakes the foot when that slaps the floor.** These walkers bring the foot down with up to 30 rad/s, much faster than people do. That is as fast as the battery can turn the motor. So it
   holds against it for about 10 ms, with up to 20 N·m, even if the controller wants nothing. In the program `ankle`, that shows up as a lift of healthy people.
+
+### A stronger push
+
+January 1, 2027. `PUSH` went from 0.17 to 0.3 N·m per kg, see [`crates/ankle`](../crates/ankle/README.md#how-hard-it-pushes). `sturdy` with drop foot, a cool motor, and the cuff at 27 to 36 cm, 48 walks each:
+
+| Push, N·m per kg (`--exo lidar:`) | Fell |
+| --- | --- |
+| 0.17 (0.15) | 1 |
+| 0.20 (0.17) | 0 |
+| 0.23 (0.20) | 5 |
+| 0.27 (0.23) | 14 |
+| 0.30 (0.26) | 21 |
+| 0.30, and it gets there within 15 s in place of 2 | 21 |
+
+- **Healthy people do not mind:** 0 of 48 fell with 0.3 N·m per kg.
+- **With drop foot, 0.2 N·m per kg is the most that is safe here.** So the controller goes down to that by itself, the more somebody needs the lift (`WEAK_SHARE`). With `--exo lidar:0.26`, none of 48 fall now, though it is not
+  told that they have drop foot, and 7 of 48 with a motor at its limits. The table above was made before that. Why a stronger push is bad for them is not known yet. This walker never got used to a device, and those of MyoAssist that did are [here](../python/README.md#a-stronger-push).
+- **Healthy people with a motor at its limits** (`--warm 40:105:80`) do not fall either (0 of 48).
+
+### When the motor is hot
+
+This was with a push of 0.17 N·m per kg.
+
+
+`--warm 40:105:80` starts with air of 40 °C, a winding of 105 °C and a housing of 80 °C, which is right at the limits of the [controller](../crates/ankle/README.md#it-pushes-less-before-it-gets-too-hot). `sturdy`, 48 walks each,
+with the cuff at 27 to 36 cm:
+
+| Motor | Drop foot, fell | Healthy, fell | Size of the push: drop foot, healthy |
+| --- | --- | --- | --- |
+| Cool | 1 | 0 | 0.73, 0.74 |
+| At its limits | 9 | 0 | 0.65, 0.66 |
+
+- **People with drop foot need the push, too.** With a cool motor and another share of the push in place of 15 %, 2 of 6 fell with 10 %, 5 of 6 with 5 %, and 6 of 6 with none, though the toes were held up each time. This walker
+  never learned to do without.
+- **So it must not take more than it has to.** A first version was twice as careful with what it was unsure about. It took most of the push right after the board was switched on with a warm motor, and 12 of 12 fell.
+- **The best protection is a break before that.** The shares fall slowly, long before the limits.
 
 ### How the IMUs feel
 

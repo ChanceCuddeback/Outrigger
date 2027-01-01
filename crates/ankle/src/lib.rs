@@ -47,6 +47,7 @@ use outrigger::{
     seeing::Seeing,
     smooth::{Settings, Smooth},
     swing::Lift,
+    warmth::{Cooling, Warmth},
 };
 use trimline::nalgebra::{ComplexField, UnitQuaternion, Vector3};
 
@@ -319,14 +320,32 @@ pub const MOTOR: Build = Build {
     },
 };
 
-/// What the `CubeMars` AK80-8 can do: 25 N·m at most, and 10 N·m forever. The 20 s to warm up are a guess, and so is the rate. How fast it may be on a
-/// person is not known yet.
+/// How warm the motor may get. 110 °C in the winding and 80 °C at the housing are where the Open Source Leg stops a motor of this kind. The maker allows air of up to
+/// 50 °C, which is the worst case here.
+pub const COOLING: Cooling = Cooling {
+    build: MOTOR,
+    winding: 110.0,
+    housing: 80.0,
+    air: [30.0, 10.0],
+};
+
+/// What the `CubeMars` AK80-8 can do: 25 N·m at most. Forever, it can only do 10 N·m, but that is what [`COOLING`] is for, which knows how warm it is. The average here is
+/// only the second line behind that. 92 kg on stairs need 14.6 N·m (root mean square), and below 17 it would cut off their peaks. The 20 s are a guess, and so is the rate.
+/// How fast it may be on a person is not known yet.
 pub const LIMITS: Limits = Limits {
     strongest: 25.0,
-    average: 10.0,
+    average: 18.0,
     seconds: 20.0,
     rate: 1500.0,
 };
+/// How hard the push gets on level ground, in N·m for each kg of the person. Above 83 kg, the motor cannot do that, and it stays at 25 N·m.
+pub const PUSH: f32 = 0.3;
+/// The share of the push that it takes over for that. People who walk make up to about 1.16 N·m per kg with their own ankle, by what the controller itself measures on all
+/// grounds of `python/course`.
+pub const SHARE: f32 = PUSH / 1.16;
+/// The same for somebody with drop foot, for 0.2 N·m per kg. In the simulation with muscles, none of 48 walks ended in a fall with that, and 21 of 48 with 0.3. Nobody knows why
+/// yet. The more somebody needs the lift, the closer the push gets to this.
+pub const WEAK_SHARE: f32 = 0.2 / 1.16;
 /// It pushes at least so hard while the foot carries, in N·m. That is twice the friction of the motor.
 pub const SNUG: f32 = 1.5;
 /// The angle of the ankle at which the toes do not hang, in rad from a right angle on: 10°.
@@ -368,7 +387,8 @@ pub struct Wearer {
     pub drop_foot: bool,
 }
 
-/// The controller of one leg. `share` is how much of the push it takes over, from 0 to 0.5. 0.15 is what was tested.
+/// The controller of one leg. `share` is how much of the push it takes over, from 0 to 0.5. [`SHARE`] is what was tested. Who needs the lift gets
+/// at most [`WEAK_SHARE`].
 #[must_use]
 pub fn controller(side: Side, wearer: &Wearer, share: f32) -> Seeing {
     let [heel, ball, height] = wearer.sole;
@@ -404,6 +424,8 @@ pub fn controller(side: Side, wearer: &Wearer, share: f32) -> Seeing {
         .checking(places)
         .lifting(lift)
         .looking(LOOK)
-        .as_needed(need);
+        .as_needed(need)
+        .sparing(WEAK_SHARE)
+        .cooled(Warmth::new(COOLING));
     Seeing::new(smooth, foot)
 }
