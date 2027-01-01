@@ -2,7 +2,7 @@
 
     MYOASSIST=../../myoassist python tools/record.py reference
 
-It needs the same version of MuJoCo as the crate, 3.17.0, with dm_control 1.0.50, and the module `outrigger` of `../python` is not needed. The sensors are perfect here.
+It needs the same version of MuJoCo as the crate, 3.17.0, with dm_control 1.0.50, and the module of `../python`, which has the motor. The sensors are perfect here.
 """
 
 import os
@@ -104,7 +104,8 @@ def sensor_states(person):
     """The state right before the sensors read it, at the first ten steps of the physics and at each fifth one after that. `row` counts the
     rows of `sensors_level.csv` from 0. Gives something to call after the walk.
 
-    MuJoCo looks for the forces from `warm` on, and what it finds depends on that in the last digits. `change` is how the speeds changed in the last step.
+    MuJoCo looks for the forces from `warm` on, and what it finds depends on that in the last digits. `change` is how the speeds changed in the last step, and
+    `hold` the friction of the right and the left ankle.
     """
     model, data = person.physics()
     rows = []
@@ -116,13 +117,14 @@ def sensor_states(person):
         if row < 10 or (row < 250 and row % 5 == 0):
             if np.any(d.qfrc_applied) or np.any(d.xfrc_applied):
                 raise RuntimeError("something else pushes, too")
-            rows.append([row, *d.qpos, *d.qvel, *d.act, *d.ctrl, *d.qacc_warmstart, *d.qacc])
+            hold = [m.dof_frictionloss[m.joint(f"ankle_angle_{side}").dofadr[0]] for side in SIDES]
+            rows.append([row, *d.qpos, *d.qvel, *d.act, *d.ctrl, *d.qacc_warmstart, *d.qacc, *hold])
         look(m, d)
 
     def taken():
         mujoco.mj_rnePostConstraint = look
         columns = ["row", *(f"q{i}" for i in range(model.nq)), *(f"v{i}" for i in range(model.nv)), *(f"act{i}" for i in range(model.na))]
-        return columns + [f"ctrl{i}" for i in range(model.nu)] + [f"{name}{i}" for name in ("warm", "change") for i in range(model.nv)], rows
+        return columns + [f"ctrl{i}" for i in range(model.nu)] + [f"{name}{i}" for name in ("warm", "change") for i in range(model.nv)] + ["hold0", "hold1"], rows
 
     mujoco.mj_rnePostConstraint = looking
     return taken

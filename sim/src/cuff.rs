@@ -29,8 +29,8 @@
 //! With [`Cuff::default`], the ankle held still, and a half wave of 25 N·m that lasts 0.3 s (see `a_bump_arrives_later_and_smaller` in the
 //! tests):
 //!
-//! - For 16 ms, nothing arrives. 3 ms of that are the drag, and 13 ms the slack. The motor makes 4 N·m by then.
-//! - Then the rotor hits the leg, with up to 16 N·m for about 2 ms.
+//! - For 19 ms, nothing arrives. 3 ms of that are the drag, and 16 ms the slack. The motor makes 5 N·m by then.
+//! - Then the rotor hits the leg, with up to 14 N·m for about 2 ms.
 //! - After that the ankle gets what the motor makes, less the drag: 24.3 N·m at most.
 //! - The encoder is off by up to 4.6°.
 //!
@@ -72,6 +72,8 @@
 //! - The torque holds for one whole step of the physics. At steps of 2 ms, a foot of 0.015 kg·m² starts to shake from about 4000 N·m/rad on,
 //!   without damping from 2500 on, and a lighter one earlier. The cuff on its own never does.
 
+use outrigger_ankle::MOTOR;
+
 /// How a cuff and the flesh under it behave.
 ///
 /// All numbers must be finite and not negative, and `stiffness`, `relaxation` and `rotor` more than 0. If not, [`Worn`] does nothing.
@@ -92,7 +94,8 @@ pub struct Cuff {
     pub damping: f64,
     /// The inertia of the rotor, as felt at the ankle, in kg·m².
     pub rotor: f64,
-    /// The friction in motor and gears, in N·m. It also holds while nothing moves.
+    /// The friction in motor and gears without a load, in N·m. It also holds while nothing moves. With a load there is more of it, see
+    /// [`Worn::hold`].
     pub drag: f64,
     /// How hard the strap squeezes each side when nothing else pushes, in N·m. With more than 0, there is no slack.
     pub tight: f64,
@@ -169,7 +172,7 @@ impl Strap {
 }
 
 impl Default for Cuff {
-    /// The numbers of `python/course/person.py`. The drag there is from the datasheet of the motor. Slack, stiffness and damping are
+    /// The numbers of `python/course/person.py`. Rotor and drag are those of the motor, see [`outrigger_ankle::MOTOR`]. Slack, stiffness and damping are
     /// guesses already. `stiffening`, `creep` and `relaxation` are guesses that are made here: at 25 N·m it is 1.5 times as stiff as at first,
     /// and it creeps a little for about a second.
     fn default() -> Self {
@@ -180,8 +183,8 @@ impl Default for Cuff {
             creep: 0.3,
             relaxation: 0.5,
             damping: 3.0,
-            rotor: 0.0039,
-            drag: 0.75,
+            rotor: MOTOR.inertia(),
+            drag: MOTOR.sticks,
             tight: 0.0,
             front: Flank::default(),
             back: Flank::default(),
@@ -604,6 +607,13 @@ impl Worn {
         }
     }
 
+    /// How hard motor and gears hold against any motion from the next step on, in N·m. What is not a number or less than 0 changes nothing.
+    pub fn hold(&mut self, drag: f64) {
+        if drag.is_finite() && drag >= 0.0 {
+            self.cuff.drag = drag;
+        }
+    }
+
     /// The flesh gets firmer or softer at once, and keeps its shape. The muscles pay for that.
     fn firm_up(&mut self) {
         for (i, flank) in [self.cuff.front, self.cuff.back].into_iter().enumerate() {
@@ -716,11 +726,22 @@ impl Worn {
 
     /// While the ankle goes from one angle to another. It gives what the front and the back hold.
     fn small_step(&mut self, motor: f64, ankle: (f64, f64), seconds: f64, way: Way) -> [f64; 2] {
+        let before = *self;
+        let torques = self.small_step_by(motor, ankle, seconds, way);
+        if way == Way::Exact && self.lost < before.lost - 1e-9 {
+            // The cuff hit flesh that was still coming back, and averages would make energy out of nothing.
+            *self = before;
+            return self.small_step_by(motor, ankle, seconds, Way::Calm);
+        }
+        torques
+    }
+
+    fn small_step_by(&mut self, motor: f64, ankle: (f64, f64), seconds: f64, way: Way) -> [f64; 2] {
         let (rate, friction) = self.next_rate(motor, ankle, seconds, way);
         let moved = self.moved(rate, seconds, way);
         if way == Way::Exact && friction * moved < 0.0 {
             // It turned around on the way, where averages would make the friction push.
-            return self.small_step(motor, ankle, seconds, Way::Calm);
+            return self.small_step_by(motor, ankle, seconds, Way::Calm);
         }
         let places = self.places(ankle, moved);
         let (torques, _) = self.torques(places, seconds, way);

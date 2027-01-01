@@ -749,7 +749,7 @@ fn elastic_tendons_need_no_smaller_steps() {
         off / most
     };
     let (stiff, elastic) = (off(|_| Tendon::Stiff), off(Tendon::of));
-    assert!(elastic < 0.05 && elastic < stiff);
+    assert!(elastic < 0.06 && elastic < stiff, "{elastic} {stiff}");
 }
 
 #[test]

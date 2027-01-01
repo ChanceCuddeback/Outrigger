@@ -9,7 +9,7 @@ use outrigger::{
     ankle::FindHinge,
     bar::{Bar, Give},
 };
-use outrigger_ankle::{CUFF, RANGES, Side as Leg, hinge, shown, upright};
+use outrigger_ankle::{CUFF, MOTOR, RANGES, Side as Leg, hinge, shown, upright};
 use outrigger_sim::{
     PerSide, Side,
     exo::{Exo, Readings, Seeing, Wearer},
@@ -19,7 +19,10 @@ use outrigger_sim::{
     walker::{Numbers, TURN, Walker},
     world::Error,
 };
-use trimline::{imu::Imu, nalgebra::Vector3};
+use trimline::{
+    imu::Imu,
+    nalgebra::{Matrix3, Vector3},
+};
 
 /// It begins to grade then, in s.
 const KNOWS: f64 = 12.0;
@@ -152,8 +155,9 @@ struct Found {
     heights: Vec<f64>,
     /// Which share of its range each axis of the sensor uses.
     loads: [Vec<f64>; 6],
-    /// Sums to find friction and rotor from the sensor: how the rate goes, how fast it grows, and what the sensor show on top of the motor.
-    sums: [f64; 5],
+    /// Sums to find friction and rotor from the sensor by least squares: of which way it turns, that times the torque, and how fast the rate grows, with each other
+    /// and with what the sensor shows on top of the motor.
+    sums: (Matrix3<f64>, Vector3<f64>),
     /// How far the leg moves in the cuff in each second, in °: in truth, and by the IMUs.
     moves: Vec<[f64; 2]>,
 }
@@ -238,16 +242,10 @@ fn walk(
         // Not around a jolt, where the sensor are off.
         let quiet = counts && faster.0.abs() < CALM;
         if let Some(more) = held.filter(|_| quiet).map(|held| held - row.torque) {
-            let (way, quick) = ((rate.0 / STICKS).tanh(), faster.0);
-            for (sum, new) in found.sums.iter_mut().zip([
-                way * way,
-                way * quick,
-                quick * quick,
-                way * more,
-                quick * more,
-            ]) {
-                *sum += new;
-            }
+            let way = (rate.0 / STICKS).tanh();
+            let parts = Vector3::new(way, way * row.torque.abs(), faster.0);
+            found.sums.0 += parts * parts.transpose();
+            found.sums.1 += parts * more;
         }
         for (load, (part, range)) in found.loads.iter_mut().zip(on_bar.wrench.iter().zip(RANGES)) {
             load.push(part.abs() / f64::from(range));
@@ -259,7 +257,7 @@ fn walk(
         let old = rate.0;
         let new = rate.step((readings.encoder - before) / TURN, 0.004);
         let quick = faster.step((new - old) / TURN, 0.004);
-        let friction = cuff.drag * (new / 0.05).tanh();
+        let friction = (cuff.drag + MOTOR.rubs * row.torque.abs()) * (new / 0.05).tanh();
         let turns = row.torque + cuff.rotor * quick;
         found.model.add(turns + friction, truth, counts);
         found.worse.add(turns + friction / 1.5, truth, counts);
@@ -341,9 +339,8 @@ fn main() -> Result<(), Error> {
         let count = found.moves.len() as f64;
         let [truth, seen] =
             [0, 1].map(|k| found.moves.iter().map(|one| one[k]).sum::<f64>() / count);
-        let [aa, ab, bb, ay, by] = found.sums;
-        let all = aa * bb - ab * ab;
-        let (drag, rotor) = ((bb * ay - ab * by) / all, (aa * by - ab * ay) / all);
+        let parts = found.sums.0.try_inverse().unwrap_or_default() * found.sums.1;
+        let [drag, rubs, rotor] = [parts.x, 100.0 * parts.y, parts.z];
         let [often, seldom] = [0.99, 0.999].map(|share| {
             found.loads.each_mut().map(|load| {
                 load.sort_by(f64::total_cmp);
@@ -354,7 +351,7 @@ fn main() -> Result<(), Error> {
             "Forces and torques along and around x, y and z, as a share of the range of the sensor. 99 % of the time below {often:.2?}, and 99.9 % below {seldom:.2?}"
         );
         println!(
-            "| {} | {} of {walks} | {} | {} | {} | {} | {:.1} | {} | {truth:.1}, {seen:.1} | {} | {drag:.2} N·m, {rotor:.4} kg·m² |",
+            "| {} | {} of {walks} | {} | {} | {} | {} | {:.1} | {} | {truth:.1}, {seen:.1} | {} | {drag:.2} N·m + {rubs:.1} %, {rotor:.4} kg·m² |",
             file.display(),
             found.fell,
             found.motor.show(),

@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from bench.exos import KG, fitting, put_on
 from bench.record import WALKERS
-from bench.walker import Device, Walker, column
+from bench.walker import BEFORE, Device, Walker, column
 
 WIDTH, HEIGHT, FPS = 1280, 720, 30
 PICTURE = 470  # px of the height for the walkers, and the rest for the curves
@@ -34,7 +34,8 @@ class Take:
 
     def __init__(self, title, numbers, hinges, kind, amount, seconds):
         self.title = title
-        walker = Walker(seconds, Device(), numbers=numbers)
+        # These walkers learned with a motor that had no rotor.
+        walker = Walker(seconds, BEFORE, numbers=numbers)
         put_on(walker, hinges, kind, amount)
         self.model, data = walker.physics()
         self.poses, self.acts = [], []

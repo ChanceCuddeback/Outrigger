@@ -7,7 +7,7 @@ use outrigger_sim::ground::Ground;
 use outrigger_sim::nerves::{Lines, Nerves};
 use outrigger_sim::reflex::{Gains, LegSenses, Muscle, Reflexes, Senses};
 use outrigger_sim::setup::Setup;
-use outrigger_sim::walker::{Muscles, Numbers, Person, STEP, Settings, Walk, Walker};
+use outrigger_sim::walker::{Device, Muscles, Numbers, Person, STEP, Settings, Walk, Walker};
 use outrigger_sim::{PerSide, Side};
 
 const TURN: f64 = 0.002;
@@ -17,8 +17,17 @@ fn numbers(name: &str) -> Numbers {
     Numbers::read(home.join("walkers").join(name)).unwrap()
 }
 
+/// These walkers learned to walk before the motor had a rotor, and the tests here are about muscles and nerves. So they wear it without one.
+fn learned_with() -> Device {
+    Device {
+        rotor: 0.0,
+        ..Device::default()
+    }
+}
+
 fn settings(every: usize, late: f64, people: f64) -> Settings {
     Settings {
+        device: learned_with(),
         nerves: Nerves {
             every,
             late,

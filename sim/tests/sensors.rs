@@ -64,12 +64,18 @@ fn walker() -> Blueprint {
             .unwrap();
         let ankle = model.jnt_dofadr()[ankle] as usize;
         model.dof_frictionloss_mut()[ankle] += 0.75;
+        // 1232.6 g·cm² behind gears of 8:1.
+        model.dof_armature_mut()[ankle] += 1232.6e-7 * 64.0;
     }
     blueprint
 }
 
 /// Puts the walker into a recorded state.
 fn put(world: &mut World, states: &Table, row: usize) {
+    for (side, hold) in ["r", "l"].into_iter().zip(states.from(row, "hold0", 2)) {
+        let ankle = world.joint(&format!("ankle_angle_{side}")).unwrap();
+        world.hold(ankle, *hold);
+    }
     let data = world.mujoco_mut();
     data.qpos_mut().copy_from_slice(states.from(row, "q0", 39));
     data.qvel_mut().copy_from_slice(states.from(row, "v0", 39));

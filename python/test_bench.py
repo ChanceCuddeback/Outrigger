@@ -7,7 +7,7 @@ import numpy as np
 
 from bench.exos import fitting, put_on
 from bench.record import WALKERS
-from bench.walker import SIDES, Device, Walker, column, readings
+from bench.walker import BEFORE, SIDES, Device, Walker, column, readings
 
 
 class Insole(unittest.TestCase):
@@ -54,11 +54,32 @@ class Imus(unittest.TestCase):
         self.assertLess(np.abs(errors[500:]).max(), 0.3)
 
 
+class Motors(unittest.TestCase):
+    def test_the_ankle_has_the_rotor_and_the_friction_of_the_motor(self):
+        numbers, late = np.loadtxt(WALKERS / "level.txt"), {}
+        for name, device in (("with", Device()), ("without", Device(rotor=0.0))):
+            walker = Walker(0.1, device, numbers=numbers, sensors=False)
+            model = walker.physics()[0]
+            at = model.joint("ankle_angle_r").dofadr[0]
+            walker.controllers = {side: lambda *_: 10.0 for side in SIDES}
+            log, _ = walker.walk()
+            late[name] = model.dof_armature[at], model.dof_frictionloss[at], column(log, "r_torque")
+        (rotor, friction, torque), (none, still, at_once) = late["with"], late["without"]
+        self.assertAlmostEqual(rotor - none, 1232.6e-7 * 64)
+        self.assertAlmostEqual(friction, 0.75 + 0.088 * torque[-1])
+        self.assertEqual(still, 0.75)
+        # Both are 4 ms late, and the real one needs some ms more.
+        self.assertEqual(abs(torque[:2]).max() + abs(at_once[:2]).max(), 0)
+        self.assertEqual(at_once[2], 10)
+        self.assertLess(torque[2], 5)
+        self.assertAlmostEqual(torque[-1], 10, delta=0.1)
+
+
 class Reactive(unittest.TestCase):
     def test_knows_the_torque_of_the_muscles(self):
         # The motors stay off, so the calf has to hold everything. Nothing of the controller was fitted to this walker's torque.
         numbers = np.loadtxt(WALKERS / "used_off.txt")
-        walker = Walker(10, Device(), numbers=numbers)
+        walker = Walker(10, BEFORE, numbers=numbers)
         put_on(walker, fitting(np.loadtxt(WALKERS / "level.txt"), Device()), "reactive", 0.15)
         found, sure = {side: [] for side in SIDES}, []
 
