@@ -329,14 +329,20 @@ pub const COOLING: Cooling = Cooling {
     air: [30.0, 10.0],
 };
 
-/// What the `CubeMars` AK80-8 can do: 25 N·m at most, and 10 N·m forever. The 20 s to warm up are a guess, and so is the rate. How fast it may be on a
-/// person is not known yet.
+/// What the `CubeMars` AK80-8 can do: 25 N·m at most. Forever, it can only do 10 N·m, but that is what [`COOLING`] is for, which knows how warm it is. The average here is
+/// only the second line behind that. 92 kg on stairs need 15.3 N·m (root mean square), and below 17 it would cut off their peaks. The 20 s are a guess, and so is the rate.
+/// How fast it may be on a person is not known yet.
 pub const LIMITS: Limits = Limits {
     strongest: 25.0,
-    average: 10.0,
+    average: 18.0,
     seconds: 20.0,
     rate: 1500.0,
 };
+/// How hard the push gets on level ground, in N·m for each kg of the person. Above 83 kg, the motor cannot do that, and it stays at 25 N·m.
+pub const PUSH: f32 = 0.3;
+/// The share of the push that it takes over for that. People who walk make up to about 1.16 N·m per kg with their own ankle, by what the controller itself measures on all
+/// grounds of `python/course`.
+pub const SHARE: f32 = PUSH / 1.16;
 /// It pushes at least so hard while the foot carries, in N·m. That is twice the friction of the motor.
 pub const SNUG: f32 = 1.5;
 /// The angle of the ankle at which the toes do not hang, in rad from a right angle on: 10°.
@@ -378,7 +384,7 @@ pub struct Wearer {
     pub drop_foot: bool,
 }
 
-/// The controller of one leg. `share` is how much of the push it takes over, from 0 to 0.5. 0.15 is what was tested.
+/// The controller of one leg. `share` is how much of the push it takes over, from 0 to 0.5. [`SHARE`] is what was tested.
 #[must_use]
 pub fn controller(side: Side, wearer: &Wearer, share: f32) -> Seeing {
     let [heel, ball, height] = wearer.sole;

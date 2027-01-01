@@ -90,18 +90,28 @@ It has more sensors than the controller needs, to find out what matters. The con
 | How fast a new torque comes | 10 ms from 10 to 90 % | The sister with another driver ([Zhao and others 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11548846/)) |
 | Heat | winding 17 s, housing 17 minutes | A motor of the same kind, from the code of the [Open Source Leg](https://github.com/neurobionics/opensourceleg) |
 
-How warm it gets after 3 hours without a break and **without** the rule below, with 15 % of the push and the lift (walks of `python/course`). The Open Source Leg stops at 110 °C in the winding and 80 °C
-at the housing.
+### How hard it pushes
 
-| Ground | Person | Torque (root mean square) | Winding, housing at 25 °C | At 40 °C |
-| --- | --- | --- | --- | --- |
-| Level | 62 kg, 1.63 m | 4.5 N·m | 37, 33 °C | 53, 48 °C |
-| Stairs up | 62 kg, drop foot | 6.3 N·m | 49, 41 °C | 66, 57 °C |
-| Level | 78 kg, 1.75 m | 5.9 N·m | 46, 39 °C | 63, 55 °C |
-| Stairs up | 78 kg | 7.7 N·m | 64, 51 °C | 82, 67 °C |
-| Level | 92 kg, 1.86 m, drop foot | 7.6 N·m | 64, 51 °C | 81, 67 °C |
-| Stairs up | 92 kg, drop foot | 9.8 N·m | 98, 73 °C | **118, 91 °C** |
-| What `LIMITS` allow at most | | 10 N·m | 99, 73 °C | **119, 91 °C** |
+`PUSH` is 0.3 N·m per kg on level ground. That is 26 % of what people make with their own ankle (`SHARE`), which was up to about 1.16 N·m per kg in `python/course`. Until December 2026, it was 15 %, or 0.17 N·m per kg.
+
+- **Above 83 kg, the motor is too weak for it** and stays at 25 N·m. For 92 kg, that is 0.27 N·m per kg.
+- **Only light people get it for hours,** see the next table.
+- **It may be too much with drop foot.** With muscles, 21 of 48 such walks ended in a fall, and with 0.2 N·m per kg none of 48, see [`sim`](../../sim/README.md#a-stronger-push). Give `controller` a smaller share for them
+  until that is solved.
+
+What 3 hours without a break do to the motor, with the torques of `python/course`. "Alone" is without the rule [below](#it-pushes-less-before-it-gets-too-hot), and "left" is how much of the push is left in the last half hour with it.
+
+| Person, ground | Torque (root mean square) | 25 °C: alone, with the rule, left | 40 °C: alone, with the rule, left |
+| --- | --- | --- | --- |
+| 62 kg (1.63 m), level | 7.6 N·m | 67, 67 °C, all | 85, 85 °C, all |
+| 62 kg, drop foot, stairs up | 10.4 N·m | 116, 105 °C, 95 % | 137, 106 °C, 87 % |
+| 78 kg (1.75 m), level | 9.9 N·m | 111, 96 °C, 94 % | 131, 97 °C, 85 % |
+| 78 kg, drop foot, stairs up | 13.4 N·m | burns, 104 °C, 73 % | burns, 105 °C, 66 % |
+| 92 kg (1.86 m), level | 11.4 N·m | 163, 96 °C, 81 % | 186, 98 °C, 73 % |
+| 92 kg, stairs up | 14.6 N·m | burns, 94 °C, 64 % | burns, 94 °C, 57 % |
+| 92 kg, drop foot, stairs up | 15.3 N·m | burns, 103 °C, 63 % | burns, 104 °C, 58 % |
+
+These are temperatures of the winding. With the rule, the housing stayed at or below 82 °C, and at 84 °C in air of 45 °C. "Burns" is above 250 °C: hot copper resists more, so it makes more heat, and that never ends.
 
 - **The housing gets too hot to touch.** It needs a cover with air under it, and some distance to the leg. A tight cover makes the motor warmer.
 - **Measure on a bench:** hold 5 N·m for an hour and write down the temperature of the winding (from its sensor or its resistance) and of the housing. That gives all four numbers of `Heat`. The
@@ -117,15 +127,8 @@ changes as long as the motor is cool.
 - **Keep the limit of the ODrive as a second one,** such as from 120 to 130 °C. It cuts the current of push and lift alike, so it should never be the first. It reads the same thermistor, so it does not help if that has come off.
 - **Show `smooth().shares()` to the person.** If the first number falls below 1, it is time for a break.
 
-92 kg, drop foot, 3 hours of stairs up without a break, with the recorded torques:
-
-| Air | Without it: winding, housing | With it | Least push |
-| --- | --- | --- | --- |
-| 25 °C | 101, 73 °C | 101, 73 °C | all of it |
-| 40 °C | 121, 91 °C | 106, 82 °C | 86 %, and below 95 % after 26 minutes |
-| 45 °C | 127, 97 °C | 106, 84 °C | 83 %, and below 95 % after 19 minutes |
-
-For 78 kg, healthy, and for 62 kg with drop foot, it never had to do anything on the same stairs, even at 45 °C.
+- **Without this rule, 0.3 N·m per kg would destroy the motor,** see the table [above](#how-hard-it-pushes). `LIMITS` are only a second line behind it, and do not save the motor on their own. Before, they held the average at
+  10 N·m, but that would cut off the peaks of the stronger push.
 
 ### The force and torque sensor
 

@@ -19,7 +19,7 @@ from scipy.signal import butter, lfilter
 
 from checks.online import Recorder, dither
 from course.drop import WEAK
-from course.exos import SHARE, SNUG, lift_for, smooth
+from course.exos import PUSH, SNUG, lift_for, smooth
 from course.people import PEOPLE, TESTED
 from course.person import SIDES, Exo
 from course.terrain import COURSES
@@ -47,7 +47,7 @@ def hidden_walk(number, known, course="level", weak=False):
     ground = lambda: COURSES[course](np.random.default_rng(6000 + number))
     believed = Run(ground(), body, seed=number)
     run = Run(ground(), changed, exo, seed=number)
-    settings = [believed.weight, 0.53 * body.height, SHARE, SNUG]
+    settings = [believed.weight, 0.53 * body.height, PUSH, SNUG]
     hinges = {side: known[person][side][0] for side in SIDES}
     run.controllers, devices = smooth(settings, [body.heel, body.ball, body.ankle], hinges, run.distances, lift=lift_for(believed))
     recorder = Recorder(run, devices, "r", known[person]["r"][0], dither(SIZE, number))

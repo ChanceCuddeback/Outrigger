@@ -11,7 +11,10 @@ from course.walk import DT, PARTS, STAND, Run, column
 # that of the ankle. How fast it may be on a person is not known yet.
 LIMITS = [25.0, 10.0, 20.0, 1500.0]
 CUTOFF = 40.0  # Hz, as in the reactive controller
-SHARE = 0.15
+# The temperature estimate in `Smooth` takes care of the heat (see `cool`), so its average is only a second line.
+COOLED = [25.0, 18.0, 20.0, 1500.0]
+SHARE = 0.15  # of the push, for the older controllers and those without a lidar
+PUSH = 0.3 / 1.16  # the same with the lidar: 0.3 N·m per kg, where people make up to about 1.16 with their own ankle
 SNUG = 1.5  # N·m, twice the friction of the motor
 
 
@@ -124,7 +127,7 @@ def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=No
     `places` says where the IMUs of each side are from the axis of the ankle, to check the encoder with them, see `places_on_device`.
     `square` is what the encoder reads with a right angle at the ankle. With `None`, the pose at 1.6 s counts as that.
     """
-    devices = {side: Smooth(hinges[side], settings, foot, LIMITS, lift, clearance, need, look, sight, places and places[side]) for side in SIDES}
+    devices = {side: Smooth(hinges[side], settings, foot, COOLED, lift, clearance, need, look, sight, places and places[side]) for side in SIDES}
 
     def controller(side):
         device, other, count = devices[side], devices[SIDES[1 - SIDES.index(side)]], [0]

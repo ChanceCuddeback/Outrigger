@@ -189,7 +189,7 @@ walkers that learned to walk with it.
 
 **Since December 31, 2026, the motor has a rotor.** Before, it was a perfect one with friction. With the rotor, which makes the foot about 60 % harder to turn, most of the old walkers fell within
 a second, even with the motor off. `level`, `slow` and `up` have learned anew since, and so
-have `used_lidar`, `used_lidar_2` and `used_drop_lidar` with the lidar controller. The walkers of the older controllers have not, and keep the old device, which is `BEFORE` in `bench/walker.py`. All tables here with an earlier date are
+have `used_lidar`, `used_lidar_2` and `used_drop_lidar` with the lidar controller and 0.17 N·m per kg, and `used_strong`, `used_strong_2` and `used_drop_strong` with 0.3. The walkers of the older controllers have not, and keep the old device, which is `BEFORE` in `bench/walker.py`. All tables here with an earlier date are
 from before.
 
 ### What came out so far
@@ -869,3 +869,24 @@ Nothing changes as long as the motor is cool: all walks of `course` have the sam
 | [With muscles](../sim/README.md#when-the-motor-is-hot): drop foot, healthy | 1, 0 of 48 | 9, 0 of 48 |
 
 The push is 5 to 10 % smaller then, and for healthy people 12 %. The people of `course` follow a planned walk, so they cannot show how much somebody relies on the push. Those with muscles can.
+
+### A stronger push
+
+January 1, 2027. With the lidar, the push is now 0.3 N·m per kg on level ground (`PUSH`), and it was 0.17. Setups without a lidar keep the old one (`SHARE`), because people with drop foot fell on stairs with more. "At its limits" is a motor
+that begins at 105 and 80 °C, in air of 40 °C.
+
+| Falls | 0.17 N·m per kg | 0.3, cool | 0.3, at its limits |
+| --- | --- | --- | --- |
+| `course`: drop foot, errors by chance, all grounds | 0 of 42 | 0 of 42 | 0 of 42 |
+| `course`: healthy, the same | 0 of 42 | 0 of 42 | 0 of 42 |
+| `course`: drop foot, stairs up, errors by chance | 0 of 48 | 0 of 48 | 0 of 48 |
+| `course`: drop foot, stairs up, errors at their limits | 0 of 12 | 0 of 12 | 0 of 12 |
+| MyoAssist: healthy, learned with this push | 0 of 24 | 1 of 24 | 14 of 24 |
+| MyoAssist: weak shin, learned with this push | 3 of 12 | 10 of 12 | 5 of 12 |
+| [With muscles](../sim/README.md#a-stronger-push): drop foot | 1 of 48 | 21 of 48 | 14 of 48 |
+| With muscles: healthy | 0 of 48 | 0 of 48 | 0 of 48 |
+
+- **With drop foot, the stronger push makes people fall** in both simulations where they have to keep their balance. In `course`, they follow a planned walk and cannot show that.
+- 12 of the 14 healthy falls with a hot motor are one walker, `used_strong_2`. It falls after 1.5 s each time, as soon as the push is weaker than what it learned with.
+- **What reaches the motor** looks as much like the push of the ankle as before (similarity 0.89 to 0.95). Of its size, 75 to 86 % arrive, and it was 78 to 90 %.
+- **What the heat does to it** is in [`crates/ankle`](../crates/ankle/README.md#how-hard-it-pushes).

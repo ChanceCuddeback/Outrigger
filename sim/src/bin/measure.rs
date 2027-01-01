@@ -1,6 +1,6 @@
 //! How well the sensor between actuator and bar and the IMU on the cuff measure what the device does to the leg.
 //!
-//! `cargo run --release --bin measure -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.15 --after 5 --ramp 5 --seconds 40`
+//! `cargo run --release --bin measure -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.26 --after 5 --ramp 5 --seconds 40`
 //!
 //! It takes the options of `walk`, and `--walks N` for how many walks with other errors. Height and friction are those of all walks together, where the errors
 //! of the sensors cancel out. With `--walks 1`, they are those of one device. The first 12 s are not graded: that walk shows how the cuff sits.

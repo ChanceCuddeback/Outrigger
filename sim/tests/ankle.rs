@@ -221,7 +221,7 @@ fn drop_foot_weakens_one_shin_and_nothing_else() {
 #[test]
 fn it_begins_with_the_right_angle_that_the_encoder_has() {
     let walker = walker(&settings());
-    let device = device(&walker, 0.15);
+    let device = device(&walker, f64::from(outrigger_ankle::SHARE));
     let standing = walker.standing().unwrap();
     for side in Side::BOTH {
         let [foot, shank] = device.device(side).smooth().tilts().unwrap();
@@ -234,7 +234,7 @@ fn it_begins_with_the_right_angle_that_the_encoder_has() {
 #[test]
 fn each_leg_hears_of_the_step_that_the_other_one_sees() {
     let walker = walker(&settings());
-    let mut device = device(&walker, 0.15);
+    let mut device = device(&walker, f64::from(outrigger_ankle::SHARE));
     let standing = walker.standing().unwrap();
     // Only the lidar on the left sees a step of 15 cm, 50 cm ahead.
     let picture: Vec<[f32; 2]> = (0..40)
@@ -262,7 +262,7 @@ fn each_leg_hears_of_the_step_that_the_other_one_sees() {
 /// Walks with motors that are this warm, and gives the smallest share of the push and of the lift that they could afford, and the largest torque.
 fn warm(warm: Option<[f64; 3]>) -> ([f32; 2], f64) {
     let mut walker = walker(&Settings { warm, ..settings() });
-    let mut device = device(&walker, 0.15);
+    let mut device = device(&walker, f64::from(outrigger_ankle::SHARE));
     let (mut least, mut most) = ([1.0_f32; 2], 0.0_f64);
     for step in 0..1500 {
         let moment = walker.step(&mut device).unwrap();

@@ -3,8 +3,9 @@
 use outrigger::{
     limits::Guard,
     motor::{Build, Heat, Motor},
+    warmth::Warmth,
 };
-use outrigger_ankle::{LIMITS, MOTOR};
+use outrigger_ankle::{COOLING, LIMITS, MOTOR};
 use trimline::skeg::{Controller, Elapsed};
 
 const DT: f64 = 0.002;
@@ -210,14 +211,19 @@ fn makes_no_sense_of_numbers_that_are_none() {
 }
 
 #[test]
-fn the_guard_keeps_the_winding_from_burning() {
-    // A controller that wants everything, all the time. 2 hours are enough to get as warm as it can.
+fn the_winding_does_not_burn_even_if_a_controller_wants_everything() {
+    // All that the motor has, all the time. 2 hours are enough to get as warm as it can.
     let (mut guard, mut motor) = (Guard::new(LIMITS), Motor::new(MOTOR, 25.0));
-    let mut hottest = 0.0_f64;
-    for _ in 0..(7200.0 / DT) as usize {
-        let torque = guard
-            .step(&Some(25.0), Elapsed::seconds(DT as f32))
-            .unwrap();
+    let mut board = Warmth::new(COOLING);
+    let (mut hottest, step) = (0.0_f64, DT as f32);
+    for i in 0..(7200.0 / DT) as usize {
+        if i % 500 == 0 {
+            board.feel(motor.winding() as f32);
+        }
+        let [push, _] = board.shares([25.0, 0.0], 0.0, step);
+        let wanted = Some(25.0 * push);
+        let torque = guard.step(&wanted, Elapsed::seconds(step)).unwrap();
+        board.spend(torque, step);
         let current = MOTOR.current_for(f64::from(torque)).unwrap();
         hottest = hottest.max(motor.step(current, 0.0, tick()).unwrap().winding);
     }
@@ -225,5 +231,6 @@ fn the_guard_keeps_the_winding_from_burning() {
         "{hottest} °C in the winding, {} °C outside",
         motor.housing()
     );
-    assert!(hottest < 120.0, "{hottest} °C");
+    // The housing is what holds it back here. Without the estimate, the guard alone would let it burn.
+    assert!(hottest < 110.0 && motor.housing() < 80.0, "{hottest} °C");
 }
