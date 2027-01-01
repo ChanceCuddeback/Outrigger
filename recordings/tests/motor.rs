@@ -138,6 +138,9 @@ fn it_asks_for_the_current_that_gives_the_torque() {
     for torque in [1e3, -1e3] {
         assert!((MOTOR.current_for(torque) - MOTOR.most.copysign(torque)).abs() < 1e-9);
     }
+    // More than it can: its largest current, in the right direction.
+    assert_eq!(MOTOR.current_for(1000.0), MOTOR.most);
+    assert_eq!(MOTOR.current_for(-28.0), -MOTOR.most);
 }
 
 #[test]
@@ -170,6 +173,11 @@ fn the_battery_limits_how_fast_it_can_push() {
     // It cannot push beyond that speed, but it can brake.
     assert!(push(1.05 * fastest) < 0.0);
     assert!((push(-1.05 * fastest) - 10.0).abs() < 1e-6);
+    // The other way round, it is the same.
+    let pull = held(Motor::new(MOTOR, 25.0), -10.0, -1.05 * fastest, 0.1)
+        .step(-10.0, -1.05 * fastest, tick())
+        .unwrap();
+    assert!((pull.current + push(1.05 * fastest)).abs() < 1e-9);
 }
 
 #[test]
@@ -181,6 +189,7 @@ fn makes_no_sense_of_numbers_that_are_none() {
         (1.0, f64::INFINITY, DT),
         (1.0, 0.0, f64::NAN),
         (1.0, 0.0, -DT),
+        (1.0, 0.0, 1.5),
     ] {
         assert!(
             motor
