@@ -45,7 +45,7 @@ Or use the feature `download`, which takes a build of the people who make the bi
 | `flesh -- walkers/sturdy.txt --like sturdy --strap snug --exo pjmc:0.26 --after 20` | Says what the flesh under the cuff does to the help |
 | `tendon -- senses walkers/level.txt` | Says what tendons that stretch do to the reflexes |
 | `ankle -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.26 --after 20 --ramp 10 --seconds 60 --walks 6` | Runs the ankle device with its lidar, and says how well it knows the gap and how much it helps. `--drop 0.1` makes the right shin weak after 5 s |
-| `measure -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.26 --after 5 --ramp 5 --seconds 40` | Says how well the sensor between actuator and bar and the IMU on the cuff measure what the leg gets |
+| `measure -- walkers/sturdy.txt --like sturdy --strap snug --exo lidar:0.26 --after 5 --ramp 5 --seconds 40` | Says how well the sensor between actuator and bar measures what the leg gets |
 | `adapt -- walkers/tutorial.txt --device tutorial --exo reactive:0.15 --after 20 --ramp 40 --learn 10 --seconds 120` | Compares getting used to a motor with not doing so |
 
 Each one prints its options if it gets a wrong one.
@@ -278,10 +278,13 @@ with the cuff at 27 to 36 cm:
 MuJoCo works out accelerations before it damps the joints. Until December 31, 2026, the IMUs and the sensor at the joint used those, and were off by 0.1 to 0.16 m/s after each swing. Now
 [`World::peek`](src/world.rs) takes how the speeds really changed in the last step. The tables above that name no newer date are from before. Nobody walks differently without a device.
 
-### The sensor at the joint and the IMU on the cuff
+### The sensor at the joint
 
 On December 31, 2026, with the corrected accelerations, see [above](#how-the-imus-feel), and the [real motor](#the-motor). The program `measure`, `sturdy`, 6 walks of 40 s for each line, graded from 12 s on. The sensor is an SRI M3535E between actuator and bar. The board believes that the cuff is at 30 cm.
 Errors are the middle one, and what 95 of 100 are below.
+
+Since January 1, 2027, the sensor has other random errors than before, because the IMU on the fabric of the cuff is gone and took its random numbers from the same source. The numbers
+here are from before. They change in the last digit: a snug cuff now gives 0.07 and 2.3 N·m where the table says 0.08 and 2.3.
 
 **The sensor is about twelve times better than the current of the motor, except around jolts.** After calibration on the device, each axis is off by up to 0.5 % here, leaks into the others by up to
 0.5 % of the range, and its zero is off by up to 0.3 %. These are guesses. With the 1 and 3 % from the catalog, the middle error is 0.10 N·m.
@@ -310,15 +313,16 @@ What a single device finds, with 8 different sets of errors at each height (stil
   known well here. Making up for the friction does more, and nothing can start to swing.
 - **Strain gauges at 7 and 15 cm on the bar** were tried first. The middle error was 0.15 N·m, because two of them have to be compared.
 
-**The IMU on the fabric tells a loose cuff from a snug one, and not a snug one from a tight one.**
+**There is no IMU on the fabric of the cuff any more.** It was in here until January 1, 2027. It told a loose cuff from a snug one, and not a snug one from a tight one. These are
+its last numbers:
 
 | How far the leg moves in the cuff in each second | Loose | Snug | Tight |
 | --- | --- | --- | --- |
 | In truth | 6.3° | 2.9° | 3.2° |
 | By the two gyroscopes | 4.7° | 2.2° | 2.4° |
 
-It shows a quarter less than there is, because the fabric turns with the bar by a fifth here. That share is a guess. If it were
-half, a loose cuff would show 3.0°, hardly more than a snug one whose fabric only follows the leg (2.7°). So compare a cuff with itself, as when somebody tightens it.
+It showed a quarter less than there is, because the fabric turned with the bar by a fifth. That share was a guess. With a half, a loose cuff would have shown 3.0°, hardly more than a
+snug one whose fabric only follows the leg (2.7°). `measure` no longer prints this, and nothing here feeds [`bar::Give`](../crates/outrigger/src/bar.rs) now.
 
 ### Ramps, steps and stairs
 

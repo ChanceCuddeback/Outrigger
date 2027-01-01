@@ -23,8 +23,8 @@
 //!
 //! # The cuff
 //!
-//! **The cuff may slide on the bar, for people of any size.** All sensors that the controller needs sit below it, on the part that stays, so nothing here
-//! changes with it. Only an IMU on its fabric moves along, to show how far the leg moves in it. The
+//! **The cuff may slide on the bar, for people of any size.** All sensors sit below it, on the part that stays, so nothing here
+//! changes with it. No sensor is on the cuff itself. The
 //! controller does not need to know where it is. Somebody of 1.50 m has about 37 cm from the ankle to the knee. So the lowest place of the cuff has to be
 //! above the lidar at 22 cm, and still well below that knee. A higher cuff presses less on the leg for the same torque.
 //!
@@ -67,8 +67,6 @@ pub enum Part {
     Bar,
     /// Under the foot.
     Plate,
-    /// Strapped to the leg. It slides on the bar, and gives.
-    Cuff,
 }
 
 /// Where a sensor sits, and how it is turned.
@@ -172,13 +170,6 @@ pub const CLEAR: [f32; 2] = [0.35, 1.0];
 
 /// Where the middle of the cuff is above the axis for somebody of 1.63 to 1.75 m, in m. It slides.
 pub const CUFF: f32 = 0.30;
-/// The IMU on the fabric of the cuff, at the front of the shin, where the skin is thin. Against the one on the bar, it shows how far the leg moves in the cuff.
-/// Nobody knows how it sits after the cuff was put on, so a short walk has to show it (`FindHinge`).
-pub const CUFF_IMU: Mount = Mount {
-    part: Part::Cuff,
-    place: [0.05, -OUTSIDE, CUFF],
-    turn: [0.0; 3],
-};
 /// How heavy the cuff with its slider is, in kg. A guess.
 pub const CUFF_KG: f32 = 0.25;
 /// The bar with the adapter, the IMU and the lidar. A guess, so weigh it.

@@ -20,7 +20,6 @@ In mm from the origin. *Outward* is away from the other leg, so the left device 
 | What | On | Forward | Outward | Up | How it is turned |
 | --- | --- | --- | --- | --- | --- |
 | Cuff | slides on the bar | | | above the lidar, 300 for 1.63 to 1.75 m | |
-| IMU on the cuff | fabric, front of the shin | 50 | -82 | as high as the cuff | Any. A short walk shows it |
 | Middle of the ankle | | 0 | -82 | 0 | |
 | Force and torque sensor | between actuator and bar | 0 | -27 | 0 | Its middle axis is y |
 | Lower side of the plate | plate | | | -80 | |
@@ -32,7 +31,7 @@ Both IMUs have the same attitude, so they read the same while the ankle is at a 
 
 The lidar does not use the inner 35 % of its view, because the foot and the actuator may be in it.
 
-**The cuff slides, and only the IMU on its fabric moves with it.** The controller does not need that IMU, and does not need to know how high the cuff is.
+**The cuff slides, and no sensor moves with it.** The controller does not need to know how high the cuff is.
 
 ## Why the lidar is there
 
@@ -69,14 +68,17 @@ It has more sensors than the controller needs, to find out what matters. The con
 | Torque at the ankle, force on the leg | Force and torque sensor ([`bar::Bar`](../outrigger/src/bar.rs)) | joint |
 | How high the cuff sits | The same: torque divided by force | joint |
 | Sideways load and twist, from a cuff that sits crooked | The other four axes of that sensor. Only to look at | joint |
-| How far the leg moves in the cuff | IMU on the fabric against the one on the bar ([`bar::Give`](../outrigger/src/bar.rs)) | cuff, bar |
 | What the motor makes, and how warm it is | Current and temperature, from the motor's driver | motor |
 | Friction and inertia of the motor | Torque of the sensor against the current | joint, motor |
 | Angle of the ankle, how foot and shank move | Encoder, IMUs | axis, plate, bar |
 | Whether the encoder or an IMU has slipped, from 6° on | Both IMUs, by the push at the joint ([`joint`](../outrigger/src/joint.rs)) | plate, bar |
 | Floor below and ahead | Lidar | bar |
 
-**What it still does not measure:** how hard the cuff presses on the skin, how much weight is on the foot, and what the muscles do.
+**What it still does not measure:** how hard the cuff presses on the skin, how far the leg moves in the cuff while somebody walks, how much weight is on the foot, and what the
+muscles do.
+
+**There is no IMU on the cuff.** One on its fabric was tried in the simulation until January 1, 2027. It told a loose cuff from a snug one, but not a snug one from a tight one, and no
+controller needs it. [`fit`](../outrigger/src/fit.rs) still finds the slack while the person sits. [`bar::Give`](../outrigger/src/bar.rs) is still there for a device that has such an IMU.
 
 ### The motor
 
@@ -115,7 +117,7 @@ These are temperatures of the winding. With the rule, the housing stayed at or b
 
 - **The housing gets too hot to touch.** It needs a cover with air under it, and some distance to the leg. A tight cover makes the motor warmer.
 - **Measure on a bench:** hold 5 N·m for an hour and write down the temperature of the winding (from its sensor or its resistance) and of the housing. That gives all four numbers of `Heat`. The
-  sensor at the joint gives the rest, see [`measure`](../../sim/README.md#the-sensor-at-the-joint-and-the-imu-on-the-cuff).
+  sensor at the joint gives the rest, see [`measure`](../../sim/README.md#the-sensor-at-the-joint).
 
 ### It pushes less before it gets too hot
 
@@ -153,12 +155,7 @@ weighs 110 g with a diameter of 58 mm. The output flange faces the leg. The body
   because the bar has no weight there, but nobody has measured it.
 - **Not known yet:** price, power, how long it takes to get one, and whether it is 7.5 or 9.5 mm thick (its catalogs disagree). The bolts of actuator and sensor need an adapter.
 
-### The IMU on the cuff
-
-- Sew it to the fabric at the front of the shin, where the skin is thin. The fabric follows both the leg and the bar, so it shows less movement than there is.
-- It needs a cable that is long enough for the cuff to slide.
-
-How well both work in the simulation is in [`sim`](../../sim/README.md#the-sensor-at-the-joint-and-the-imu-on-the-cuff).
+How well it works in the simulation is in [`sim`](../../sim/README.md#the-sensor-at-the-joint).
 
 ## What this cannot tell
 
