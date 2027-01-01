@@ -600,6 +600,8 @@ impl Seeing {
     pub fn new(wearer: &Wearer, share: f64, drop_foot: PerSide<bool>) -> Result<Self, Error> {
         let [heel, ball, _, height] = SOLE;
         let [kg, ahead, above, turns] = wearer.foot.map(|number| number as f32);
+        // Whoever turns the foot turns the rotor, too.
+        let turns = turns + outrigger_ankle::MOTOR.inertia() as f32;
         let worn = |side: Side| outrigger_ankle::Wearer {
             kg: wearer.kg as f32,
             leg: wearer.leg as f32,

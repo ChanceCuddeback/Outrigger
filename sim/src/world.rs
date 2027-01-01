@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use mujoco_rs::prelude::{MjData, MjModel, MjtJoint, MjtObjBase, MjtWarning};
+use mujoco_rs::prelude::{MjData, MjModel, MjtConstraint, MjtJoint, MjtObjBase, MjtWarning};
 
 /// Why something cannot be simulated.
 #[derive(Debug, thiserror::Error)]
@@ -147,6 +147,8 @@ pub struct World {
     fresh: bool,
     /// The speeds of all joints before and after the last step.
     stepped: Option<[Vec<f64>; 2]>,
+    /// Stands in while the friction of a joint changes. Nothing else ever reads it.
+    spare: Option<Box<MjModel>>,
 }
 
 impl std::fmt::Debug for World {
@@ -167,6 +169,7 @@ impl From<Blueprint> for World {
             data,
             fresh: false,
             stepped: None,
+            spare: None,
         }
     }
 }
@@ -240,6 +243,35 @@ impl World {
     /// How heavy everything is together, in kg.
     pub fn mass(&self) -> f64 {
         self.data.model().body_mass().iter().sum()
+    }
+
+    /// How hard a joint holds against any motion from the next step on, in N or N·m. What does not fit, such as NaN or less than 0, changes nothing.
+    ///
+    /// The joint needs some friction from the start on for that. If it had none, this only works from the step after the next one on.
+    pub fn hold(&mut self, joint: Joint, friction: f64) {
+        let now = self.data.model().dof_frictionloss()[joint.speed];
+        if !(friction.is_finite() && friction >= 0.0) || friction.to_bits() == now.to_bits() {
+            return;
+        }
+        let spare = match self.spare.take() {
+            Some(spare) => spare,
+            None => self.data.model_clone(),
+        };
+        let mut model = self.data.swap_model(spare);
+        model.dof_frictionloss_mut()[joint.speed] = friction;
+        self.spare = Some(self.data.swap_model(model));
+        // MuJoCo has copied it already for the step that comes now.
+        let find = |kinds: &[MjtConstraint], ids: &[i32]| {
+            kinds.iter().zip(ids).position(|(kind, id)| {
+                *kind == MjtConstraint::mjCNSTR_FRICTION_DOF && *id as usize == joint.speed
+            })
+        };
+        if let Some(row) = find(self.data.efc_type(), self.data.efc_id()) {
+            self.data.efc_frictionloss_mut()[row] = friction;
+        }
+        if let Some(row) = find(self.data.iefc_type(), self.data.iefc_id()) {
+            self.data.iefc_frictionloss_mut()[row] = friction;
+        }
     }
 
     /// Lets one step of time pass.

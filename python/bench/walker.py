@@ -12,6 +12,7 @@ import sys
 
 import mujoco
 import numpy as np
+from outrigger_python import Motor
 
 HOME = pathlib.Path(os.environ.get("MYOASSIST", "../myoassist")).resolve()
 sys.path.insert(0, str(HOME))
@@ -30,19 +31,29 @@ SIDES = "rl"
 
 @dataclasses.dataclass
 class Device:
-    """What the exoskeleton adds to a leg. The numbers are for one side."""
+    """What the exoskeleton adds to a leg. The numbers are for one side.
+
+    The motor is the one of `outrigger::motor`: it needs some ms for a new torque, and gets weaker when it is warm. Without a rotor it is a perfect one
+    that does at once what it was told to, and only has the friction without a load. That is how it was until December 2026.
+    """
 
     motor: float = 0.75  # kg on the shank, at the ankle: motor, its board and a bracket. A guess
     cuff: float = 0.25  # kg on the shank. A guess
     foot: float = 0.5  # kg on the foot. A guess
     strongest: float = 25.0  # N·m, the peak of the CubeMars AK80-8
-    drag: float = 0.75  # N·m of friction in motor and gears if nothing makes up for it. From its datasheet
+    drag: float = 0.75  # N·m of friction in motor and gears without a load. From its datasheet
+    rubs: float = 0.088  # more friction for each N·m that the motor makes. From its sister, see `outrigger_ankle::MOTOR`
+    rotor: float = Motor().inertia  # kg·m² as felt at the ankle. From its datasheet
     delay: float = 0.004  # s from a reading until the motor pushes. A guess
     left: float = 1.0  # what the left leg's device has of the right one's weight and friction. 0 is a device for one leg
 
 
 # What MyoAssist's tutorial has on both legs. Its muscles are tuned for that, and fall over with other weights.
-TUTORIAL = Device(motor=0.325, cuff=0.09, foot=0.75, drag=0.0)
+TUTORIAL = Device(motor=0.325, cuff=0.09, foot=0.75, drag=0.0, rubs=0.0, rotor=0.0)
+
+# Ours as it was until December 30, 2026: a perfect motor without a rotor. These walkers of `bench/walkers` learned with it, and fall over with the other one:
+# all `used_...`, but for `used_smooth`, `used_smooth_2` and `used_drop_lifting`.
+BEFORE = Device(rotor=0.0, rubs=0.0)
 
 
 def between(one, other, share):
@@ -189,6 +200,7 @@ class Walker(myoLeg_reflex):
                 share = max(mass * carries, 1e-3) / model.body_mass[body]
                 model.body_mass[body] *= share
                 model.body_inertia[body] *= share
+            model.dof_armature[model.joint(f"ankle_angle_{side}").dofadr[0]] += device.rotor * carries
         mujoco.mj_setConst(model, mujoco.MjData(model))
         self.shin, self.weak_from = shin, weak_from
         self.strength = {name: model.actuator(f"{name}_r").gainprm[2] for name in SHIN}
@@ -321,6 +333,15 @@ class Walker(myoLeg_reflex):
                 torque = min(max(torque, -self.device.strongest), self.device.strongest)
                 motor = self.torque_dict[f"Exo_{side.upper()}"][0]
                 ankle = data.joint(f"ankle_angle_{side}")
+                if self.motors[side]:
+                    # The torque pushes the toes down, and the angle grows when they go up.
+                    torque, hold = self.motors[side].step(torque, -ankle.qvel[0], seconds)
+                    at = model.joint(f"ankle_angle_{side}").dofadr[0]
+                    model.dof_frictionloss[at] = hold
+                    # MuJoCo has copied it twice already for the step that comes now.
+                    kind = mujoco.mjtConstraint.mjCNSTR_FRICTION_DOF
+                    data.efc_frictionloss[(data.efc_type == kind) & (data.efc_id == at)] = hold
+                    data.iefc_frictionloss[(data.iefc_type == kind) & (data.iefc_id == at)] = hold
                 # What the muscles did in the last step. Toes up is positive, for both.
                 own = data.qfrc_actuator[model.joint(f"ankle_angle_{side}").dofadr[0]] - data.actuator_force[motor] * self.lever[motor]
                 # The motor of the model pushes the toes down with 100 N·m at -1.
@@ -338,6 +359,11 @@ class Walker(myoLeg_reflex):
         self.reset(self.numbers)
         self.log.clear()
         self.waiting = {side: [] for side in SIDES}
+        device = self.device
+        self.motors = {
+            side: Motor(sticks=device.drag * carries, rubs=device.rubs * carries) if device.rotor else None
+            for side, carries in (("r", 1.0), ("l", device.left))
+        }
         self.speeds = None
         self.seen = {side: None for side in SIDES}
         self.effort.clear()

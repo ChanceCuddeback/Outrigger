@@ -29,6 +29,7 @@ RANGES = {
     "noise": (0.5, 1.0, 3.0),  # of the IMUs, and how many readings of the distance sensor are missing
     "late": (0.01, 0.01, 0.03),  # s that the distance sensor is late
     "moved": (-0.012, 0.0, 0.012),  # m that the distance sensor has moved after the person stood
+    "strength": (0.85, 1.0, 1.1),  # how much torque the motor makes for the same current, compared to its datasheet
 }
 
 
@@ -84,7 +85,7 @@ def put_on(draw, known, lifts=True, share=SHARE, returns=0.15, clearance=None, n
         distance_delay=round(value("late") / usual.distance_every) * usual.distance_every,
     )
     body = dataclasses.replace(PEOPLE[draw.person], shin=WEAK) if draw.weak else PEOPLE[draw.person]
-    exo = Exo(delay=value("delay"), stiffness=value("cuff"), slack=value("slack"), drag=value("drag"))
+    exo = Exo(delay=value("delay"), stiffness=value("cuff"), slack=value("slack"), drag=value("drag"), strength=value("strength"))
     run = Run(COURSES[draw.course](np.random.default_rng(draw.seed)), body, exo, seed=draw.seed, sensors=sensors)
     lift = lift_for(run, returns=returns, neutral=NEUTRAL_WITH_LIDAR if look else NEUTRAL)
     lift[1], lift[4] = lift[1] * value("foot"), lift[4] * value("foot")

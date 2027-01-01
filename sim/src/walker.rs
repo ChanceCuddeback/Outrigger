@@ -23,6 +23,9 @@ use crate::sensors::{CuffPush, Frame, Lidar, Sensors};
 use crate::stride::Meter;
 use crate::world::{Actuator, Blueprint, Body, Error, Joint, Sensor, World};
 use crate::{GRAVITY, PerSide, Side};
+use outrigger::motor::{Build, Motor};
+use outrigger_ankle::MOTOR;
+use trimline::skeg::Elapsed;
 
 /// A cuff that is stiffer than this, in N·m/rad, makes the light foot shake in the air at steps of 2 ms.
 const STIFFEST_CUFF: f64 = 1000.0;
@@ -30,6 +33,8 @@ const STIFFEST_CUFF: f64 = 1000.0;
 pub(crate) const TURNS: usize = 10;
 /// How long a step of the physics has to be, in s. The numbers of the walkers were found with it.
 pub const TURN: f64 = 0.002;
+/// How warm the air is around the motors, in °C.
+const AIR: f64 = 25.0;
 /// How long a step of the muscles is, in s.
 pub const STEP: f64 = 0.02;
 /// Averages of a [`Walk`] begin after this time, in s, because the first steps are not like the others.
@@ -347,6 +352,10 @@ impl Numbers {
 }
 
 /// What the exoskeleton adds to a leg. The numbers are for one side.
+///
+/// The motor is the one of [`outrigger::motor`]: it needs some ms for a new torque, and gets weaker when it is warm. Without a
+/// rotor it is a perfect one that does at once what it was told to, and only has the friction without a load. That is how it was until December 2026, and some
+/// walkers learned to walk with that.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Device {
     /// kg on the shank, at the ankle: motor, its board and a bracket. A guess.
@@ -357,8 +366,12 @@ pub struct Device {
     pub foot: f64,
     /// The highest torque in N·m. That of the `CubeMars` AK80-8.
     pub strongest: f64,
-    /// N·m of friction in motor and gears if nothing makes up for it. From its datasheet.
+    /// N·m of friction in motor and gears without a load. From its datasheet, like the next two, see [`outrigger_ankle::MOTOR`].
     pub drag: f64,
+    /// More friction for each N·m that the motor makes.
+    pub rubs: f64,
+    /// The inertia of the rotor as felt at the ankle, in kg·m².
+    pub rotor: f64,
     /// s from a reading until the motor pushes. A guess.
     pub delay: f64,
     /// What the left leg's device has of the right one's weight and friction. 0 is a device for one leg.
@@ -372,7 +385,9 @@ impl Default for Device {
             cuff: 0.25,
             foot: 0.5,
             strongest: 25.0,
-            drag: 0.75,
+            drag: MOTOR.sticks,
+            rubs: MOTOR.rubs,
+            rotor: MOTOR.inertia(),
             delay: 0.004,
             left: 1.0,
         }
@@ -387,6 +402,8 @@ impl Device {
         foot: 0.75,
         strongest: 25.0,
         drag: 0.0,
+        rubs: 0.0,
+        rotor: 0.0,
         delay: 0.004,
         left: 1.0,
     };
@@ -401,9 +418,21 @@ impl Device {
             foot: mix(self.foot, other.foot),
             strongest: mix(self.strongest, other.strongest),
             drag: mix(self.drag, other.drag),
+            rubs: mix(self.rubs, other.rubs),
+            rotor: mix(self.rotor, other.rotor),
             delay: mix(self.delay, other.delay),
             left: mix(self.left, other.left),
         }
+    }
+
+    /// The motor of a leg that has `carries` of the device, or `None` for a perfect one. `drag` is its friction without a load, in N·m.
+    fn drive(&self, drag: f64, carries: f64) -> Option<Motor> {
+        let build = Build {
+            sticks: drag * carries,
+            rubs: self.rubs * carries,
+            ..MOTOR
+        };
+        (self.rotor > 0.0).then(|| Motor::new(build, AIR))
     }
 
     /// Puts it on both legs, in place of the tutorial's.
@@ -414,6 +443,8 @@ impl Device {
             self.foot,
             self.strongest,
             self.drag,
+            self.rubs,
+            self.rotor,
             self.delay,
             self.left,
         ];
@@ -442,9 +473,11 @@ impl Device {
                 }
             }
             let ankle = blueprint.joint(&format!("ankle_angle_{letter}"))?;
-            // A cuff has the drag of the motor in it.
-            let drag = if cuffed { 0.0 } else { self.drag * carries };
-            blueprint.model_mut().dof_frictionloss_mut()[ankle.speed] += drag;
+            // A cuff has the friction and the rotor of the motor in it.
+            let carries = if cuffed { 0.0 } else { carries };
+            let model = blueprint.model_mut();
+            model.dof_frictionloss_mut()[ankle.speed] += self.drag * carries;
+            model.dof_armature_mut()[ankle.speed] += self.rotor * carries;
             // The tutorial's motors only push the toes down. A motor that drives the ankle directly can lift them, too.
             let motor = blueprint.actuator(motor_name(side))?.0;
             let model = blueprint.model_mut();
@@ -733,6 +766,8 @@ pub struct Walker {
     sensors: Sensors,
     /// Torques in N·m that the controller already wants, but the motor does not have yet.
     waiting: PerSide<VecDeque<f64>>,
+    /// `None` for perfect ones.
+    motors: PerSide<Option<Motor>>,
     /// What reached the ankles in the last step, in N·m.
     helped: PerSide<f64>,
     /// See [`Settings::drop_foot`].
@@ -876,6 +911,15 @@ impl Walker {
         let ground = person.ground.clone();
         let floor = ground.clone();
 
+        let motors = PerSide::new(|side| {
+            let drag = settings.cuff.map_or(settings.device.drag, |cuff| cuff.drag);
+            let carries = if side == Side::Right {
+                1.0
+            } else {
+                settings.device.left
+            };
+            settings.device.drive(drag, carries)
+        });
         let late = (settings.device.delay / TURN).round() as usize;
         let mut walker = Self {
             pelvis: world.body("pelvis")?,
@@ -901,6 +945,7 @@ impl Walker {
             learner: None,
             meters: PerSide::new(|_| Meter::new(world.mass() * GRAVITY)),
             waiting: PerSide::new(|_| VecDeque::from(vec![0.0; late])),
+            motors,
             helped: PerSide::default(),
             strongest: settings.device.strongest,
             drops: settings.drop_foot,
@@ -1283,7 +1328,7 @@ impl Walker {
             }
             let waiting = &mut self.waiting[side];
             waiting.push_back(wanted);
-            let torque = waiting
+            let mut torque = waiting
                 .pop_front()
                 .unwrap_or(0.0)
                 .clamp(-self.strongest, self.strongest);
@@ -1292,6 +1337,20 @@ impl Walker {
                 self.world.position(parts.ankle),
                 self.world.speed(parts.ankle),
             );
+            if let Some(motor) = &mut self.motors[side] {
+                let turns = self.cuffs[side].as_ref().map_or(rate, Worn::rate);
+                // The torque pushes the toes down, and the angle grows when they go up.
+                let current = motor.build().current_for(torque);
+                let step = |current| motor.step(current, -turns, Elapsed::seconds(TURN));
+                let Some(pushed) = current.and_then(step) else {
+                    return Err(Error::Input(format!("no motor turns with {turns} rad/s")));
+                };
+                torque = pushed.torque;
+                match &mut self.cuffs[side] {
+                    Some(cuff) => cuff.hold(pushed.drag),
+                    None => self.world.hold(parts.ankle, pushed.drag),
+                }
+            }
             // The muscles right under the cuff.
             let shin = self.activation(side, Muscle::Ta as usize);
             let calf = f64::midpoint(

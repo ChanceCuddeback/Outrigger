@@ -2,7 +2,7 @@
 
 import mujoco
 import numpy as np
-from outrigger_python import Fit
+from outrigger_python import Fit, Motor
 
 from course.person import GRAVITY, SIDES, Body, Exo, beyond, model
 from course.walk import DT, Sensors
@@ -18,7 +18,7 @@ def check(exo=None, body=None, strongest=6.0, seconds=8.0, rounds=3, seed=0):
     held = {"z": 1.5, "hip_r": np.radians(70), "hip_l": np.radians(70), "knee_r": np.radians(70), "knee_l": np.radians(70)}
     where, moves = {name: m.joint(name).qposadr[0] for name in ("ankle_r", "motor_r")}, {name: m.joint(name).dofadr[0] for name in ("ankle_r", "motor_r")}
     fixed = [m.joint(name).dofadr[0] for name in ("x", "z", "lean", *(f"{joint}_{s}" for s in SIDES for joint in ("hip", "knee")))]
-    late = [0.0] * round(exo.delay / DT)
+    late, drive = [0.0] * round(exo.delay / DT), Motor(exo.air, exo.strength, exo.drag)
     offset = random.uniform(-1, 1) * np.radians(2)  # The IMUs do not agree with the encoder about 0.
     for n in range(round(rounds * seconds / DT)):
         for name, angle in held.items():
@@ -33,7 +33,8 @@ def check(exo=None, body=None, strongest=6.0, seconds=8.0, rounds=3, seed=0):
         rate = d.qvel[moves["ankle_r"]] + d.qvel[moves["motor_r"]]
         cuff = exo.stiffness * over + (exo.damping * rate if over else 0.0)
         d.qfrc_applied[:] = 0
-        d.qfrc_applied[moves["motor_r"]] = late.pop(0) - cuff
+        pushed, m.dof_frictionloss[moves["motor_r"]] = drive.step(late.pop(0), d.qvel[moves["motor_r"]], DT)
+        d.qfrc_applied[moves["motor_r"]] = pushed - cuff
         d.qfrc_applied[moves["ankle_r"]] = -cuff - RELAXED[0] * ankle - RELAXED[1] * d.qvel[moves["ankle_r"]]
         mujoco.mj_step(m, d)
     return fit.found

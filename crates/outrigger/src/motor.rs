@@ -21,7 +21,7 @@
 //!     heat: Heat { winding: 16.0, housing: 500.0, inside: 1.0, outside: 2.0 },
 //! };
 //! let mut motor = Motor::new(build, 25.0);
-//! let current = build.current_for(10.0);
+//! let current = build.current_for(10.0).unwrap();
 //! for _ in 0..50 {
 //!     motor.step(current, 0.0, Elapsed::seconds(0.002));
 //! }
@@ -142,9 +142,12 @@ impl Build {
         self.gear * self.constant * (1.0 - self.softens * current.abs()) * current
     }
 
-    /// The current for this torque in N·m, in A. If that is too much, it is the largest current.
+    /// The current for this torque in N·m, in A. If that is too much, it is the largest current. `None` if the torque is not a number, or infinite.
     #[must_use]
-    pub fn current_for(&self, torque: f64) -> f64 {
+    pub fn current_for(&self, torque: f64) -> Option<f64> {
+        if !torque.is_finite() {
+            return None;
+        }
         // It solves torque = k (1 - s i) i.
         let even = torque.abs() / (self.gear * self.constant);
         let left = 1.0 - 4.0 * self.softens * even;
@@ -153,7 +156,7 @@ impl Build {
         } else {
             self.most
         };
-        current.min(self.most).copysign(torque)
+        Some(current.min(self.most).copysign(torque))
     }
 }
 

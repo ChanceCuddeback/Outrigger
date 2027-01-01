@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use mujoco_rs::prelude::MjtObjBase;
+use outrigger_ankle::MOTOR;
 use outrigger_sim::exo::{Exo, Off, Readings};
 use outrigger_sim::reflex::{Drive, LegSenses, Muscle, Senses};
 use outrigger_sim::sensors::Sensors;
@@ -255,8 +257,9 @@ fn whole_walks_are_like_those_in_python() {
             let walk = one.walk(&mut Off, 20.0).unwrap();
             assert!((walk.fell.unwrap() - fell - 0.002).abs() < 1e-9);
             assert_eq!(walk.footsteps.to_string(), footsteps);
-            // It fell too early for averages of what comes later, so they are those of all of it.
-            assert!((walk.speed - speed(&walk.rows, 0.0)).abs() < 1e-9);
+            // If it falls too early for averages of what comes after the first steps, they are those of all of it.
+            let begins = if fell > 3.0 { 3.0 } else { 0.0 };
+            assert!((walk.speed - speed(&walk.rows, begins)).abs() < 1e-9);
             assert!(walk.effort > 0.0 && walk.calf > 0.0);
             continue;
         }
@@ -349,13 +352,26 @@ impl Exo for Always {
 
 #[test]
 fn a_motor_pushes_late_and_only_as_hard_as_it_can() {
-    let mut pushed = walker("level");
-    let moment = pushed.step(&mut Always(100.0)).unwrap();
+    let mut perfect = walker("tutorial");
+    let moment = perfect.step(&mut Always(100.0)).unwrap();
     for side in Side::BOTH {
         let torques = moment.rows.map(|row| row.legs[side].torque);
         // Two steps of the physics are 4 ms.
         assert_eq!(torques[..2], [0.0; 2]);
         assert_eq!(torques[2..], [25.0; 8]);
+    }
+    let mut pushed = walker("level");
+    let moment = pushed.step(&mut Always(100.0)).unwrap();
+    for side in Side::BOTH {
+        let torques = moment.rows.map(|row| row.legs[side].torque);
+        assert_eq!(torques[..2], [0.0; 2]);
+        for (i, torque) in torques[2..].iter().enumerate() {
+            // The current gets there like any first-order lag. The more of it there is, the less torque each A makes.
+            let share = 1.0 - (-(i as f64 + 1.0) * 0.002 / MOTOR.follows).exp();
+            let less = MOTOR.softens * MOTOR.current_for(25.0).unwrap();
+            let wanted = 25.0 * share * (1.0 - less * share) / (1.0 - less);
+            assert!((torque - wanted).abs() < 0.02, "{torque} {wanted}");
+        }
     }
     // Positive pushes the toes down.
     let mut free = walker("level");
@@ -426,6 +442,31 @@ fn a_device_weighs_what_it_should() {
     // Only on the right leg. A gram stays for each part.
     let one_leg = Device { left: 0.0, ..heavy };
     assert!((weight(heavy) - weight(one_leg) - 1.5 + 0.003).abs() < 1e-9);
+}
+
+#[test]
+fn the_ankle_has_the_rotor_and_the_friction_of_the_motor() {
+    let of_ankle = |walker: &Walker, side: Side| {
+        let model = walker.world().mujoco().model();
+        let name = format!("ankle_angle_{}", side.letter());
+        let joint = model.name_to_id(MjtObjBase::mjOBJ_JOINT, &name).unwrap();
+        let at = model.jnt_dofadr()[joint] as usize;
+        (model.dof_armature()[at], model.dof_frictionloss()[at])
+    };
+    let (bare, mut ours) = (walker("tutorial"), walker("level"));
+    for side in Side::BOTH {
+        let (without, with) = (of_ankle(&bare, side), of_ankle(&ours, side));
+        // 1232.6 g·cm² behind gears of 8:1.
+        assert!((with.0 - without.0 - 1232.6e-7 * 64.0).abs() < 1e-9);
+        assert_eq!((without.1, with.1), (0.0, 0.75));
+    }
+    // With a load the gears hold harder: 8.8 % of what the motor makes.
+    let moment = ours.step(&mut Always(20.0)).unwrap();
+    for side in Side::BOTH {
+        let torque = moment.rows[9].legs[side].torque;
+        assert!(torque > 19.0);
+        assert!((of_ankle(&ours, side).1 - 0.75 - 0.088 * torque).abs() < 1e-9);
+    }
 }
 
 #[test]

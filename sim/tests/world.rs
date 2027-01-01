@@ -51,3 +51,36 @@ fn the_walker_loads() {
     // The tutorial's person with the tutorial's exoskeleton, see reference/walks.csv.
     assert!((world.mass() - 80.420_468_479).abs() < 1e-9);
 }
+
+#[test]
+fn a_joint_holds_as_hard_as_it_was_told() {
+    let xml = r#"<mujoco><option timestep="0.002" integrator="implicitfast"/><worldbody><body name="box"><joint name="along" type="slide" axis="1 0 0"
+        frictionloss="1"/><geom type="sphere" size="0.1" mass="2" contype="0" conaffinity="0"/></body></worldbody></mujoco>"#;
+    // How fast 2 kg are after 0.2 s of 10 N, and whether somebody looks between the steps must not matter.
+    let pushed = |friction: f64, looks: bool| {
+        let mut world = World::new(&Blueprint::from_xml(xml).unwrap());
+        let along = world.joint("along").unwrap();
+        for _ in 0..100 {
+            world.push(along, 10.0);
+            if looks {
+                world.peek();
+            }
+            world.hold(along, friction);
+            world.step().unwrap();
+        }
+        world.speed(along)
+    };
+    for friction in [1.0, 4.0, 9.0] {
+        for looks in [false, true] {
+            let speed = pushed(friction, looks);
+            assert!(
+                (speed - (10.0 - friction) / 2.0 * 0.2).abs() < 1e-3,
+                "{friction} {looks} {speed}"
+            );
+        }
+    }
+    // More than the push: it hardly moves. Nonsense leaves the 1 N from the start.
+    assert!(pushed(15.0, true).abs() < 0.01);
+    assert!((pushed(f64::NAN, true) - 0.9).abs() < 1e-3);
+    assert!((pushed(-5.0, false) - 0.9).abs() < 1e-3);
+}

@@ -13,6 +13,7 @@ import dataclasses
 
 import mujoco
 import numpy as np
+from outrigger_python import Motor
 from scipy.linalg import solve_banded
 from scipy.ndimage import gaussian_filter1d, minimum_filter1d
 from scipy.optimize import nnls
@@ -401,6 +402,7 @@ class Run:
         d.qpos[self.where["z"]] -= (self.body.thigh + self.body.shank) * (1 - np.cos(0.1))
         self.before = {}
         late, felt = {s: [0.0] * round(exo.delay / DT) for s in SIDES}, {s: 0.0 for s in SIDES}
+        self.motors = {s: Motor(exo.air, exo.strength, exo.drag) for s in SIDES}
         log, self.poses = [], []
         for n in range(len(self.plan.time) if seconds is None else round(seconds / DT)):
             mujoco.mj_forward(m, d)
@@ -424,7 +426,8 @@ class Run:
                 controller = self.controllers.get(side)
                 wanted = controller(foot, shank, cells, encoder, DT) if controller else 0.0
                 late[side].append(min(max(wanted, -exo.strongest), exo.strongest))
-                pushed = late[side].pop(0)
+                # What the motor makes of that, and how hard its gears hold.
+                pushed, m.dof_frictionloss[self.frame[s]] = self.motors[side].step(late[side].pop(0), d.qvel[self.frame[s]], DT)
                 hip, knee, ankle = self.human[3 + 3 * s : 6 + 3 * s]
                 # How far the shank leans over the frame. The cuff gives in only beyond the slack.
                 angle = d.qpos[self.where[f"ankle_{side}"]] + d.qpos[self.where[f"motor_{side}"]]

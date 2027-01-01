@@ -131,22 +131,25 @@ fn the_torque_follows_the_current_and_that_takes_time() {
 #[test]
 fn it_asks_for_the_current_that_gives_the_torque() {
     for torque in [-20.0, -3.0, 0.0, 0.5, 9.0, 25.0] {
-        let current = MOTOR.current_for(torque);
+        let current = MOTOR.current_for(torque).unwrap();
         assert!((MOTOR.torque_of(current) - torque).abs() < 1e-9);
     }
     // More than it can do gives all that it can do.
     for torque in [1e3, -1e3] {
-        assert!((MOTOR.current_for(torque) - MOTOR.most.copysign(torque)).abs() < 1e-9);
+        assert!((MOTOR.current_for(torque).unwrap() - MOTOR.most.copysign(torque)).abs() < 1e-9);
     }
     // More than it can: its largest current, in the right direction.
-    assert_eq!(MOTOR.current_for(1000.0), MOTOR.most);
-    assert_eq!(MOTOR.current_for(-28.0), -MOTOR.most);
+    for nonsense in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(MOTOR.current_for(nonsense), None);
+    }
+    assert_eq!(MOTOR.current_for(1000.0).unwrap(), MOTOR.most);
+    assert_eq!(MOTOR.current_for(-28.0).unwrap(), -MOTOR.most);
 }
 
 #[test]
 fn friction_grows_with_the_load() {
     let drag = |torque| {
-        let current = MOTOR.current_for(torque);
+        let current = MOTOR.current_for(torque).unwrap();
         held(Motor::new(MOTOR, 25.0), current, 0.0, 0.2)
             .step(current, 0.0, tick())
             .unwrap()
@@ -215,7 +218,7 @@ fn the_guard_keeps_the_winding_from_burning() {
         let torque = guard
             .step(&Some(25.0), Elapsed::seconds(DT as f32))
             .unwrap();
-        let current = MOTOR.current_for(f64::from(torque));
+        let current = MOTOR.current_for(f64::from(torque)).unwrap();
         hottest = hottest.max(motor.step(current, 0.0, tick()).unwrap().winding);
     }
     println!(

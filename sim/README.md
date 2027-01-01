@@ -205,26 +205,37 @@ changes. *Used to it* has 90 m of level ground first, with learning:
 So nobody should start on a ramp. Once used to it, no difference can be seen with so few walks. This walker falls on bumps without any help, too.
 
 **How high the cuff is does not matter for the controller.** The lidar was at 28 cm for the tables above. Now it is at 22 cm, 44° down, below a cuff that slides. December 31, 2026, after the
-[fix for bent knees](../python/README.md#standing-with-bent-knees-is-fine-now), with the filter for the tilt of the foot and the corrected accelerations. `sturdy`, 12 walks of 40 s each:
+[fix for bent knees](../python/README.md#standing-with-bent-knees-is-fine-now), with the filter for the tilt of the foot, the corrected accelerations and the [real motor](#the-motor). `sturdy`, 12 walks of 40 s each:
 
 | Middle of the cuff above the ankle (`--strap snug:HEIGHT`) | Drop foot, fell | Healthy, fell | Shape, size of the push, healthy |
 | --- | --- | --- | --- |
-| 27 cm | 2 | 0 | 0.99, 0.74 |
-| 30 cm | 1 | 0 | 0.99, 0.74 |
+| 27 cm | 0 | 0 | 0.99, 0.74 |
+| 30 cm | 0 | 0 | 0.99, 0.74 |
 | 33 cm | 1 | 0 | 0.99, 0.74 |
-| 36 cm | 1 | 0 | 0.99, 0.74 |
+| 36 cm | 0 | 0 | 0.99, 0.74 |
 
-Without help, 10 of 12 with drop foot fell. The middle error of the gap is 2 mm in all of them, and 9 of 10 are below 7 mm. A low cuff has to press harder on the leg for the same torque.
+Without help, all 12 with drop foot fell. The middle error of the gap is 2 mm in all of them, and 9 of 10 are below 7 mm. A low cuff has to press harder on the leg for the same torque.
 
 On other grounds, falls in 12 walks each, with the lidar at 22 cm:
 
 | Ground | At once: no help, with it | Used to it: no help, with it |
 | --- | --- | --- |
-| Uphill 2.4° | 4, 7 | 2, 1 |
-| Downhill 2.4° | 0, 1 | 2, 1 |
-| Bumps of 1 cm | 4, 9 | 8, 8 |
-| Step of 5 cm | 0, 3 | 3, 3 |
-| **All, of 48** | **8, 20** | **15, 13** |
+| Uphill 2.4° | 2, 10 | 3, 1 |
+| Downhill 2.4° | 0, 1 | 1, 3 |
+| Bumps of 1 cm | 7, 7 | 8, 9 |
+| Step of 5 cm | 0, 2 | 3, 4 |
+| **All, of 48** | **9, 20** | **15, 17** |
+
+### The motor
+
+Since December 31, 2026, the motor is the one of [`crates/ankle`](../crates/ankle/README.md#the-motor), here and in the two Python simulators. Before, it was a perfect one with 0.75 N·m of friction, and its
+rotor was half as heavy and only there with a cuff.
+
+- **The controller does as well as before.** With the old motor, 5 of 48 with drop foot and 0 of 48 healthy ones fell, and on other grounds 20 and 13 of 48. Such small differences are luck.
+- **The heavier ankle throws off the finely tuned walkers.** `slow` and `up` fall within 5 s, and `soft` was not steady before. `level`, `looks`, `sturdy` and `ground` walk on. A device without a
+  rotor (`Device { rotor: 0.0, .. }`) has the old motor.
+- **It brakes the foot when that slaps the floor.** These walkers bring the foot down with up to 30 rad/s, much faster than people do. That is as fast as the battery can turn the motor. So it
+  holds against it for about 10 ms, with up to 20 N·m, even if the controller wants nothing. In the program `ankle`, that shows up as a lift of healthy people.
 
 ### How the IMUs feel
 
@@ -233,18 +244,18 @@ MuJoCo works out accelerations before it damps the joints. Until December 31, 20
 
 ### The sensor at the joint and the IMU on the cuff
 
-On December 31, 2026, with the corrected accelerations, see [above](#how-the-imus-feel). The program `measure`, `sturdy`, 6 walks of 40 s for each line, graded from 12 s on. The sensor is an SRI M3535E between actuator and bar. The board believes that the cuff is at 30 cm.
+On December 31, 2026, with the corrected accelerations, see [above](#how-the-imus-feel), and the [real motor](#the-motor). The program `measure`, `sturdy`, 6 walks of 40 s for each line, graded from 12 s on. The sensor is an SRI M3535E between actuator and bar. The board believes that the cuff is at 30 cm.
 Errors are the middle one, and what 95 of 100 are below.
 
-**The sensor is about nine times better than the current of the motor, except around jolts.** After calibration on the device, each axis is off by up to 0.5 % here, leaks into the others by up to
+**The sensor is about twelve times better than the current of the motor, except around jolts.** After calibration on the device, each axis is off by up to 0.5 % here, leaks into the others by up to
 0.5 % of the range, and its zero is off by up to 0.3 %. These are guesses. With the 1 and 3 % from the catalog, the middle error is 0.10 N·m.
 
 | Torque at the ankle, N·m off | Snug | Loose | Tight | Cuff at 27 cm | At 36 cm |
 | --- | --- | --- | --- | --- | --- |
-| By the current of the motor | 0.75, 2.2 | 0.74, 2.1 | 0.75, 2.2 | 0.75, 2.2 | 0.75, 2.2 |
-| **By the sensor** | **0.08**, 2.2 | 0.09, 4.0 | 0.07, 2.2 | 0.13, 1.8 | 0.28, 3.4 |
+| By the current of the motor | 0.96, 3.8 | 0.85, 3.7 | 0.96, 3.8 | 0.96, 3.8 | 0.96, 3.8 |
+| **By the sensor** | **0.08**, 2.3 | 0.11, 4.5 | 0.07, 2.6 | 0.14, 2.2 | 0.32, 4.6 |
 
-What a single device finds, with 8 different sets of errors at each height:
+What a single device finds, with 8 different sets of errors at each height (still with the old motor, whose friction does not grow with the load):
 
 | The cuff is at | Height by the sensor | Friction by the sensor (0.75 N·m in truth) |
 | --- | --- | --- |
@@ -254,9 +265,11 @@ What a single device finds, with 8 different sets of errors at each height:
 
 - **Around a jolt it is worse than the current,** for about 15 ms after the heel lands. The sensor is beyond its range for about 1 % of the time then. The bar has no weight in the simulation, so real
   jolts should be smaller.
-- **It finds the friction of the motor.** If the motor makes up for 0.7 N·m of it (`--friction 0.7`), the leg gets what it should to 0.12 N·m and not 0.67. Jolts stay as they were. With all that
-  friction and the rotor known exactly, the current alone is good to 0.09 N·m, and with a third less friction than there is, to 0.27. Real friction changes with load, warmth and wear, and the one here does not.
-- **Feeding the sensor back to the motor helps, but is not ready.** With `--feeds 1`, where the motor makes up for all that is missing, the middle error of what the leg gets falls from 0.67 to 0.38 N·m, and
+- **It finds the friction of the motor.** If the motor makes up for 0.7 N·m of it (`--friction 0.7`), the leg gets what it should to 0.30 N·m and not 0.83. Jolts stay as they were. With all
+  friction and the rotor known exactly, the current alone is good to 0.19 N·m, and with a third less friction than there is, to 0.41. Real friction also changes with warmth and wear, and the one here does not.
+- **Walking is enough to measure the motor.** From 6 walks of 40 s, it found 0.64 N·m of friction and 7.2 % for the load, where 0.75 N·m and 8.8 % are in the simulation, and 0.0063 kg·m² of the rotor's 0.0079.
+  With the cuff at 36 cm, it mixes up the two parts of the friction (0.89 N·m and 2.6 %). A bench is better for that.
+- **Feeding the sensor back to the motor helps, but is not ready** (tried with the old motor). With `--feeds 1`, where the motor makes up for all that is missing, the middle error of what the leg gets falls from 0.67 to 0.38 N·m, and
   0 of 6 fell. But what 95 of 100 are below grows from 2.2 to 2.4 N·m. When the readings were not cut off at the range of the sensor, 5 of 6 fell with it. So it hangs on the jolts, which are not
   known well here. Making up for the friction does more, and nothing can start to swing.
 - **Strain gauges at 7 and 15 cm on the bar** were tried first. The middle error was 0.15 N·m, because two of them have to be compared.

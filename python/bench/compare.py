@@ -15,7 +15,7 @@ import numpy as np
 
 from bench.exos import fitting, put_on
 from bench.record import SLOPES, WALKERS
-from bench.walker import SIDES, Device, Walker, column, person, touches
+from bench.walker import BEFORE, SIDES, Device, Walker, column, person, touches
 
 SECONDS = 60
 FRESH = {
@@ -33,7 +33,7 @@ FRESH = {
     "reactive, 10 %": ("reactive", 0.10),
     "reactive, 15 %": ("reactive", 0.15),
 }
-# With the walker that got used to each one.
+# With the walker that got used to each one, and with the device that they learned with.
 USED = {
     "motors off": ("timed", 0, "used_off"),
     "timed push, 20 N·m": ("timed", 20, "used_timed"),
@@ -50,8 +50,8 @@ USED = {
 
 
 def trial(job):
-    hinges, kind, amount, numbers, slope, seconds = job
-    walker = Walker(seconds, Device(), numbers=numbers, slope=slope)
+    device, hinges, kind, amount, numbers, slope, seconds = job
+    walker = Walker(seconds, device, numbers=numbers, slope=slope)
     put_on(walker, hinges, kind, amount)
     log, fell = walker.walk()
     time = column(log, "time")
@@ -115,11 +115,11 @@ def main():
     hinges = fitting(load("level"), Device())
     with multiprocessing.Pool() as pool:
         if sys.argv[1:] == ["--used"]:
-            jobs = [(hinges, kind, amount, load(walker), 0.0, SECONDS) for kind, amount, walker in USED.values()]
+            jobs = [(BEFORE, hinges, kind, amount, load(walker), 0.0, SECONDS) for kind, amount, walker in USED.values()]
             table("level, after getting used to it", USED, pool.imap(trial, jobs))
             return
         for task in sys.argv[1:] or ["level"]:
-            jobs = [(hinges, *help_, load(task), SLOPES.get(task, 0.0), SECONDS) for help_ in FRESH.values()]
+            jobs = [(Device(), hinges, *help_, load(task), SLOPES.get(task, 0.0), SECONDS) for help_ in FRESH.values()]
             table(f"{task}, without getting used to it", FRESH, pool.imap(trial, jobs))
 
 

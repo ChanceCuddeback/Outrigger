@@ -184,8 +184,13 @@ python -m unittest test_module test_bench
 | `MUJOCO_GL=egl python -m bench.film walk.mp4` | A video of two walks next to each other | 4 minutes |
 | `python -m bench.tune walker.txt` | Lets the person learn to walk with another device, speed or slope, or with help | 5 to 15 minutes |
 
-Both legs carry the first device: a guess of 1.5 kg on each, with friction in the motor and a delay of 4 ms. The files in `bench/walkers` are
+Both legs carry the first device: a guess of 1.5 kg on each, the motor of [`crates/ankle`](../crates/ankle/README.md#the-motor) and a delay of 4 ms. The files in `bench/walkers` are
 walkers that learned to walk with it.
+
+**Since December 31, 2026, the motor has a rotor.** Before, it was a perfect one with friction. With the rotor, which makes the foot about 60 % harder to turn, most of the old walkers fell within
+a second, even with the motor off. `level`, `slow`, `up`, `used_smooth`, `used_smooth_2` and `used_drop_lifting` have learned
+anew since, from where they were. The walkers of the older controllers have not, and keep the old device, which is `BEFORE` in `bench/walker.py`. All tables here with an earlier date are
+from before.
 
 ### What came out so far
 
@@ -256,7 +261,7 @@ They are only right for this simulated person. For real people, the same command
 - **It does not show** how much a person would gain. The muscles follow fixed reflexes. They only learn to use the help in `bench.tune`, and not like people do.
 - The walker is not very human. It hits the floor with 4.6 times its weight, where people reach about 1.2, and bends its knees too far.
 - It falls easily if anything about it changes, such as the weight on its legs. `bench.tune` is for that.
-- `Device` in `bench/walker.py` has guesses for weight, friction and delay. Replace them once the device exists.
+- `Device` in `bench/walker.py` has guesses for weight and delay, and a motor that nobody has measured. Replace them once the device exists.
 
 ## In your own simulation
 

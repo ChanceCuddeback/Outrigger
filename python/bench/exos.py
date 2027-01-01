@@ -43,7 +43,9 @@ def controller(kind, amount):
 
 def lift_for(walker, share=1.0, neutral=0.087, returns=0.15, most=12.0):
     """What holds up the toes, for the foot of this walker."""
-    return [share, *walker.foot(), neutral, returns, most]
+    kg, ahead, above, turns = walker.foot()
+    # Whoever turns the foot turns the rotor, too.
+    return [share, kg, ahead, above, turns + walker.device.rotor, neutral, returns, most]
 
 
 class Eye:
