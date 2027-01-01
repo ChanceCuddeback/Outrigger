@@ -52,7 +52,7 @@ class Device:
 TUTORIAL = Device(motor=0.325, cuff=0.09, foot=0.75, drag=0.0, rubs=0.0, rotor=0.0)
 
 # Ours as it was until December 30, 2026: a perfect motor without a rotor. All `used_...` in `bench/walkers` learned with it and fall over with the other one,
-# but for those with `lidar` in their name.
+# but for those with `lidar` or `strong` in their name.
 BEFORE = Device(rotor=0.0, rubs=0.0)
 
 

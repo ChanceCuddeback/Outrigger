@@ -171,11 +171,13 @@ fn it_knows_how_warm_the_motor_is() {
 
 #[test]
 fn on_a_normal_day_nobody_notices_it() {
+    // That is 7.8 N·m (root mean square), as 62 kg need on level ground for 0.3 N·m per kg.
+    let wants = [15.0, 5.0];
     let day = day(
         MOTOR,
         COOLING,
         (25.0, None),
-        [14.0, 4.0],
+        wants,
         Sensor::Noisy(3.0),
         7200.0,
     );
@@ -188,7 +190,7 @@ fn on_a_hot_day_it_pushes_less_and_stays_below_the_limits() {
         MOTOR,
         COOLING,
         (45.0, None),
-        [22.0, 6.0],
+        [25.0, 7.0],
         Sensor::Noisy(3.0),
         3.0 * 3600.0,
     );
@@ -201,7 +203,7 @@ fn on_a_hot_day_it_pushes_less_and_stays_below_the_limits() {
     // The toes stay up, whatever happens to the push.
     assert_eq!(day.least[1], 1.0);
     // Without all this, it would have burned.
-    let free = held(22.0, 6.0, 45.0);
+    let free = held(25.0, 7.0, 45.0);
     assert!(free[0] > 130.0, "{free:?}");
 }
 
@@ -225,7 +227,7 @@ fn the_push_fades_and_never_jumps() {
         MOTOR,
         COOLING,
         (45.0, None),
-        [22.0, 6.0],
+        [25.0, 7.0],
         Sensor::Noisy(3.0),
         5400.0,
     );
@@ -257,7 +259,7 @@ fn a_motor_that_is_not_what_it_should_be_stays_cool_enough() {
             real,
             COOLING,
             (air, hot),
-            [22.0, 6.0],
+            [25.0, 7.0],
             Sensor::Noisy(3.0),
             5400.0,
         );
@@ -284,7 +286,7 @@ fn a_bad_sensor_is_not_a_disaster() {
             MOTOR,
             COOLING,
             (40.0, None),
-            [22.0, 6.0],
+            [25.0, 7.0],
             sensor,
             3.0 * 3600.0,
         );
@@ -445,7 +447,7 @@ fn a_winding_that_gets_rid_of_its_heat_badly_stays_cool_because_the_thermistor_s
         },
         ..MOTOR
     };
-    let wants = [24.0, 6.0];
+    let wants = [25.0, 7.0];
     let day = depending(
         1.0,
         real,
