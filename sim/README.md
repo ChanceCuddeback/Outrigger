@@ -237,6 +237,21 @@ rotor was half as heavy and only there with a cuff.
 - **It brakes the foot when that slaps the floor.** These walkers bring the foot down with up to 30 rad/s, much faster than people do. That is as fast as the battery can turn the motor. So it
   holds against it for about 10 ms, with up to 20 N·m, even if the controller wants nothing. In the program `ankle`, that shows up as a lift of healthy people.
 
+### When the motor is hot
+
+`--warm 40:105:80` starts with air of 40 °C, a winding of 105 °C and a housing of 80 °C, which is right at the limits of the [controller](../crates/ankle/README.md#it-pushes-less-before-it-gets-too-hot). `sturdy`, 48 walks each,
+with the cuff at 27 to 36 cm:
+
+| Motor | Drop foot, fell | Healthy, fell | Size of the push: drop foot, healthy |
+| --- | --- | --- | --- |
+| Cool | 1 | 0 | 0.73, 0.74 |
+| At its limits | 9 | 0 | 0.65, 0.66 |
+
+- **People with drop foot need the push, too.** With a cool motor and another share of the push in place of 15 %, 2 of 6 fell with 10 %, 5 of 6 with 5 %, and 6 of 6 with none, though the toes were held up each time. This walker
+  never learned to do without.
+- **So it must not take more than it has to.** A first version was twice as careful with what it was unsure about. It took most of the push right after the board was switched on with a warm motor, and 12 of 12 fell.
+- **The best protection is a break before that.** The shares fall slowly, long before the limits.
+
 ### How the IMUs feel
 
 MuJoCo works out accelerations before it damps the joints. Until December 31, 2026, the IMUs and the sensor at the joint used those, and were off by 0.1 to 0.16 m/s after each swing. Now

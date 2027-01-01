@@ -852,3 +852,20 @@ Its rotor is twice as hard to turn as we had thought, its friction grows with th
 - **Whoever learned with healthy shins mostly falls when one gets weak all of a sudden:** 61 of 72 with the real motor. The same learning with the old motor gives 63 of 72. The older walkers fell in 21 of 72. So this test says more about
   the walker than about the device.
 - **How warm it gets** is in [`crates/ankle`](../crates/ankle/README.md#the-motor).
+
+### When the motor is hot
+
+December 31, 2026. The controller now pushes less before the winding gets too hot, see [`crates/ankle`](../crates/ankle/README.md#it-pushes-less-before-it-gets-too-hot). In the simulations it reads a thermistor once per second, which is off by up to 3 K.
+Nothing changes as long as the motor is cool: all walks of `course` have the same numbers as before. These began with a motor right at its limits, in air of 40 °C (`Exo(air=40, hot=(105, 80))`):
+
+| Falls | Cool | At its limits |
+| --- | --- | --- |
+| `course`: drop foot, errors by chance, all grounds | 0 of 42 | 0 of 42 |
+| `course`: healthy, the same | 0 of 42 | 0 of 42 |
+| `course`: drop foot, stairs up, errors by chance | 0 of 48 | 0 of 48 |
+| `course`: drop foot, stairs up, errors at their limits | 0 of 12 | 0 of 12 |
+| MyoAssist: healthy, used to the device | 0 of 24 | 2 of 24 |
+| MyoAssist: weak shin, and learned to walk with it | 3 of 12 | 2 of 12 |
+| [With muscles](../sim/README.md#when-the-motor-is-hot): drop foot, healthy | 1, 0 of 48 | 9, 0 of 48 |
+
+The push is 5 to 10 % smaller then, and for healthy people 12 %. The people of `course` follow a planned walk, so they cannot show how much somebody relies on the push. Those with muscles can.
