@@ -26,6 +26,7 @@ use outrigger::{
     smooth,
     steps::{Gait, Phase},
     swing::Lift,
+    warmth::Warmth,
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 use trimline::{
@@ -578,6 +579,30 @@ impl Smooth {
         }
     }
 
+    /// From now on it pushes less before the motor of the ankle device gets too warm, see `outrigger::warmth`.
+    fn cool(&mut self) {
+        let smooth = self.device.smooth_mut();
+        *smooth = smooth.cooled(Warmth::new(outrigger_ankle::COOLING));
+    }
+
+    /// A reading of the thermistor in the motor, in °C. Only counts after `cool`.
+    fn warm(&mut self, celsius: f32) {
+        self.device.smooth_mut().feel_warmth(celsius);
+    }
+
+    /// Winding, housing and air, in °C. `None` without `cool`.
+    #[getter]
+    fn temperatures(&self) -> Option<[f32; 3]> {
+        let now = self.device.smooth().warmth()?.knows();
+        Some([now.winding, now.housing, now.air])
+    }
+
+    /// Which shares of push and lift the motor can afford now, from 0 to 1.
+    #[getter]
+    fn shares(&self) -> [f32; 2] {
+        self.device.smooth().shares()
+    }
+
     /// Hears what step the lidar on the other leg sees, in m, which is its `rise`.
     fn hear(&mut self, rise: f32) {
         self.device.smooth_mut().hear(rise);
@@ -1056,7 +1081,7 @@ fn point(along: f32, across: f32, far: f32) -> Option<[f32; 2]> {
 /// The motor of the ankle device in a simulator, see `outrigger::motor`. The board asks for the current that would give the torque on a cold motor of the datasheet.
 ///
 /// `air` is in °C. `strength` is how much torque the real one makes for the same current, compared to the datasheet, `sticks` its friction without a load, in N·m,
-/// and `rubs` how much more of it there is for each N·m.
+/// and `rubs` how much more of it there is for each N·m. `hot` are winding and housing at the start, in °C.
 #[pyclass]
 struct Motor {
     motor: motor::Motor,
@@ -1067,8 +1092,14 @@ struct Motor {
 #[pymethods]
 impl Motor {
     #[new]
-    #[pyo3(signature = (air=25.0, strength=1.0, sticks=None, rubs=None))]
-    fn new(air: f64, strength: f64, sticks: Option<f64>, rubs: Option<f64>) -> Self {
+    #[pyo3(signature = (air=25.0, strength=1.0, sticks=None, rubs=None, hot=None))]
+    fn new(
+        air: f64,
+        strength: f64,
+        sticks: Option<f64>,
+        rubs: Option<f64>,
+        hot: Option<[f64; 2]>,
+    ) -> Self {
         let believed = outrigger_ankle::MOTOR;
         let real = Build {
             constant: believed.constant * strength,
@@ -1077,7 +1108,10 @@ impl Motor {
             ..believed
         };
         Self {
-            motor: motor::Motor::new(real, air),
+            motor: match hot {
+                Some([winding, housing]) => motor::Motor::new(real, air).warmed(winding, housing),
+                None => motor::Motor::new(real, air),
+            },
             believed,
             last: None,
         }

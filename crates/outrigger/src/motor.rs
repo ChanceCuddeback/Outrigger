@@ -122,9 +122,9 @@ pub struct Motor {
 }
 
 /// How much more copper resists, and how much weaker magnets of neodymium get, for each K above 25 °C.
-const COPPER: f64 = 0.00393;
+pub(crate) const COPPER: f64 = 0.00393;
 const MAGNETS: f64 = 0.0011;
-const COLD: f64 = 25.0;
+pub(crate) const COLD: f64 = 25.0;
 /// A longer step than this, in s, makes no sense for a motor.
 const LONGEST_STEP: f64 = 1.0;
 
@@ -171,6 +171,14 @@ impl Motor {
             winding: air,
             housing: air,
         }
+    }
+
+    /// The same, but warm already, in °C.
+    #[must_use]
+    pub const fn warmed(mut self, winding: f64, housing: f64) -> Self {
+        self.winding = winding;
+        self.housing = housing;
+        self
     }
 
     /// How it is built.

@@ -184,6 +184,8 @@ class Walker(myoLeg_reflex):
         self.distances = {side: None for side in SIDES}
         self.eyes = np.random.default_rng(seed + 2000)
         self.log = []
+        # °C of the air, and of winding and housing of the motors when the walk begins.
+        self.warm = (25.0, 25.0, 25.0)
         # How active the calf muscles of both legs are, 100 times per second, from 0 to 1.
         self.effort = []
         # The average of the squares of all muscles' activity, 100 times per second.
@@ -359,9 +361,9 @@ class Walker(myoLeg_reflex):
         self.reset(self.numbers)
         self.log.clear()
         self.waiting = {side: [] for side in SIDES}
-        device = self.device
+        device, (air, *hot) = self.device, self.warm
         self.motors = {
-            side: Motor(sticks=device.drag * carries, rubs=device.rubs * carries) if device.rotor else None
+            side: Motor(air, sticks=device.drag * carries, rubs=device.rubs * carries, hot=hot) if device.rotor else None
             for side, carries in (("r", 1.0), ("l", device.left))
         }
         self.speeds = None

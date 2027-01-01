@@ -145,6 +145,32 @@ def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=No
     return {side: controller(side) for side in SIDES}, devices
 
 
+def cool(controllers, devices, motors, seed=0):
+    """Lets each device keep its motor cool, see `outrigger::warmth`. It reads the thermistor in the winding once per second, which is off by up to 3 K.
+
+    `motors` gives the motors of both sides, or nothing before the walk has begun.
+    """
+    random = np.random.default_rng(7000 + seed)
+    bias = {side: random.uniform(-2, 2) for side in SIDES}
+
+    def watching(side):
+        inner, left = controllers[side], [0.0]
+        devices[side].cool()
+
+        def step(*senses):
+            left[0] -= senses[-1]
+            if left[0] <= 0:
+                left[0] = 1.0
+                motor = motors().get(side)
+                if motor:
+                    devices[side].warm(motor.winding + bias[side] + random.uniform(-1, 1))
+            return inner(*senses)
+
+        return step
+
+    return {side: watching(side) for side in SIDES}
+
+
 # How far up the toes are held, in rad from a right angle on. Without a lidar, that has to do for stairs, too: 24°. People still fall going up stairs if the
 # lift is as weak as the errors allow. 34° would prevent that, but then the toes slap down on stairs down. With a lidar, 10° do, because it adds more
 # before a step up. All were chosen on the people that are not in the tests.

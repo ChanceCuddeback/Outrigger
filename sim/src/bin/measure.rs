@@ -79,6 +79,12 @@ impl Exo for Notes<'_> {
         }
     }
 
+    fn warm(&mut self, side: Side, celsius: f64) {
+        if let Some(device) = self.device.as_mut() {
+            device.warm(side, celsius);
+        }
+    }
+
     fn touch(&mut self, side: Side, on_bar: &OnBar) {
         self.now[side] = *on_bar;
     }

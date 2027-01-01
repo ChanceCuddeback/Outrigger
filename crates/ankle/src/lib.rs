@@ -47,6 +47,7 @@ use outrigger::{
     seeing::Seeing,
     smooth::{Settings, Smooth},
     swing::Lift,
+    warmth::{Cooling, Warmth},
 };
 use trimline::nalgebra::{ComplexField, UnitQuaternion, Vector3};
 
@@ -319,6 +320,15 @@ pub const MOTOR: Build = Build {
     },
 };
 
+/// How warm the motor may get. 110 °C in the winding and 80 °C at the housing are where the Open Source Leg stops a motor of this kind. The maker allows air of up to
+/// 50 °C, which is the worst case here.
+pub const COOLING: Cooling = Cooling {
+    build: MOTOR,
+    winding: 110.0,
+    housing: 80.0,
+    air: [30.0, 10.0],
+};
+
 /// What the `CubeMars` AK80-8 can do: 25 N·m at most, and 10 N·m forever. The 20 s to warm up are a guess, and so is the rate. How fast it may be on a
 /// person is not known yet.
 pub const LIMITS: Limits = Limits {
@@ -404,6 +414,7 @@ pub fn controller(side: Side, wearer: &Wearer, share: f32) -> Seeing {
         .checking(places)
         .lifting(lift)
         .looking(LOOK)
-        .as_needed(need);
+        .as_needed(need)
+        .cooled(Warmth::new(COOLING));
     Seeing::new(smooth, foot)
 }

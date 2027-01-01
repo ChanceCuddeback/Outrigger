@@ -258,3 +258,41 @@ fn each_leg_hears_of_the_step_that_the_other_one_sees() {
     assert_eq!(lifts(&mut device, false), 0.0);
     assert!(lifts(&mut device, true) > 0.5);
 }
+
+/// Walks with motors that are this warm, and gives the smallest share of the push and of the lift that they could afford, and the largest torque.
+fn warm(warm: Option<[f64; 3]>) -> ([f32; 2], f64) {
+    let mut walker = walker(&Settings { warm, ..settings() });
+    let mut device = device(&walker, 0.15);
+    let (mut least, mut most) = ([1.0_f32; 2], 0.0_f64);
+    for step in 0..1500 {
+        let moment = walker.step(&mut device).unwrap();
+        assert!(!moment.fell);
+        for side in Side::BOTH {
+            let shares = device.device(side).smooth().shares();
+            least = std::array::from_fn(|i| least[i].min(shares[i]));
+            // At first it does not know yet.
+            if step > 1250 {
+                most = moment
+                    .rows
+                    .iter()
+                    .fold(most, |most, row| most.max(row.legs[side].torque));
+            }
+        }
+    }
+    (least, most)
+}
+
+#[test]
+fn a_hot_motor_pushes_less_and_still_lifts() {
+    let (cool, usual) = warm(None);
+    assert!(
+        cool.iter().all(|share| (share - 1.0).abs() < 1e-6),
+        "{cool:?}"
+    );
+    assert!(usual > 10.0, "{usual}");
+    // The housing is far too warm, and this person is healthy and can do without.
+    let (hot, weaker) = warm(Some([40.0, 105.0, 95.0]));
+    assert!(hot[0] < 0.3, "{hot:?}");
+    assert!((hot[1] - 1.0).abs() < 1e-6, "{hot:?}");
+    assert!(weaker < 0.7 * usual, "{weaker} {usual}");
+}

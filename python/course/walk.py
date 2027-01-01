@@ -402,7 +402,7 @@ class Run:
         d.qpos[self.where["z"]] -= (self.body.thigh + self.body.shank) * (1 - np.cos(0.1))
         self.before = {}
         late, felt = {s: [0.0] * round(exo.delay / DT) for s in SIDES}, {s: 0.0 for s in SIDES}
-        self.motors = {s: Motor(exo.air, exo.strength, exo.drag) for s in SIDES}
+        self.motors = {s: Motor(exo.air, exo.strength, exo.drag, hot=exo.hot) for s in SIDES}
         log, self.poses = [], []
         for n in range(len(self.plan.time) if seconds is None else round(seconds / DT)):
             mujoco.mj_forward(m, d)
