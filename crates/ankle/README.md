@@ -21,7 +21,6 @@ In mm from the origin. *Outward* is away from the other leg, so the left device 
 | --- | --- | --- | --- | --- | --- |
 | Cuff | slides on the bar | | | above the lidar, 300 for 1.63 to 1.75 m | |
 | Middle of the ankle | | 0 | -82 | 0 | |
-| Force and torque sensor | between actuator and bar | 0 | -27 | 0 | Its middle axis is y |
 | Lower side of the plate | plate | | | -80 | |
 | IMU of the foot | plate | 60 | -22 | -60 | Its axes are x, y and z of the plate |
 | IMU of the shank | bar | 0 | -32 | 190 | Its axes are x, y and z of the bar |
@@ -32,6 +31,9 @@ Both IMUs have the same attitude, so they read the same while the ankle is at a 
 The lidar does not use the inner 35 % of its view, because the foot and the actuator may be in it.
 
 **The cuff slides, and no sensor moves with it.** The controller does not need to know how high the cuff is.
+
+**There are 9.5 mm of room between the actuator and the bar.** They were for a force and torque sensor, which the device does not have any more. Nothing was moved since, so the
+actuator, the IMU on the bar and the lidar could all sit that much closer to the leg.
 
 ## Why the lidar is there
 
@@ -61,24 +63,24 @@ How well that predicts simulated walks is in [`python`](../../python/README.md#t
 
 ## What the prototype measures
 
-It has more sensors than the controller needs, to find out what matters. The controller works with the encoder, the two IMUs on the device and the lidar.
+The controller works with the encoder, the two IMUs on the device and the lidar. The driver of the motor adds its current and its temperature.
 
 | What | How | Where |
 | --- | --- | --- |
-| Torque at the ankle, force on the leg | Force and torque sensor ([`bar::Bar`](../outrigger/src/bar.rs)) | joint |
-| How high the cuff sits | The same: torque divided by force | joint |
-| Sideways load and twist, from a cuff that sits crooked | The other four axes of that sensor. Only to look at | joint |
 | What the motor makes, and how warm it is | Current and temperature, from the motor's driver | motor |
-| Friction and inertia of the motor | Torque of the sensor against the current | joint, motor |
 | Angle of the ankle, how foot and shank move | Encoder, IMUs | axis, plate, bar |
 | Whether the encoder or an IMU has slipped, from 6° on | Both IMUs, by the push at the joint ([`joint`](../outrigger/src/joint.rs)) | plate, bar |
 | Floor below and ahead | Lidar | bar |
 
-**What it still does not measure:** how hard the cuff presses on the skin, how far the leg moves in the cuff while somebody walks, how much weight is on the foot, and what the
-muscles do.
+**What it does not measure:** the torque that reaches the leg, how high the cuff sits, how hard it presses on the skin, how far the leg moves in it while somebody walks, how much
+weight is on the foot, and what the muscles do.
 
-**There is no IMU on the cuff.** One on its fabric was tried in the simulation until January 1, 2027. It told a loose cuff from a snug one, but not a snug one from a tight one, and no
-controller needs it. [`fit`](../outrigger/src/fit.rs) still finds the slack while the person sits. [`bar::Give`](../outrigger/src/bar.rs) is still there for a device that has such an IMU.
+**There is no force and torque sensor, and no IMU on the cuff.** Both were tried in the simulation until January 1, 2027, and no controller needs them. What they found is in
+[`sim`](../../sim/README.md#the-sensor-at-the-joint).
+
+- **The sensor** was an SRI M3535E between actuator and bar. It knew what reached the leg about twelve times as well as the current of the motor does, except around jolts. Now the current is all there is.
+- **The IMU** on the fabric told a loose cuff from a snug one, but not a snug one from a tight one. [`fit`](../outrigger/src/fit.rs) still finds the slack while the person sits.
+- [`outrigger::bar`](../outrigger/src/bar.rs) is still there for a device that has such sensors.
 
 ### The motor
 
@@ -116,8 +118,8 @@ What 3 hours without a break do to the motor, with the torques of `python/course
 These are temperatures of the winding. With the rule, the housing stayed at or below 82 °C, and at 84 °C in air of 45 °C. "Burns" is above 250 °C: hot copper resists more, so it makes more heat, and that never ends.
 
 - **The housing gets too hot to touch.** It needs a cover with air under it, and some distance to the leg. A tight cover makes the motor warmer.
-- **Measure on a bench:** hold 5 N·m for an hour and write down the temperature of the winding (from its sensor or its resistance) and of the housing. That gives all four numbers of `Heat`. The
-  sensor at the joint gives the rest, see [`measure`](../../sim/README.md#the-sensor-at-the-joint).
+- **Measure on a bench:** hold 5 N·m for an hour and write down the temperature of the winding (from its sensor or its resistance) and of the housing. That gives all four numbers of `Heat`.
+  The device cannot measure the rest, which are the friction and the inertia of the rotor. That takes a test stand with a torque sensor.
 
 ### It pushes less before it gets too hot
 
@@ -131,31 +133,6 @@ changes as long as the motor is cool.
 
 - **Without this rule, 0.3 N·m per kg would destroy the motor,** see the table [above](#how-hard-it-pushes). `LIMITS` are only a second line behind it, and do not save the motor on their own. Before, they held the average at
   10 N·m, but that would cut off the peaks of the stronger push.
-
-### The force and torque sensor
-
-**SRI M3535E, between the output flange of the actuator and the bar.** It measures [30 N·m around its middle axis, 22 N·m around the others, and 200 to 300 N](https://ksensors.co.kr/?p=309114), and
-weighs 110 g with a diameter of 58 mm. The output flange faces the leg. The body of the actuator is screwed to the plate.
-
-| Choice | Torque | Mass | Why, or why not |
-| --- | --- | --- | --- |
-| **SRI M3535E, 6 axes** | 30 N·m | 110 g | More than the 25 N·m of the motor. Shows force and twist, too |
-| [ATI Mini45](https://www.ati-ia.com/Products/ft/ft_models.aspx?id=Mini45), 6 axes | 20 N·m | 92 g | Too weak for the strongest motor torque |
-| [AIDIN ATSB50](https://www.knoxlabs.com/products/aidin-atsb-joint-torque-sensors), torque only | 50 N·m | 120 g | Has CAN and needs no amplifier. But it shows no force, so neither the height of the cuff nor a crooked one |
-| Strain gauges on the bar | made to fit | some g | About as good, but each one has to be glued and calibrated by hand |
-
-- **It has room.** At 25 N·m and with the cuff at 27 cm, the cuff pushes with 93 N and twists the sensor with 5 N·m.
-- **Why on the side of the leg:** there, it is 56 mm from the middle of the leg. On the outer side of the actuator it would be 91 mm, and get twisted 1.6 times as hard.
-- **Why not at the cuff:** a second one there would show the same again. The bar is stiff, so all that the cuff does arrives at the joint.
-- **It needs an amplifier** for six bridges, such as an ADC with six channels that reads all at once.
-- **Calibrate it on the device,** with known weights on the bar. One axis leaks into the others by up to 3 % of the range, which are 0.9 N·m. Then call `Bar::zero` each time before somebody puts
-  the device on.
-- **Weigh** the cuff and the bar with all that is on it, and put that into `BAR_LOAD` and `CUFF_KG`. Without it, each swing looks like a push.
-- **Look at the jolts on a bench first.** A jolt of 20 g on 0.5 kg in 24 cm makes 24 N·m. In the simulation, the jolts at the heel are beyond the range for about 1 % of the time. That is too much,
-  because the bar has no weight there, but nobody has measured it.
-- **Not known yet:** price, power, how long it takes to get one, and whether it is 7.5 or 9.5 mm thick (its catalogs disagree). The bolts of actuator and sensor need an adapter.
-
-How well it works in the simulation is in [`sim`](../../sim/README.md#the-sensor-at-the-joint).
 
 ## What this cannot tell
 

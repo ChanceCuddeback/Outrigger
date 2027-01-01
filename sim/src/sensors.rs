@@ -2,7 +2,7 @@
 //!
 //! Each leg has an IMU on the foot and one on the shank, an insole with eight force sensors, the encoder of the motor, and a distance sensor
 //! beside the ball of the foot. With [`Sensors::sit_on_device`], the IMUs sit where they do on the ankle device, and there is a small lidar on the
-//! outside of its bar. There is also a force and torque sensor between actuator and bar, see [`OnBar`]. `outrigger-ankle` says where all of that is.
+//! outside of its bar. `outrigger-ankle` says where all of that is.
 //!
 //! # What is made up
 //!
@@ -13,10 +13,7 @@
 
 use mujoco_rs::prelude::MjtObjBase;
 
-use outrigger_ankle::{
-    BAR_IMU, CUFF_KG, LIDAR, Mount, OUTSIDE, PLATE_IMU, RANGES, SENSOR, VIEW, point,
-    upright as on_bar,
-};
+use outrigger_ankle::{BAR_IMU, LIDAR, Mount, OUTSIDE, PLATE_IMU, VIEW, point};
 
 use crate::{
     GRAVITY, PerSide, Side,
@@ -450,132 +447,11 @@ impl Eye {
     }
 }
 
-/// What the cuff does to the leg.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct CuffPush {
-    /// The torque at the ankle, in N·m. Positive pushes the toes down.
-    pub torque: f64,
-    /// How far the middle of the cuff is above the ankle, in m.
-    pub height: f64,
-}
-
-/// What the force and torque sensor between actuator and bar reads.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct OnBar {
-    /// What the actuator does to the bar: forces forward, to the left of the person and up, in N, then torques around these axes, in N·m.
-    pub wrench: [f64; 6],
-}
-
-/// How good that sensor is. All of it is a guess, except [`Strains::RAW`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Strains {
-    /// Standard deviation of each reading, as a share of the range.
-    pub noise: f64,
-    /// Each axis reads too much or too little by up to this share.
-    pub scale: f64,
-    /// With one axis at the end of its range, each other one is off by up to this share of its own range.
-    pub leaks: f64,
-    /// How far the zero of each axis is off at most, as a share of the range. That is what is left after `Bar::zero`.
-    pub zero: f64,
-}
-
-impl Default for Strains {
-    /// After it was calibrated on the device.
-    fn default() -> Self {
-        Self {
-            noise: 0.0007,
-            scale: 0.005,
-            leaks: 0.005,
-            zero: 0.003,
-        }
-    }
-}
-
-impl Strains {
-    /// Without errors.
-    pub const PERFECT: Self = Self {
-        noise: 0.0,
-        scale: 0.0,
-        leaks: 0.0,
-        zero: 0.0,
-    };
-    /// As SRI sells its M35 series: up to 1 % off a straight line, and up to 3 % of crosstalk.
-    pub const RAW: Self = Self {
-        noise: 0.0007,
-        scale: 0.01,
-        leaks: 0.03,
-        zero: 0.003,
-    };
-}
-
-/// So many times its range an axis shows at most.
-const MOST_SHOWN: f64 = 1.2;
-
-/// The sensor on one leg.
-#[derive(Clone, Copy, Debug)]
-struct Strained {
-    how: Strains,
-    /// Where the errors of this sensor are between their limits, from -1 to 1: of each axis from each axis, and the zeros.
-    off: [[f64; 6]; 6],
-    zeros: [f64; 6],
-    /// 1 on the right and -1 on the left: what is outside is to the right of the person.
-    rightward: f64,
+/// What a leg remembers once its sensors sit on the ankle device.
+#[derive(Clone, Copy, Debug, Default)]
+struct OnDevice {
     /// How fast the bar leaned over the leg in the last reading, in rad/s.
     rate: Option<f64>,
-    random: Random,
-}
-
-impl Strained {
-    /// What the bar of a real device would feel. The bar and the cuff have a weight here, though the leg does not feel it.
-    fn read(&mut self, world: &World, leg: &Leg, frame: Frame, push: CuffPush) -> OnBar {
-        let leans = Leans::over(world, leg, frame);
-        let (axis, ankle) = (leans.axis, leans.ankle);
-        let (data, kind) = (world.mujoco(), MjtObjBase::mjOBJ_XBODY);
-        let [x, y, z, ..] = data.object_velocity(kind, leg.shank.0, true);
-        let [a, b, c, along, up, aside] = data.object_acceleration(kind, leg.shank.0, true);
-        let (turn, spin) = ([x, y, z], [a, b, c]);
-        let (faster, outward) = (cross(spin, ankle), cross(turn, cross(turn, ankle)));
-        let felt: [f64; 3] =
-            std::array::from_fn(|i| [along, up, aside][i] + faster[i] + outward[i]);
-        // Along the bar. What is still for the bone turns the other way.
-        let along_bar = |vector| dot(felt, turned(vector, axis, frame.lean));
-        let (ahead, upward) = (along_bar([1.0, 0.0, 0.0]), along_bar([0.0, 1.0, 0.0]));
-
-        // Around the ankle, and forward.
-        let faster = -(dot(spin, axis) + frame.faster);
-        let load = on_bar(push.height as f32).load;
-        let [kg, middle, turns] = [load.kg, load.middle, load.turns].map(f64::from);
-        // What it takes to move the load, and what the leg gets on top.
-        let forward = kg * (ahead + middle * faster) - push.torque / push.height;
-        let lean = kg * middle * (ahead + middle * faster) + turns * faster - push.torque;
-        // The cuff sits on the leg, and so to the inner side of the sensor. That is to the left on the right leg.
-        let inside = f64::from(OUTSIDE + SENSOR.place[1]) * self.rightward;
-        let cuff = f64::from(CUFF_KG) * upward;
-        let true_one = [
-            forward,
-            0.0,
-            kg * upward,
-            inside * cuff,
-            lean,
-            inside * push.torque / push.height,
-        ];
-        let ranges = RANGES.map(f64::from);
-        let wrench = std::array::from_fn(|i| {
-            let mut share = true_one[i] / ranges[i] + self.how.zero * self.zeros[i];
-            for (k, one) in true_one.iter().enumerate() {
-                let most = if i == k {
-                    self.how.scale
-                } else {
-                    self.how.leaks
-                };
-                share += most * self.off[i][k] * one / ranges[k];
-            }
-            // Beyond that, the amplifier shows no more.
-            ranges[i]
-                * (share + self.how.noise * self.random.normal()).clamp(-MOST_SHOWN, MOST_SHOWN)
-        });
-        OnBar { wrench }
-    }
 }
 
 /// Where the sensors of a leg are.
@@ -622,10 +498,8 @@ pub struct Sensors {
     /// The lidars, and the pictures that have just arrived.
     eyes: PerSide<Option<Eye>>,
     pictures: PerSide<Option<Picture>>,
-    /// What the cuffs do just now. The walker says that.
-    pub pushes: PerSide<CuffPush>,
-    strained: PerSide<Option<Strained>>,
-    on_bars: PerSide<Option<OnBar>>,
+    /// Only on the ankle device.
+    devices: PerSide<Option<OnDevice>>,
 }
 
 impl std::fmt::Debug for Sensors {
@@ -674,9 +548,7 @@ impl Sensors {
             until: 0.0,
             eyes: PerSide::default(),
             pictures: PerSide::default(),
-            pushes: PerSide::default(),
-            strained: PerSide::default(),
-            on_bars: PerSide::default(),
+            devices: PerSide::default(),
         })
     }
 
@@ -714,34 +586,8 @@ impl Sensors {
                 until: random.uniform() * lidar.every,
                 coming: Vec::new(),
             });
-            let mut errors = Random::new(self.random.0 ^ 0xba5 ^ side as u64);
-            let mut any = || 2.0 * errors.uniform() - 1.0;
-            let off = std::array::from_fn(|_| std::array::from_fn(|_| any()));
-            let zeros = std::array::from_fn(|_| any());
-            self.strained[side] = Some(Strained {
-                how: Strains::default(),
-                off,
-                zeros,
-                rightward: side.rightward(),
-                rate: None,
-                random: errors,
-            });
+            self.devices[side] = Some(OnDevice::default());
         }
-    }
-
-    /// Changes how good the sensors at the joints are, after [`sit_on_device`](Self::sit_on_device).
-    pub fn strain(&mut self, how: Strains) {
-        for strained in [&mut self.strained.right, &mut self.strained.left]
-            .into_iter()
-            .flatten()
-        {
-            strained.how = how;
-        }
-    }
-
-    /// What the sensor at the joint said in the last [`read`](Self::read). `None` before [`sit_on_device`](Self::sit_on_device).
-    pub fn on_bar(&self, side: Side) -> Option<&OnBar> {
-        self.on_bars[side].as_ref()
     }
 
     /// The picture of the lidar that has arrived with the last [`read`](Self::read), if there is one.
@@ -830,10 +676,8 @@ impl Sensors {
         }
         self.until -= seconds;
         for side in Side::BOTH {
-            if let (Some(strained), Some(frame)) =
-                (&mut self.strained[side], &mut self.frames[side])
-            {
-                let last = strained.rate.replace(frame.rate).unwrap_or(frame.rate);
+            if let (Some(device), Some(frame)) = (&mut self.devices[side], &mut self.frames[side]) {
+                let last = device.rate.replace(frame.rate).unwrap_or(frame.rate);
                 frame.faster = (frame.rate - last) / seconds;
             }
         }
@@ -865,11 +709,6 @@ impl Sensors {
             }
         });
         self.random = random;
-        self.on_bars = PerSide::new(|side| {
-            let (frame, push) = (self.frames[side].unwrap_or_default(), self.pushes[side]);
-            let strained = self.strained[side].as_mut()?;
-            Some(strained.read(world, &legs[side], frame, push))
-        });
         Ok(readings)
     }
 

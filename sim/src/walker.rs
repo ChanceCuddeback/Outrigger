@@ -19,7 +19,7 @@ use crate::look::{Look, Looking};
 use crate::muscle::{Fiber, Shape, Tendon, Traits, pullers, reach};
 use crate::nerves::{Lines, Nerves};
 use crate::reflex::{Aim, Drive, Gains, LegSenses, Muscle, Reflexes, Senses};
-use crate::sensors::{CuffPush, Frame, Lidar, Sensors};
+use crate::sensors::{Frame, Lidar, Sensors};
 use crate::stride::Meter;
 use crate::world::{Actuator, Blueprint, Body, Error, Joint, Sensor, World};
 use crate::{GRAVITY, PerSide, Side};
@@ -770,8 +770,6 @@ pub struct Walker {
     waiting: PerSide<VecDeque<f64>>,
     /// `None` for perfect ones.
     motors: PerSide<Option<Motor>>,
-    /// What reached the ankles in the last step, in N·m.
-    helped: PerSide<f64>,
     /// See [`Settings::drop_foot`].
     drops: Option<f64>,
     strongest: f64,
@@ -950,7 +948,6 @@ impl Walker {
             meters: PerSide::new(|_| Meter::new(world.mass() * GRAVITY)),
             waiting: PerSide::new(|_| VecDeque::from(vec![0.0; late])),
             motors,
-            helped: PerSide::default(),
             strongest: settings.device.strongest,
             drops: settings.drop_foot,
             on_floor: PerSide::default(),
@@ -1042,7 +1039,6 @@ impl Walker {
 
     /// Puts the IMUs where they sit on the ankle device, and a lidar on it. See [`Sensors::sit_on_device`].
     pub fn sit_on_device(&mut self, lidar: Lidar) {
-        self.feel_pushes();
         self.sensors.sit_on_device(&self.world, lidar);
     }
 
@@ -1169,15 +1165,6 @@ impl Walker {
         self.world.command(parts.motor, -torque / parts.motor_gain);
     }
 
-    /// Tells the sensors what the cuffs did in the last step.
-    fn feel_pushes(&mut self) {
-        let bare = Cuff::default();
-        self.sensors.pushes = PerSide::new(|side| CuffPush {
-            torque: self.helped[side],
-            height: self.cuffs[side].as_ref().map_or(&bare, Worn::worn).height,
-        });
-    }
-
     /// What the sensors read now. If the controller does not need them, only the angles of the motors and the time are there.
     fn readings(&mut self, feels: bool) -> Result<PerSide<Readings>, Error> {
         let motors = PerSide::new(|side| match &self.cuffs[side] {
@@ -1196,7 +1183,6 @@ impl Walker {
                         faster: 0.0,
                     });
             }
-            self.feel_pushes();
             return self.sensors.read(&self.world, motors, TURN);
         }
         Ok(PerSide::new(|side| Readings {
@@ -1318,9 +1304,6 @@ impl Walker {
             legs: PerSide::default(),
         };
         for side in Side::BOTH {
-            if let Some(on_bar) = self.sensors.on_bar(side) {
-                exo.touch(side, on_bar);
-            }
             let wanted = exo.torque(side, &readings[side]);
             if let Some(picture) = self.sensors.picture(side) {
                 exo.see(side, &picture.points, picture.old);
@@ -1383,7 +1366,6 @@ impl Walker {
                 presses,
                 own: self.world.force(parts.motor) - self.world.actuated(parts.ankle),
             };
-            self.helped[side] = helped;
             self.push(side, helped);
         }
         if let Some(push) = self.push {

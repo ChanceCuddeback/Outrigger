@@ -38,7 +38,6 @@
 use outrigger::{
     ahead::Look,
     ankle::Hinge,
-    bar::{Held, Load, Upright},
     floor::Foot,
     joint::Places,
     limits::Limits,
@@ -108,25 +107,12 @@ impl Mount {
 
 /// How far the middle of the actuator is outside of the middle of the ankle, in m.
 ///
-/// From the leg outward: 42 mm of ankle, shoe and air, 6 mm of bar, 3 mm of adapter, 9.5 mm of [sensor](SENSOR), and 44 mm of actuator. The ankle, the bar
+/// From the leg outward: 42 mm of ankle, shoe and air, 6 mm of bar, 3 mm of adapter, 9.5 mm of room, and 44 mm of actuator. The ankle, the bar
 /// and the adapter are guesses.
+///
+/// **The room was for a force and torque sensor, which the device does not have any more.** Nothing was moved since, so the actuator, the IMU on the
+/// bar and the lidar could all sit 9.5 mm closer to the leg.
 pub const OUTSIDE: f32 = 0.082;
-/// The force and torque sensor, an SRI M3535E. It sits between the output flange of the actuator, which faces the leg, and the bar. The body of the actuator is
-/// screwed to the plate. The middle axis of the sensor is the axis of the ankle.
-///
-/// # Why there
-///
-/// - **All that the leg gets goes through it,** and nothing else but the weight of the bar and the cuff. The weight of the motor does not.
-/// - **On the side of the leg,** it is 56 mm from the middle of the leg. On the outer side of the actuator it would be 91 mm, and the cuff would twist it
-///   1.6 times as hard.
-/// - Its cable stays on the bar, with those of the IMU and the lidar. Only the cables of the motor and of the IMU on the plate cross the joint.
-pub const SENSOR: Mount = Mount {
-    part: Part::Bar,
-    place: [0.0, -0.027, 0.0],
-    turn: [0.0; 3],
-};
-/// What the sensor can measure along x, y and z of the device, in N, and around them, in N·m. It survives three times as much.
-pub const RANGES: [f32; 6] = [200.0, 300.0, 200.0, 22.0, 30.0, 22.0];
 /// How far the axis is above the lower side of the plate, in m.
 pub const HEIGHT: f32 = 0.08;
 
@@ -170,44 +156,6 @@ pub const CLEAR: [f32; 2] = [0.35, 1.0];
 
 /// Where the middle of the cuff is above the axis for somebody of 1.63 to 1.75 m, in m. It slides.
 pub const CUFF: f32 = 0.30;
-/// How heavy the cuff with its slider is, in kg. A guess.
-pub const CUFF_KG: f32 = 0.25;
-/// The bar with the adapter, the IMU and the lidar. A guess, so weigh it.
-pub const BAR_LOAD: Load = Load {
-    kg: 0.25,
-    middle: 0.18,
-    turns: 0.003,
-};
-
-/// What the sensor carries if the middle of the cuff is so far above the axis, in m.
-#[must_use]
-pub fn upright(cuff: f32) -> Upright {
-    let kg = BAR_LOAD.kg + CUFF_KG;
-    let middle = (BAR_LOAD.kg * BAR_LOAD.middle + CUFF_KG * cuff) / kg;
-    let apart = cuff - BAR_LOAD.middle;
-    Upright {
-        imu: BAR_IMU.place[2],
-        load: Load {
-            kg,
-            middle,
-            // Parallel axes. The cuff on its own is about as hard to turn as a box of 10 cm.
-            turns: BAR_LOAD.turns
-                + CUFF_KG * 0.1 * 0.1 / 12.0
-                + BAR_LOAD.kg * CUFF_KG / kg * apart * apart,
-        },
-    }
-}
-
-/// What the sensor shows, for [`outrigger::bar`]. `wrench` is what the actuator does to the bar: forces along x, y and z of the device in N, then torques around
-/// them in N·m.
-#[must_use]
-pub const fn shown(wrench: &[f32; 6]) -> Held {
-    // Around y, positive leans the bar forward.
-    Held {
-        torque: -wrench[4],
-        force: -wrench[0],
-    }
-}
 
 /// How the two IMUs sit, for [`outrigger`]. Nobody has to walk first to find that out.
 #[must_use]
