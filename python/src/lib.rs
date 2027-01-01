@@ -16,6 +16,7 @@ use outrigger::{
     joint::Places,
     limits::Limits,
     moment::{Correction, features, floor_moment},
+    motor::{self, Build},
     need::Need,
     prefer,
     reactive::{Answer, Senses, Settings},
@@ -1052,6 +1053,79 @@ fn point(along: f32, across: f32, far: f32) -> Option<[f32; 2]> {
     outrigger_ankle::point(along, across, far)
 }
 
+/// The motor of the ankle device in a simulator, see `outrigger::motor`. The board asks for the current that would give the torque on a cold motor of the datasheet.
+///
+/// `air` is in °C. `strength` is how much torque the real one makes for the same current, compared to the datasheet, `sticks` its friction without a load, in N·m,
+/// and `rubs` how much more of it there is for each N·m.
+#[pyclass]
+struct Motor {
+    motor: motor::Motor,
+    believed: Build,
+    last: Option<motor::Pushed>,
+}
+
+#[pymethods]
+impl Motor {
+    #[new]
+    #[pyo3(signature = (air=25.0, strength=1.0, sticks=None, rubs=None))]
+    fn new(air: f64, strength: f64, sticks: Option<f64>, rubs: Option<f64>) -> Self {
+        let believed = outrigger_ankle::MOTOR;
+        let real = Build {
+            constant: believed.constant * strength,
+            sticks: sticks.unwrap_or(believed.sticks),
+            rubs: rubs.unwrap_or(believed.rubs),
+            ..believed
+        };
+        Self {
+            motor: motor::Motor::new(real, air),
+            believed,
+            last: None,
+        }
+    }
+
+    /// Wants `torque` in N·m while the joint turns at `rate` in rad/s in the same direction, for some s. Gives the torque that the motor makes, and how hard its
+    /// gears hold against any motion, in N·m.
+    fn step(&mut self, torque: f64, rate: f64, seconds: f64) -> PyResult<(f64, f64)> {
+        let pushed = self
+            .believed
+            .current_for(torque)
+            .and_then(|current| self.motor.step(current, rate, Elapsed::seconds(seconds)))
+            .ok_or_else(|| PyValueError::new_err("these numbers make no sense for a motor"))?;
+        self.last = Some(pushed);
+        Ok((pushed.torque, pushed.drag))
+    }
+
+    /// The inertia of the rotor as felt at the ankle, in kg·m².
+    #[getter]
+    fn inertia(&self) -> f64 {
+        self.motor.build().inertia()
+    }
+
+    /// How warm the winding is, in °C.
+    #[getter]
+    fn winding(&self) -> f64 {
+        self.motor.winding()
+    }
+
+    /// How warm the housing is, in °C.
+    #[getter]
+    fn housing(&self) -> f64 {
+        self.motor.housing()
+    }
+
+    /// In A.
+    #[getter]
+    fn current(&self) -> f64 {
+        self.last.map_or(0.0, |last| last.current)
+    }
+
+    /// How much heat the winding makes, in W.
+    #[getter]
+    fn loss(&self) -> f64 {
+        self.last.map_or(0.0, |last| last.loss)
+    }
+}
+
 #[pymodule]
 fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Fitting>()?;
@@ -1063,6 +1137,7 @@ fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Prefer>()?;
     module.add_class::<Feel>()?;
     module.add_class::<Fit>()?;
+    module.add_class::<Motor>()?;
     module.add_function(wrap_pyfunction!(device, module)?)?;
     module.add_function(wrap_pyfunction!(point, module)?)?;
     module.add_function(wrap_pyfunction!(corrections, module)?)

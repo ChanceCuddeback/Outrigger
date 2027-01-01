@@ -78,6 +78,36 @@ It has more sensors than the controller needs, to find out what matters. The con
 
 **What it still does not measure:** how hard the cuff presses on the skin, how much weight is on the foot, and what the muscles do.
 
+### The motor
+
+`MOTOR` is the CubeMars AK80-8 in numbers, for the model in [`outrigger::motor`](../outrigger/src/motor.rs). All three simulators use it. **Nobody has measured ours yet.**
+
+| What | Number | From |
+| --- | --- | --- |
+| Gears, torque for each A, largest current, resistance | 8:1, 0.199 N·m/A, 21 A, 0.43 Ω | [Datasheet](https://www.cubemars.com/product/ak80-8-kv60-robotic-actuator.html) |
+| Inertia of the rotor at the ankle | 0.0079 kg·m², about 60 % of what foot, shoe and plate have | Datasheet. An older one says half of that |
+| Friction | 0.75 N·m, and 8.8 % of the torque | Datasheet, and a test of its sister AK80-9 ([Nesler and others 2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC9427014)) |
+| How fast a new torque comes | 10 ms from 10 to 90 % | The sister with another driver ([Zhao and others 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11548846/)) |
+| Heat | winding 17 s, housing 17 minutes | A motor of the same kind, from the code of the [Open Source Leg](https://github.com/neurobionics/opensourceleg) |
+
+How warm it gets after 3 hours without a break, with 15 % of the push and the lift (walks of `python/course`). The Open Source Leg stops at 110 °C in the winding and 80 °C
+at the housing.
+
+| Ground | Person | Torque (root mean square) | Winding, housing at 25 °C | At 40 °C |
+| --- | --- | --- | --- | --- |
+| Level | 62 kg, 1.63 m | 4.5 N·m | 37, 33 °C | 53, 48 °C |
+| Stairs up | 62 kg, drop foot | 6.3 N·m | 49, 41 °C | 66, 57 °C |
+| Level | 78 kg, 1.75 m | 5.9 N·m | 46, 39 °C | 63, 55 °C |
+| Stairs up | 78 kg | 7.7 N·m | 64, 51 °C | 82, 67 °C |
+| Level | 92 kg, 1.86 m, drop foot | 7.6 N·m | 64, 51 °C | 81, 67 °C |
+| Stairs up | 92 kg, drop foot | 9.8 N·m | 98, 73 °C | **118, 91 °C** |
+| What `LIMITS` allow at most | | 10 N·m | 99, 73 °C | **119, 91 °C** |
+
+- **`LIMITS` protect the winding at 25 °C, and not on a hot day.** At 40 °C, 9 N·m are about the most (99 and 78 °C). `LIMITS` do not know how warm the air is.
+- **The housing gets too hot to touch.** It needs a cover with air under it, and some distance to the leg. A tight cover makes the motor warmer.
+- **Measure on a bench:** hold 5 N·m for an hour and write down the temperature of the winding (from its sensor or its resistance) and of the housing. That gives all four numbers of `Heat`. The
+  sensor at the joint gives the rest, see [`measure`](../../sim/README.md#the-sensor-at-the-joint-and-the-imu-on-the-cuff).
+
 ### The force and torque sensor
 
 **SRI M3535E, between the output flange of the actuator and the bar.** It measures [30 N·m around its middle axis, 22 N·m around the others, and 200 to 300 N](https://ksensors.co.kr/?p=309114), and

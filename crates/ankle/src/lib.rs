@@ -42,6 +42,7 @@ use outrigger::{
     floor::Foot,
     joint::Places,
     limits::Limits,
+    motor::{Build, Heat},
     need::Need,
     seeing::Seeing,
     smooth::{Settings, Smooth},
@@ -288,6 +289,35 @@ pub fn point(along: f32, across: f32, far: f32) -> Option<[f32; 2]> {
     let hit = LIDAR.place(Side::Right) + LIDAR.turned(Side::Right) * way * far;
     Some([hit.x, hit.z])
 }
+
+/// How the `CubeMars` AK80-8 is built, and how it gets warm. **Nobody has measured ours yet.**
+///
+/// - Gears, constant, resistance, current, inertia of the rotor and friction without a load are from its datasheet. An older one has half of that inertia. But on a
+///   test stand, the sister AK80-9 had 0.0092 kg·m² behind its gears ([Nesler and others 2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC9427014)), and that fits the new one.
+/// - How friction grows with the load is from that paper as well: 8.8 %.
+/// - `softens` is chosen so that 21 A give the 25 N·m of the datasheet. The AK80-9 lost about as much.
+/// - The 10 ms from 10 to 90 % of a step were measured with the AK80-9 and another driver ([Zhao and others 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11548846/)).
+///   Our `ODrive` may be faster.
+/// - The heat is that of a motor of the same kind, from the code of the [Open Source Leg](https://github.com/neurobionics/opensourceleg). It fits: with the rated
+///   10 N·m, the winding would end at about 100 °C.
+pub const MOTOR: Build = Build {
+    gear: 8.0,
+    constant: 0.199,
+    softens: 0.0086,
+    most: 21.0,
+    resistance: 0.43,
+    volts: 48.0,
+    follows: 0.0046,
+    rotor: 1.2326e-4,
+    sticks: 0.75,
+    rubs: 0.088,
+    heat: Heat {
+        winding: 16.3,
+        housing: 512.0,
+        inside: 1.07,
+        outside: 1.94,
+    },
+};
 
 /// What the `CubeMars` AK80-8 can do: 25 N·m at most, and 10 N·m forever. The 20 s to warm up are a guess, and so is the rate. How fast it may be on a
 /// person is not known yet.

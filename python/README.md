@@ -184,8 +184,13 @@ python -m unittest test_module test_bench
 | `MUJOCO_GL=egl python -m bench.film walk.mp4` | A video of two walks next to each other | 4 minutes |
 | `python -m bench.tune walker.txt` | Lets the person learn to walk with another device, speed or slope, or with help | 5 to 15 minutes |
 
-Both legs carry the first device: a guess of 1.5 kg on each, with friction in the motor and a delay of 4 ms. The files in `bench/walkers` are
+Both legs carry the first device: a guess of 1.5 kg on each, the motor of [`crates/ankle`](../crates/ankle/README.md#the-motor) and a delay of 4 ms. The files in `bench/walkers` are
 walkers that learned to walk with it.
+
+**Since December 31, 2026, the motor has a rotor.** Before, it was a perfect one with friction. With the rotor, which makes the foot about 60 % harder to turn, most of the old walkers fell within
+a second, even with the motor off. `level`, `slow` and `up` have learned anew since, and so
+have `used_lidar`, `used_lidar_2` and `used_drop_lidar` with the lidar controller. The walkers of the older controllers have not, and keep the old device, which is `BEFORE` in `bench/walker.py`. All tables here with an earlier date are
+from before.
 
 ### What came out so far
 
@@ -256,7 +261,7 @@ They are only right for this simulated person. For real people, the same command
 - **It does not show** how much a person would gain. The muscles follow fixed reflexes. They only learn to use the help in `bench.tune`, and not like people do.
 - The walker is not very human. It hits the floor with 4.6 times its weight, where people reach about 1.2, and bends its knees too far.
 - It falls easily if anything about it changes, such as the weight on its legs. `bench.tune` is for that.
-- `Device` in `bench/walker.py` has guesses for weight, friction and delay. Replace them once the device exists.
+- `Device` in `bench/walker.py` has guesses for weight and delay, and a motor that nobody has measured. Replace them once the device exists.
 
 ## In your own simulation
 
@@ -824,3 +829,26 @@ All numbers in this file from before December 31, 2026 are from the old sensors.
 **What it needs:** both IMUs on stiff parts, and their places to about a cm. In reality, the bar and the plate bend a little, which nobody has measured. Look at the difference on the bench before trusting
 the 6°.
 
+### With a real motor
+
+December 31, 2026. Before, the simulated motors did at once what they were told to, but for 4 ms of delay and 0.75 N·m of friction. Now all three simulators have the motor of [`crates/ankle`](../crates/ankle/README.md#the-motor).
+Its rotor is twice as hard to turn as we had thought, its friction grows with the load, a new torque needs about 10 ms, and it gets warm. Nobody has measured ours, so `checks` also draws motors that are 15 % weaker or 10 % stronger than their datasheet.
+
+**The controller does as well as before.** Nothing in it was changed.
+
+| Falls | Old motor | Real motor |
+| --- | --- | --- |
+| `course`: drop foot, errors by chance, all grounds | 1 of 42 | 0 of 42 |
+| `course`: healthy, the same | 0 of 42 | 0 of 42 |
+| `course`: drop foot, stairs up, errors by chance | 0 of 48 | 0 of 48 |
+| `course`: drop foot, stairs up, errors at their limits | 0 of 12 | 0 of 12 |
+| MyoAssist: healthy, used to the device | 0 of 72 | 0 of 72 |
+| MyoAssist: weak shin, and learned to walk with it | 9 of 36 | 11 of 36 |
+| [With muscles](../sim/README.md#the-motor): drop foot, healthy | 5, 0 of 48 | 1, 0 of 48 |
+
+- **What reaches the leg** in `course`: 0.83 of what it should without errors, and it was 0.82. The similarity is 0.855, and it was 0.866. With errors by chance, it is 0.80 and 0.872.
+- **The walkers of MyoAssist had to learn anew, and that matters more than the motor.** One that had learned with the older controller `smooth` and the real motor fell after 2.5 s with the lidar controller, in 36 of 36 walks. After it had
+  learned with the lidar controller, it fell in none of 36.
+- **Whoever learned with healthy shins mostly falls when one gets weak all of a sudden:** 61 of 72 with the real motor. The same learning with the old motor gives 63 of 72. The older walkers fell in 21 of 72. So this test says more about
+  the walker than about the device.
+- **How warm it gets** is in [`crates/ankle`](../crates/ankle/README.md#the-motor).

@@ -230,6 +230,30 @@ class Walks(unittest.TestCase):
         self.assertLess(column(log, "r_motor")[walks].min(), -5)
         self.assertIsNotNone(put_on(draw, self.known, lifts=False)[0].go()[1])
 
+    def test_the_motor_is_the_one_of_the_library(self):
+        walk, holds = run("level", 0), []
+        model, wanted = walk.model, {"r": 8.0, "l": 0.0}
+
+        def steady(side):
+            def torque(*_):
+                holds.append((side, float(model.dof_frictionloss[walk.frame["rl".index(side)]])))
+                return wanted[side]
+
+            return torque
+
+        walk.controllers = {side: steady(side) for side in "rl"}
+        log, _ = walk.go(1.5)
+        motor = column(log, "r_motor")
+        # The delay of 4 ms, and then the current needs some ms more.
+        self.assertEqual(abs(motor[:2]).max(), 0)
+        self.assertLess(motor[2], 4)
+        self.assertAlmostEqual(motor[100:].mean(), 8, delta=0.05)
+        # With a load, the gears hold harder.
+        self.assertAlmostEqual(max(hold for side, hold in holds if side == "r"), 0.75 + 0.088 * 8, delta=0.02)
+        self.assertAlmostEqual(max(hold for side, hold in holds if side == "l"), 0.75, delta=0.01)
+        self.assertAlmostEqual(model.dof_armature[walk.frame[0]], walk.motors["r"].inertia, delta=1e-4)
+        self.assertGreater(walk.motors["r"].winding, walk.motors["l"].winding + 0.5)
+
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)
 
@@ -241,7 +265,7 @@ class Walks(unittest.TestCase):
         self.assertIsNone(fell)
         time = column(log, "time")
         self.assertGreater(column(log, "r_motor")[time < 5].max(), 5)
-        self.assertEqual(abs(column(log, "r_motor")[time > 5.1]).max(), 0)
+        self.assertLess(abs(column(log, "r_motor")[time > 5.1]).max(), 1e-6)
 
 
 class Sits(unittest.TestCase):

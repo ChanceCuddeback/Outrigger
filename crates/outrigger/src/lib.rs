@@ -15,6 +15,7 @@ pub mod insole;
 pub mod joint;
 pub mod limits;
 pub mod moment;
+pub mod motor;
 pub mod need;
 pub mod prefer;
 pub mod probe;

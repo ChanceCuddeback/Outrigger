@@ -9,7 +9,7 @@ use outrigger_sim::muscle::{Fiber, Shape, Tendon, Traits};
 use outrigger_sim::reflex::{Gains, Muscle};
 use outrigger_sim::setup::Setup;
 use outrigger_sim::trial::{MODELS, exam};
-use outrigger_sim::walker::{Made, Muscles, Numbers, Person, Settings, Walker, model};
+use outrigger_sim::walker::{Device, Made, Muscles, Numbers, Person, Settings, Walker, model};
 use outrigger_sim::world::{Blueprint, World};
 
 fn numbers(name: &str) -> Numbers {
@@ -17,9 +17,24 @@ fn numbers(name: &str) -> Numbers {
     Numbers::read(folder.join(name)).unwrap()
 }
 
+/// These walkers learned to walk before the motor had a rotor, and the tests here are about muscles and nerves. So they wear it without one.
+fn learned_with() -> Device {
+    Device {
+        rotor: 0.0,
+        ..Device::default()
+    }
+}
+
+fn worn() -> Settings {
+    Settings {
+        device: learned_with(),
+        ..Settings::default()
+    }
+}
+
 fn walker(muscles: Muscles, name: &str) -> Walker {
     let person = Person::new(Ground::level(), muscles).unwrap();
-    Walker::new(&person, &numbers(name), &Settings::default()).unwrap()
+    Walker::new(&person, &numbers(name), &worn()).unwrap()
 }
 
 #[test]
@@ -186,6 +201,7 @@ fn half_the_passive_pull_makes_the_soft_walker_sturdier() {
             };
             let setup = Setup {
                 muscles: muscles.with(traits),
+                settings: worn(),
                 ..Setup::default()
             };
             let level = setup.person().unwrap();

@@ -176,7 +176,12 @@ fn no_energy_appears_or_disappears() {
             ..default
         },
     ];
-    for cuff in cuffs {
+    // A heavier rotor hits the flesh harder.
+    let heavy = cuffs.map(|cuff| Cuff {
+        rotor: 0.01,
+        ..cuff
+    });
+    for cuff in cuffs.into_iter().chain(heavy) {
         for seconds in [0.0005, STEP, 0.01] {
             let (worst, all) = balance(cuff, seconds);
             assert!(all > 1.0, "{all}");
@@ -385,7 +390,7 @@ fn smaller_steps_come_closer() {
     assert!(half < 0.3 * large, "{half} after {large}");
     // The moment when the rotor hits the flesh is only known to a small step. (First order)
     let [usual, large, small] = errors(Cuff::default(), [STEP, 2.5e-4, 2.5e-5]);
-    assert!(usual < 2e-4, "{usual}");
+    assert!(usual < 4e-4, "{usual}");
     assert!(small < 0.3 * large, "{small} after {large}");
 }
 
@@ -550,7 +555,9 @@ fn what_is_not_a_number_changes_nothing() {
 
 /// The equations of `python/course/walk.py` in tiny steps. Gives the torque of the cuff and the encoder every `STEP`.
 fn course(motor: impl Fn(f64) -> f64, ankle: impl Fn(f64) -> f64, seconds: f64) -> Vec<(f64, f64)> {
-    let (slack, stiffness, damping, rotor, drag) = (1.5_f64.to_radians(), 300.0, 3.0, 0.0039, 0.75);
+    let (slack, stiffness, damping, drag) = (1.5_f64.to_radians(), 300.0, 3.0, 0.75);
+    // 1232.6 g·cm² behind gears of 8:1.
+    let rotor = 1232.6e-7 * 64.0;
     let (tiny, each) = (1e-6, 2000);
     // Of the frame against the foot, so the other way round than the encoder.
     let (mut angle, mut rate) = (-ankle(0.0), 0.0_f64);

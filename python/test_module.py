@@ -46,6 +46,28 @@ class Module(unittest.TestCase):
         rust = subprocess.run(command, cwd=HERE.parent / "recordings", check=True, capture_output=True, text=True)
         self.assertEqual(ours, [float(line) for line in rust.stdout.split()])
 
+    def test_the_motor_is_late_and_rubs_and_gets_warm(self):
+        motor, weak = outrigger.Motor(), outrigger.Motor(air=40.0, strength=0.85, sticks=0.5, rubs=0.0)
+        # 1232.6 g·cm² behind gears of 8:1.
+        self.assertAlmostEqual(motor.inertia, 1232.6e-7 * 64)
+        first, _ = motor.step(10.0, 0.0, 0.0046)
+        # After one time constant, 63 % of the current is there.
+        self.assertAlmostEqual(first / 10, 0.63, delta=0.03)
+        for _ in range(100):
+            torque, drag = motor.step(10.0, 0.0, 0.002)
+            less, same = weak.step(-10.0, 0.0, 0.002)
+        self.assertAlmostEqual(torque, 10.0, delta=0.02)
+        self.assertAlmostEqual(drag, 0.75 + 0.088 * 10, delta=0.01)
+        # Its housing is 15 K warmer, and warm magnets are 0.11 % weaker for each K.
+        self.assertAlmostEqual(less, -8.5 * (1 - 15 * 0.0011), delta=0.02)
+        self.assertEqual(same, 0.5)
+        self.assertGreater(motor.winding, motor.housing)
+        self.assertGreater(motor.housing, 25.0)
+        before = motor.winding
+        with self.assertRaises(ValueError):
+            motor.step(float("nan"), 0.0, 0.002)
+        self.assertEqual(motor.winding, before)
+
     def test_says_what_is_wrong(self):
         hinge = [[0, 1, 0], [0, 1, 0], [0, 0, 1], [0, 0, 1]]
         with self.assertRaisesRegex(ValueError, "no law push with 1 numbers"):
