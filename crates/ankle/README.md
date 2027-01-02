@@ -20,11 +20,11 @@ In mm from the origin. *Outward* is away from the other leg, so the left device 
 | What | On | Forward | Outward | Up | How it is turned |
 | --- | --- | --- | --- | --- | --- |
 | Cuff | slides on the bar | | | above the lidar, 300 for 1.63 to 1.75 m | |
-| Middle of the ankle | | 0 | -82 | 0 | |
+| Middle of the ankle | | 0 | -73 | 0 | |
 | Lower side of the plate | plate | | | -80 | |
 | IMU of the foot | plate | 60 | -22 | -60 | Its axes are x, y and z of the plate |
-| IMU of the shank | bar | 0 | -32 | 190 | Its axes are x, y and z of the bar |
-| Lidar | bar | 0 | 38 | 220 | The middle of its view points forward and 44° down. Its long side (55°) is the way of walking, its short one (42°) goes across |
+| IMU of the shank | bar | 0 | -23 | 190 | Its axes are x, y and z of the bar |
+| Lidar | bar | 0 | 47 | 220 | The middle of its view points forward and 44° down. Its long side (55°) is the way of walking, its short one (42°) goes across |
 
 Both IMUs have the same attitude, so they read the same while the ankle is at a right angle. Nobody has to walk first to find out how they sit.
 
@@ -32,8 +32,8 @@ The lidar does not use the inner 35 % of its view, because the foot and the actu
 
 **The cuff slides, and no sensor moves with it.** The controller does not need to know how high the cuff is.
 
-**There are 9.5 mm of room between the actuator and the bar.** They were for a force and torque sensor, which the device does not have any more. Nothing was moved since, so the
-actuator, the IMU on the bar and the lidar could all sit that much closer to the leg.
+**Until January 1, 2027, the actuator sat 9 mm further out,** because a force and torque sensor was between it and the bar. Now it is 73 mm from the middle of the ankle, and was 82.
+The IMU on the plate came closer with it. The bar, its IMU and the lidar are where they were on the leg, so their numbers here grew by 9 mm: all of them count from the actuator.
 
 ## Why the lidar is there
 

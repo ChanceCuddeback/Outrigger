@@ -107,12 +107,13 @@ impl Mount {
 
 /// How far the middle of the actuator is outside of the middle of the ankle, in m.
 ///
-/// From the leg outward: 42 mm of ankle, shoe and air, 6 mm of bar, 3 mm of adapter, 9.5 mm of room, and 44 mm of actuator. The ankle, the bar
-/// and the adapter are guesses.
+/// From the leg outward: 42 mm of ankle, shoe and air, 6 mm of bar, 3 mm of adapter, and 44 mm of actuator. The ankle, the bar and the adapter are
+/// guesses.
 ///
-/// **The room was for a force and torque sensor, which the device does not have any more.** Nothing was moved since, so the actuator, the IMU on the
-/// bar and the lidar could all sit 9.5 mm closer to the leg.
-pub const OUTSIDE: f32 = 0.082;
+/// **Until January 1, 2027, it was 82 mm,** because a force and torque sensor of 9.5 mm was between the adapter and the actuator. Without it, the
+/// actuator came 9 mm closer to the leg, and the IMU on the plate with it. The bar stayed where it is on the leg. So what is on the bar is now 9 mm
+/// further out from the actuator: its [IMU](BAR_IMU) and the [lidar](LIDAR).
+pub const OUTSIDE: f32 = 0.073;
 /// How far the axis is above the lower side of the plate, in m.
 pub const HEIGHT: f32 = 0.08;
 
@@ -126,7 +127,7 @@ pub const PLATE_IMU: Mount = Mount {
 /// the same while the ankle is at a right angle. How high it sits does not matter for how fast it turns, but the check of the encoder has to know it to about a cm.
 pub const BAR_IMU: Mount = Mount {
     part: Part::Bar,
-    place: [0.0, -0.032, 0.19],
+    place: [0.0, -0.023, 0.19],
     turn: [0.0; 3],
 };
 /// The lidar, on the outside of the bar, on the part that does not slide with the cuff. Its x is the middle of its view, which points forward and 44° down.
@@ -146,7 +147,7 @@ pub const BAR_IMU: Mount = Mount {
 /// Below 21.5 cm, no angle does all three. 22 cm leave 44°. **If it sits higher, it has to look down more:** 45 to 50° at 25 cm, and 47 to 55° at 28 cm.
 pub const LIDAR: Mount = Mount {
     part: Part::Bar,
-    place: [0.0, 0.038, 0.22],
+    place: [0.0, 0.047, 0.22],
     turn: [0.0, 0.768, 0.0],
 };
 /// How much the lidar sees along the way of walking and across it, in rad. Those are 55° and 42°, of an ST VL53L9CX.
