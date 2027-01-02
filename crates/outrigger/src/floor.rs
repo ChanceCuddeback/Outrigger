@@ -104,8 +104,12 @@ pub struct Floor {
 }
 
 /// Turns forward and up by `tilt`, in rad. If the toes go up, forward becomes up.
-fn turn([x, z]: [f32; 2], tilt: f32) -> [f32; 2] {
-    let (sin, cos) = ComplexField::sin_cos(tilt);
+fn turn(point: [f32; 2], tilt: f32) -> [f32; 2] {
+    turn_by(point, ComplexField::sin_cos(tilt))
+}
+
+/// The same with the sine and the cosine of the tilt.
+fn turn_by([x, z]: [f32; 2], (sin, cos): (f32, f32)) -> [f32; 2] {
     [x * cos - z * sin, x * sin + z * cos]
 }
 
@@ -257,8 +261,10 @@ impl Floor {
             return;
         }
         let [x, z, tilt] = self.past[(self.next + KEPT - 1 - old) % KEPT];
+        // Once for all points, because this takes a chip longer than all the rest.
+        let sin_cos = ComplexField::sin_cos(tilt + lean);
         let place = |point: &[f32; 2]| {
-            let [ahead, up] = turn(*point, tilt + lean);
+            let [ahead, up] = turn_by(*point, sin_cos);
             (up.is_finite() && ahead >= self.foot.from).then_some((
                 [x + ahead, z + up],
                 1.0 / (1.0 + ahead * ahead / (FAR * FAR)),

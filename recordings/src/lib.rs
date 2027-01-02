@@ -7,3 +7,4 @@ pub mod made_up;
 pub mod score;
 pub mod shape;
 pub mod trial;
+pub mod worn;

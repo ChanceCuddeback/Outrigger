@@ -233,7 +233,8 @@ impl<const N: usize> Controller for Calf<N> {
         let sum: f32 = readings.iter().sum();
         let Some(common) = self.common() else {
             let (average, seen) = &mut self.state.first;
-            if sum > 0.0 || *seen > 0.0 {
+            // Without any time, there is nothing to average. The very first reading may be like that.
+            if seconds > 0.0 && (sum > 0.0 || *seen > 0.0) {
                 *seen += seconds;
                 *average += (sum - *average) * seconds / *seen;
             }
