@@ -18,6 +18,8 @@
 //! With [`standing_on`](Smooth::standing_on), an error-state Kalman filter takes the tilt of the foot from the floor that its ball stands on, see [`tilt`](crate::tilt).
 //! The simpler filter of [`ankle`](crate::ankle) goes on beside it. If they are 20° apart, there is no trust.
 //!
+//! With an insole, [`feel_calf`](Smooth::feel_calf) replaces load and push point by what the calf really does, as far as the insole is sure. That is for tests.
+//!
 //! With [`lifting`](Smooth::lifting), it also holds up the toes, as far as the foot is in the air, with the same trust. That torque is negative.
 //! With [`clearing`](Smooth::clearing), it lifts them higher for the next steps if they came too close to the floor. With
 //! [`looking`](Smooth::looking) and a small lidar, it lifts them higher before a step up.
@@ -63,6 +65,7 @@ use trimline::{
 use crate::{
     ahead::{Ahead, Look},
     ankle::{Ankle, Hinge, JointAngle, wrap},
+    calf::Felt,
     clearance::Clearance,
     joint::{Places, SharedJoint},
     limits::{Guard, Limits},
@@ -152,6 +155,8 @@ pub struct Smooth {
     weak: Option<f32>,
     /// How much the other leg needs the lift, from 0 to 1.
     other_needs: f32,
+    /// What an insole says, if there is one.
+    felt: Option<Felt>,
 }
 
 /// What changes from moment to moment. None of it is a decision.
@@ -183,6 +188,8 @@ struct State {
     lost: f32,
     /// The worst contradiction lately: 1 is as much as it may be. See [`Smooth::doubt`].
     doubt: f32,
+    /// What the insole said last about the calf, in N·m, and how much that counts.
+    calf: (f32, f32),
     torque: f32,
 }
 
@@ -261,6 +268,8 @@ const DOUBTS: (f32, f32) = (0.65, 1.0);
 const MOST_DOUBT: f32 = 2.0;
 /// How long it remembers a doubt, in s.
 const FORGIVES: f32 = 4.0;
+/// How long the geometry takes to take over from an insole that is not sure anymore, in s, and the other way round.
+const TAKES_OVER: f32 = 0.03;
 /// After a longer gap than this, in s, it starts anew.
 const LONGEST_GAP: f32 = 0.1;
 
@@ -280,6 +289,7 @@ impl State {
         stuck: 0.0,
         lost: 0.0,
         doubt: DOUBTS.1,
+        calf: (0.0, 0.0),
         torque: 0.0,
     };
 }
@@ -370,6 +380,7 @@ impl Smooth {
             shares: [1.0; 2],
             weak: None,
             other_needs: 0.0,
+            felt: None,
         }
     }
 
@@ -454,6 +465,21 @@ impl Smooth {
     /// [`Warmth::shares`].
     pub const fn hear_need(&mut self, share: f32) {
         self.other_needs = if share > 0.0 { share.min(1.0) } else { 0.0 };
+    }
+
+    /// Takes what an [insole](crate::calf) says about the calf. Tell it in every moment, and `None` if there is nothing new.
+    ///
+    /// As far as the insole is sure, the torque that the ankle has to hold is then what the calf does and what the motor did a moment ago, and not what the
+    /// geometry says. So it also fits if the weight or the size of the person is set wrong, and if the floor pushes harder than the weight. If the insole gets
+    /// unsure, the geometry takes over within a tenth of a second.
+    ///
+    /// **This is for tests, and not for a device yet.** In MyoAssist, a push that follows the calf made healthy people fall in 20 of 32 walks, and the geometry in 1 of 16.
+    /// It is not the strength: a stronger push from the geometry made 2 of 16 fall. Without calling this, an insole only measures.
+    ///
+    /// **The more a leg [needs](Self::needed) the lift, the less this counts.** In simulation, people with drop foot fell more often if the weak leg got a share of what the insole
+    /// says, because that pushes longer.
+    pub fn feel_calf(&mut self, felt: Option<Felt>) {
+        self.felt = felt.filter(|felt| felt.calf.is_finite() && (0.0..=1.0).contains(&felt.sure));
     }
 
     /// How much of the lift the person needs, from 0 to 1. Always 1 without [`as_needed`](Self::as_needed).
@@ -766,6 +792,15 @@ impl Smooth {
         let lift = needed * state.air * lift.torque(tilt, bend, ankle.rate, state.pushed);
         // Who needs the lift cannot do without the device. That goes for both legs.
         let depends = needed * self.lift.share.clamp(0.0, 1.0);
+        // An insole feels the calf itself. What the motor lifts, it takes off the shin and not off the calf. In simulation, people with drop foot fell if the weak leg got
+        // all that the insole says, because that pushes longer.
+        let (calf, counts) = &mut state.calf;
+        let sure = self.felt.map_or(0.0, |felt| {
+            *calf += (felt.calf - *calf) * felt.sure;
+            felt.sure * (1.0 - depends)
+        });
+        *counts += (sure - *counts) * new(seconds, TAKES_OVER);
+        let needs = needs + *counts * (*calf + state.torque.max(0.0) - needs);
         let weak = self.weak.map_or(share, |weak| weak.min(share));
         let push = ((share + (weak - share) * depends) * needs).max(snug * state.load);
         if let Some(warmth) = &mut self.warmth {

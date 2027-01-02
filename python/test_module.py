@@ -94,5 +94,23 @@ class Module(unittest.TestCase):
         self.assertAlmostEqual(fit.scale() * 800, 9.81, places=2)
 
 
+    def test_an_insole_says_how_hard_the_calf_works(self):
+        # The feet take turns for 0.5 s each, and push right on the third row, which feels a fifth of the force.
+        calves = [outrigger.Calf(80.0, -0.055) for _ in range(2)]
+        place = outrigger.device()["rows"][2] - 0.055
+        said = [None, None]
+        for i in range(5_000):
+            for foot in (0, 1):
+                on = (i // 100) % 2 == foot
+                cells = [80.0 * 9.81 / 15 if on and 6 <= k < 9 else 0.0 for k in range(12)]
+                calves[foot].hear(said[1 - foot] and said[1 - foot][1])
+                said[foot] = calves[foot].step(cells, 0.005)
+        calf, force, sure = said[1]
+        self.assertAlmostEqual(calf, 80 * 9.81 * place, delta=3)
+        self.assertAlmostEqual(force, 1, places=1)
+        self.assertGreater(sure, 0.9)
+        self.assertIsNone(calves[0].step([float("nan")] * 12, 0.005))
+
+
 if __name__ == "__main__":
     unittest.main()

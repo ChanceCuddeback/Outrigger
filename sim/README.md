@@ -64,6 +64,7 @@ Each one prints its options if it gets a wrong one.
 | `nerves.rs` | How often the reflexes answer, and how late they feel |
 | `trial.rs` | Pushes, slopes, bumps, long walks, steps, stairs and ramps to judge walkers by |
 | `sensors.rs`, `exo.rs` | IMUs, insole, encoder, distance sensor and lidar, and the controllers of `outrigger`. The ankle device has its sensors where [`crates/ankle`](../crates/ankle) says |
+| `sheet.rs` | The insole between foot and plate |
 | `tune.rs` | The search for the numbers of a walker (CMA-ES) |
 | `stride.rs`, `adapt.rs` | Getting used to a motor from stride to stride |
 
@@ -297,6 +298,23 @@ with the cuff at 27 to 36 cm:
   never learned to do without.
 - **So it must not take more than it has to.** A first version was twice as careful with what it was unsure about. It took most of the push right after the board was switched on with a warm motor, and 12 of 12 fell.
 - **The best protection is a break before that.** The shares fall slowly, long before the limits.
+
+### The insole
+
+January 2, 2027. `--insole yes` puts an insole between foot and plate ([`sheet.rs`](src/sheet.rs)), and lets it steer the motor. `--insole -0.04:0.04:0.12:0.18` says where its rows are. `sturdy`, 48 walks of 40 s each, a push of 0.3 N·m per kg:
+
+| Insole | How far off the torque of the ankle is: right, left | Healthy, fell | Drop foot, fell |
+| --- | --- | --- | --- |
+| None | 14.5, 15.9 N·m | 0 | 0 |
+| Rows spread evenly | 13.3, 16.0 N·m | **7** | 1 |
+| Rows at heel, arch, ball and toes | 11.8, 14.2 N·m | 0 | 3 |
+| The same, and a motor at its limits | | | 1 |
+
+- **In this model, the floor pushes on two points,** at the heel and at the ball. Each has 37 % of the force. Spread evenly, the ball is right between two rows, and both read too little. A real foot is wider than a point, so this is the worst case.
+- **The walker bobs more than people do.** In 100 ms, its weight is off by 45 % on average, and that of people by about 18 %. A first version of the insole took that for a fault. Now it compares both feet: what bobs is the same for both, and a
+  dead cell is not.
+- **That first version also gave a row a negative scale,** to explain the bobbing. That made the torque twice as wrong, and it was sure of it. Now each scale has to stay within half and double of the others.
+- **The load sensors of the model miss a third of the weight,** because the plate of the device and some contacts are not in them. The insole takes the contacts themselves. Force times distance then fits to the torque of the ankle.
 
 ### How the IMUs feel
 

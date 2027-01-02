@@ -9,6 +9,7 @@ from checks.draws import RANGES, Draw, nominal, put_on, with_lidar
 from course import drop, terrain
 from course.exos import CLEARANCE, LOOK, NEED, SHARE, reactive, rolling_for, smooth_for
 from course.fit import check
+from course.insole import Sheet
 from course.lidar import Eye, Lidar
 from course.people import PEOPLE, fit, run
 from course.person import GRAVITY, SIDES, Exo
@@ -270,6 +271,33 @@ class Walks(unittest.TestCase):
         # The housing is too warm, but the winding can still bear it.
         self.assertGreater(seen["drop foot"][0][0], seen["healthy"][0][0] + 0.2)
         self.assertEqual(seen["drop foot"][0][1], 1.0)
+
+    def test_an_insole_knows_the_torque_better_than_the_geometry(self):
+        def walk(ground, insole=None, scales=None):
+            walk, devices = put_on(nominal(ground, 0), self.known, insole=insole, scales=scales, **with_lidar(False))
+            said, step = [], walk.controllers["r"]
+
+            def watched(*senses):
+                torque = step(*senses)
+                said.append(devices["r"].needs or 0.0)
+                return torque
+
+            walk.controllers["r"] = watched
+            log, fell = walk.go()
+            self.assertIsNone(fell)
+            walks = column(log, "time") > STAND + 1
+            off = np.array(said)[: len(log)] - column(log, "r_calf") - column(log, "r_cuff")
+            return walk, np.sqrt(np.mean(off[walks] ** 2)) / walk.weight
+
+        def insole():
+            return [Sheet(number, PEOPLE[0].heel) for number in (0, 1)]
+
+        learned, _ = walk("level", insole())
+        scales = {side: learned.calves[side].scales for side in "rl"}
+        _, without = walk("stairs up")
+        _, felt = walk("stairs up", insole(), scales)
+        self.assertGreater(without, 0.22)
+        self.assertLess(felt, 0.16)
 
     def test_it_lets_go_when_the_insole_breaks(self):
         walk = run("logs", 0)

@@ -901,3 +901,39 @@ that begins at 105 and 80 °C, in air of 40 °C.
 - 12 of the 14 healthy falls with a hot motor are one walker, `used_strong_2`. It falls after 1.5 s each time, as soon as the push is weaker than what it learned with.
 - **What reaches the motor** looks as much like the push of the ankle as before (similarity 0.89 to 0.95). Of its size, 75 to 86 % arrive, and it was 78 to 90 %.
 - **What the heat does to it** is in [`crates/ankle`](../crates/ankle/README.md#how-hard-it-pushes).
+
+### An insole that feels the calf
+
+January 2, 2027. The [insole](../crates/ankle/README.md#the-insole) (FSR-12 of FSRTEK) lies between foot and plate, and `outrigger::calf` makes the torque of the calf of it. In `course`, 21 walks of three healthy people on seven grounds, after a
+walk of 9 s on level ground in which it found its scales. Here the insole also steers the motor.
+
+| Insole | How far off the torque of the ankle is | Calf, compared to no motor | Torque of the motor (RMS) |
+| --- | --- | --- | --- |
+| None. Load and push point come from the geometry | 0.29 N·m per kg | 66 % | 10.7 N·m |
+| None, with more push | 0.28 | 64 % | 11.4 N·m |
+| Rows spread evenly | **0.16** | 61 % | 11.6 N·m |
+| Rows at heel, arch, ball and toes | 0.18 | 61 % | 11.8 N·m |
+| Evenly, but it lies 1 cm further forward or back than thought | 0.15, 0.19 | 63, 60 % | 11.1, 12.1 N·m |
+| Evenly, and flesh and shoe spread the force by 1 cm in place of 2 | 0.28 | 66 % | 10.4 N·m |
+| The row at the ball of one foot dies after 5 s | 0.19 | 63 % | 11.2 N·m |
+| The row at the toes of one foot dies after 5 s | 0.26 | 67 % | 10.4 N·m |
+
+"Calf" is the square of its torque on average, because that is about how tired it gets.
+
+- **It measures well.** The error is about half, and 0.11 to 0.16 uphill, on stairs and over logs.
+- **But steering with it is not good yet.** In `course`, people follow a planned walk, so they cannot show that. Where they have to keep their balance, they fall more often:
+
+  | Falls | Without | Rows spread evenly | Rows at heel, arch, ball and toes |
+  | --- | --- | --- | --- |
+  | MyoAssist, two healthy walkers that learned with this push | 1 of 16 | 9 of 16 | 11 of 16 |
+  | MyoAssist, a healthy one that learned with less push | 5 of 8 | 8 of 8 | 8 of 8 |
+  | MyoAssist, weak shin | 3 of 8 | 1 of 8 | 1 of 8 |
+  | [With muscles](../sim/README.md#the-insole), healthy | 0 of 48 | 7 of 48 | 0 of 48 |
+  | With muscles, drop foot | 0 of 48 | 1 of 48 | 3 of 48 |
+
+- **It is not the strength of the push, but that it follows the calf.** With a push of 0.4 N·m per kg from the geometry, the motor made 10.7 N·m, and 2 of 16 fell. With 0.2 from the insole, it made 4.5 N·m, and 5 of 16 fell. With the insole counting for half, it was 6 of 16.
+  The reflexes of these walkers follow the force in the calf themselves. Whether that is the reason is not tested.
+- **It saves little as well:** 61 % in place of 64 % with about the same torque of the motor.
+- **So the insole only measures** unless somebody calls `feel_calf`. That is what is needed to learn how a calf answers to the motor.
+- **A weak leg never gets its push from the insole.** With muscles, 15 of 48 people with drop foot fell with that, because what the insole says pushes longer.
+- **Nobody knows where the cells of the real insole are.** Its maker shows that only in a picture.

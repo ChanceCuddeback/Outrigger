@@ -60,6 +60,12 @@ impl Exo for Later<'_> {
             device.warm(side, celsius);
         }
     }
+
+    fn press(&mut self, side: Side, cells: &[f64; outrigger_ankle::CELLS]) {
+        if let Device::Lidar(device) = self.device {
+            device.press(side, cells);
+        }
+    }
 }
 
 fn walk(setup: &Setup, numbers: &Numbers, found: &mut Found) -> Result<(), Error> {
@@ -76,12 +82,19 @@ fn walk(setup: &Setup, numbers: &Numbers, found: &mut Found) -> Result<(), Error
         }
         Kind::Lidar(share) => {
             walker.sit_on_device(Lidar::default());
+            if let Some(rows) = setup.insole {
+                walker.lie_on_plate(setup.settings.seed, rows);
+            }
             let wearer = Wearer::new(&walker.world().blueprint(), walker.sensors())?;
             let known = PerSide {
                 right: setup.known,
                 left: false,
             };
-            Device::Lidar(Box::new(Seeing::new(&wearer, share, known)?))
+            let seeing = Seeing::new(&wearer, share, known)?;
+            Device::Lidar(Box::new(match setup.insole {
+                Some(rows) => seeing.on_rows(rows, wearer.kg),
+                None => seeing,
+            }))
         }
         _ => {
             return Err(Error::Input(

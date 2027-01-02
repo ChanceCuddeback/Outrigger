@@ -20,11 +20,12 @@ use crate::muscle::{Fiber, Shape, Tendon, Traits, pullers, reach};
 use crate::nerves::{Lines, Nerves};
 use crate::reflex::{Aim, Drive, Gains, LegSenses, Muscle, Reflexes, Senses};
 use crate::sensors::{CuffPush, Frame, Lidar, Sensors};
+use crate::sheet::Sheet;
 use crate::stride::Meter;
 use crate::world::{Actuator, Blueprint, Body, Error, Joint, Sensor, World};
 use crate::{GRAVITY, PerSide, Side};
 use outrigger::motor::{Build, Motor};
-use outrigger_ankle::MOTOR;
+use outrigger_ankle::{MOTOR, ROWS};
 use trimline::skeg::Elapsed;
 
 /// A cuff that is stiffer than this, in N·m/rad, makes the light foot shake in the air at steps of 2 ms.
@@ -1040,6 +1041,14 @@ impl Walker {
         &self.sensors
     }
 
+    /// Puts an insole with force sensors on both plates, with its rows at these places, in m in front of the ankle. See [`Sheet`].
+    pub fn lie_on_plate(&mut self, seed: u64, rows: [f64; ROWS]) {
+        self.sensors.sheets = PerSide {
+            right: Some(Sheet::new(2 * seed, rows)),
+            left: Some(Sheet::new(2 * seed + 1, rows)),
+        };
+    }
+
     /// Puts the IMUs where they sit on the ankle device, and a lidar on it. See [`Sensors::sit_on_device`].
     pub fn sit_on_device(&mut self, lidar: Lidar) {
         self.feel_pushes();
@@ -1320,6 +1329,9 @@ impl Walker {
         for side in Side::BOTH {
             if let Some(on_bar) = self.sensors.on_bar(side) {
                 exo.touch(side, on_bar);
+            }
+            if let Some(cells) = self.sensors.cells(side) {
+                exo.press(side, cells);
             }
             let wanted = exo.torque(side, &readings[side]);
             if let Some(picture) = self.sensors.picture(side) {
