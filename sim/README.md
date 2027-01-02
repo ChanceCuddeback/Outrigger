@@ -251,7 +251,7 @@ January 1, 2027. `PUSH` went from 0.17 to 0.3 N·m per kg, see [`crates/ankle`](
 | 0.30 (0.26) | 21 |
 | 0.30, and it gets there within 15 s in place of 2 | 21 |
 
-- **Healthy people do not mind:** 0 of 48 fell with 0.3 N·m per kg.
+- **Healthy people do not mind on this floor:** 0 of 48 fell with 0.3 N·m per kg. On [another kind of level floor](#the-stronger-push-on-other-grounds), 38 of 48 did.
 - **With drop foot, 0.2 N·m per kg is the most that is safe here.** So the controller goes down to that by itself, the more somebody needs the lift (`WEAK_SHARE`). With `--exo lidar:0.26`, none of 48 fall now, though it is not
   told that they have drop foot, and 7 of 48 with a motor at its limits, until both legs counted as needed (1 of 48 since then). The table above was made before that. This walker never got used to a device, and those of MyoAssist that did are [here](../python/README.md#a-stronger-push).
 - **Healthy people with a motor at its limits** (`--warm 40:105:80`) do not fall either (0 of 48).
@@ -280,6 +280,35 @@ January 1, 2027. `sturdy`, 48 walks each, 0.3 N·m per kg and a cool motor if no
 
 **With a hot motor, it was something else.** The push on the *healthy* leg fell from 22 to 7 N·m within 8 steps, while the weak leg kept its own. With a cool motor and only the healthy leg at a third of its push, 12 of 48 fell. Whoever has one weak leg depends on
 both devices. So they tell each other now, and with `--warm 40:105:80`, 1 of 48 falls instead of 7.
+
+### The stronger push on other grounds
+
+January 2, 2027. `--exo lidar:0.26`, which is 0.3 N·m per kg, and `lidar:0.15`, which is 0.17, with `--like sturdy --strap snug` and a healthy shin.
+
+**With the stronger push, it matters how MuJoCo computes level ground, so "nobody healthy falls" is not certain.** `Ground::level` is an endless plane. The level ground in front of a step down or a ramp down is a box with the
+same height. Here the step down is 99 m away, and nobody gets there. `sturdy`, 48 walks of 40 s, motors from 1 s on:
+
+| Level ground | No push | 0.17 | 0.3 N·m per kg |
+| --- | --- | --- | --- |
+| Plane | 0 fell | 0 fell | 0 fell |
+| Box (`--ground step:-0.05 --run-up 99`) | 0 fell | 4 fell | **38 fell** |
+
+- With the toes down by 17°, the model's toes touch the plane at 4 points, and the box at 2. That is the likely reason, and nobody has tried to change only that.
+- Neither of them is a real floor under a real shoe. But a push that is only safe on one of them has little to spare. All tables with level ground here are from the plane.
+
+**On ramps and steps, more people fall, too.** `ground`, 24 walks of 15 s, motors from 1 s on, as in the lines "at once" [above](#the-ankle-device-with-its-lidar):
+
+| Ground | No push | 0.17 | 0.3 N·m per kg |
+| --- | --- | --- | --- |
+| Level, plane | 0 | 0 | 0 |
+| Level, box | 0 | 0 | 9 |
+| Uphill 2.4° | 5 | 16 | 24 |
+| Downhill 2.4° | 0 | 2 | 6 |
+| Bumps of 1 cm | 14 | 15 | 18 |
+| Step up of 5 cm | 0 | 0 | 8 |
+
+- **Uphill is worse than the box alone.** Downhill and behind the step, it may all be the box.
+- With 90 m of level ground to get used to it, 5, 4 and 23 of 24 fell uphill. Downhill, 18 of the 19 falls with the strong push came before the ramp, on the box.
 
 ### When the motor is hot
 

@@ -1,10 +1,11 @@
 # outrigger for Python
 
-The controllers of `outrigger` as a Python module, and two simulated persons to put them on. Python calls the same Rust code that a chip runs.
+The controllers of `outrigger` as a Python module, and three simulated persons to put them on. Python calls the same Rust code that a chip runs.
 
 - `course` has a person who walks over slopes, stairs and logs, and stops in between. It only needs MuJoCo.
 - `bench` uses the person with muscles and reflexes of [MyoAssist](https://github.com/neumovelab/myoassist), on level ground. MyoAssist stays as
   it is.
+- `hills` uses the person of [MyoSuite](https://github.com/MyoHub/myosuite), who has 80 muscles and can fall to the side, on [hills and rough ground](#hills-and-rough-ground).
 
 ## Slopes, stairs and logs
 
@@ -262,6 +263,45 @@ They are only right for this simulated person. For real people, the same command
 - The walker is not very human. It hits the floor with 4.6 times its weight, where people reach about 1.2, and bends its knees too far.
 - It falls easily if anything about it changes, such as the weight on its legs. `bench.tune` is for that.
 - `Device` in `bench/walker.py` has guesses for weight and delay, and a motor that nobody has measured. Replace them once the device exists.
+
+## Hills and rough ground
+
+`hills` puts the ankle device with its two IMUs, encoder and lidar on the walker of [MyoSuite](https://github.com/MyoHub/myosuite) 3.2. A neural network that its makers have trained moves the muscles. MyoSuite stays as it is, and
+without the device the walker moves exactly as in MyoSuite, to the last bit. Use an environment of its own, with Python 3.12:
+
+```sh
+cd python
+pip install maturin MyoSuite==3.2.0 torch rsl-rl-lib
+maturin develop --release
+python -m unittest test_hills   # needs no trained walker
+python -m hills.compare         # 2 minutes on four cores
+python -m hills.gait            # 1 minute
+```
+
+The trained walkers (Apache 2.0) come from [huggingface.co](https://huggingface.co/myohub/myosuite-3-baselines). If a firewall lets only `huggingface.co` and `us.aws.cdn.hf.co` through, set `HF_HUB_DISABLE_XET=1`.
+
+**This walker cannot tell yet whether the device helps.** January 2, 2027, MuJoCo 3.17, 24 walks of 5.5 m for each line, a push of 0.3 N·m per kg. The hills are up to 0.63 m high and 19° steep, and the rough ground goes up and down by 8 cm.
+
+| Ground | Without the device: fell | Motors off: fell | With help: fell | Trust of the controller |
+| --- | --- | --- | --- | --- |
+| Level | 0 | 11 | 15 | 0.00 |
+| Hills | 4 | 20 | 22 | 0.00 |
+| Rough | 3 | 6 | 6 | 0.15 |
+
+- **The controller notices that it does not know where the foot is, and lets go** within the first second. On level ground and hills, the motors then do nothing. So the lines "with help" are about a device that is switched off.
+- **That is because the feet of this walker roll to the side,** much further than one would expect of people. The controller only knows the plane of walking. Even a perfect gyroscope around the ankle is soon wrong then:
+
+| Ground | Foot rolled to the side while it carries: middle, 9 of 10 below | A perfect gyroscope around the ankle is off after 1 s by: middle, 9 of 10 below | Most torque of the muscles | Most load |
+| --- | --- | --- | --- | --- |
+| Level | 13°, 30° | 10°, 17° | 2.8 N·m/kg | 3.3 times the weight |
+| Hills | 25°, 33° | 23°, 38° | 3.1 N·m/kg | 3.0 times the weight |
+| Rough | 21°, 29° | 9°, 34° | 2.2 N·m/kg | 2.6 times the weight |
+
+- **The 1.5 kg on each leg and the rotor alone make it fall,** because it was trained without them. It has to learn to walk with the device first.
+- **Drop foot cannot be tried.** With 10 % of the right shin, all walks end after about 1 m, with and without the device, before the push has grown to its full size.
+- **There is no walker for stairs.** The makers of MyoSuite have not published one that works. `stairs` is there as a ground, for whoever has one.
+
+A walker for this should be trained with the device on, and be paid for feet that stay flat.
 
 ## In your own simulation
 
