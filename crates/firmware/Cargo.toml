@@ -1,0 +1,28 @@
+[package]
+name = "outrigger-firmware"
+description = "Runs the controller of the ankle exoskeleton on a chip: what to read, when to begin, when to stop, and what both legs tell each other."
+version.workspace = true
+edition.workspace = true
+# That of Surf.
+rust-version = "1.93"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+publish = false
+
+[dependencies]
+crabsurf.workspace = true
+embassy-time.workspace = true
+outrigger.workspace = true
+outrigger-ankle.workspace = true
+trimline.workspace = true
+
+[dev-dependencies]
+# A simulated clock. Only for tests, because a program has one clock.
+crabsurf = { workspace = true, features = ["sim"] }
+critical-section = { version = "1", features = ["std"] }
+embassy-futures = "0.1"
+recordings.workspace = true
+
+[lints]
+workspace = true

@@ -10,12 +10,10 @@ publish = false
 
 [dependencies]
 outrigger.workspace = true
+outrigger-ankle.workspace = true
 skeg-lab-optimal.workspace = true
 thiserror = "2"
 trimline.workspace = true
-
-[dev-dependencies]
-outrigger-ankle.workspace = true
 
 [lints]
 workspace = true

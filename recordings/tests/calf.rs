@@ -313,3 +313,18 @@ fn hard_landings_do_not_turn_a_scale_around() {
         assert!(off < 12.0 && sure > 0.4, "{off} {sure}");
     }
 }
+
+#[test]
+fn a_first_reading_without_any_time_does_no_harm() {
+    // The first reading of a chip has no reading before it, so no time has passed.
+    let mut calf = Calf::new([-0.04, 0.02, 0.08, 0.14], 75.0);
+    calf.hear(Some(0.5));
+    let mut last = None;
+    for i in 0..1000 {
+        let seconds = if i == 0 { 0.0 } else { 0.01 };
+        last = calf.step(&[1.0; 4], Elapsed::seconds(seconds));
+    }
+    // Both feet carry the same all the time.
+    let force = last.unwrap().force.expect("it had 10 s to find its scale");
+    assert!((force - 0.5).abs() < 0.01, "{force}");
+}

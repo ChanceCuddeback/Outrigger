@@ -269,13 +269,19 @@ impl Roller {
     /// What IMUs on foot and shank read, without noise. Their x points forward and their z up when both stand level.
     #[must_use]
     pub fn imus(&self, time: f64) -> [Imu<f64>; 2] {
+        self.imus_with(time, [0.03, 0.18])
+    }
+
+    /// The same with the IMU of the shank at another place: in front of the ankle and above it, in m, while the shank is upright.
+    #[must_use]
+    pub fn imus_with(&self, time: f64, shank_imu: [f64; 2]) -> [Imu<f64>; 2] {
         let h = 1e-4;
         [false, true].map(|shank| {
             let pose = |time: f64| {
                 let (ankle, tilt, _) = self.foot(time);
                 // A shank that leans forward turns against the way in which the toes go up.
                 let (tilt, arm) = if shank {
-                    (-self.lean(time), [0.03, 0.18])
+                    (-self.lean(time), shank_imu)
                 } else {
                     (tilt, self.imu)
                 };

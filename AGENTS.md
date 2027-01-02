@@ -6,6 +6,8 @@ Control of exoskeletons in Rust, for several devices. It builds on [Skeg](https:
 ## Where things belong
 
 - **`crates/outrigger`** knows about legs and steps: gait events, controllers, limits. It is `no_std`, and has no heap and no `unsafe`.
+- **`crates/firmware`** runs the ankle device on a chip with Surf: when to begin, when to stop, and what both legs tell each other. Drivers go to the
+  board that needs them, in **`boards`**. Each board is a workspace of its own.
 - **`recordings`** runs it on recorded people, on a computer. **`tools`** turns the dataset into plain files.
 - **`python`** makes the controllers a Python module, and puts them on a simulated person in MyoAssist. MyoAssist itself never gets changed.
 - **`sim`** has a simulated person with muscles and reflexes, in Rust, on MuJoCo. It is a workspace of its own, because nothing that runs on a chip may link to MuJoCo.
@@ -30,7 +32,8 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
-cargo build --release -p outrigger -p outrigger-ankle --target thumbv7em-none-eabihf
+cargo build --release -p outrigger -p outrigger-ankle -p outrigger-firmware --target thumbv7em-none-eabihf
+cd boards/emulated && cargo run --locked --release --target thumbv7em-none-eabihf   # needs QEMU, see its README.md
 python -m unittest discover tools
 cd python && maturin develop --release && python -m unittest test_module test_course test_checks
 cd sim && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked --release   # needs MuJoCo, see sim/README.md
