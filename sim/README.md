@@ -252,8 +252,33 @@ January 1, 2027. `PUSH` went from 0.17 to 0.3 N·m per kg, see [`crates/ankle`](
 
 - **Healthy people do not mind:** 0 of 48 fell with 0.3 N·m per kg.
 - **With drop foot, 0.2 N·m per kg is the most that is safe here.** So the controller goes down to that by itself, the more somebody needs the lift (`WEAK_SHARE`). With `--exo lidar:0.26`, none of 48 fall now, though it is not
-  told that they have drop foot, and 7 of 48 with a motor at its limits. The table above was made before that. Why a stronger push is bad for them is not known yet. This walker never got used to a device, and those of MyoAssist that did are [here](../python/README.md#a-stronger-push).
+  told that they have drop foot, and 7 of 48 with a motor at its limits, until both legs counted as needed (1 of 48 since then). The table above was made before that. This walker never got used to a device, and those of MyoAssist that did are [here](../python/README.md#a-stronger-push).
 - **Healthy people with a motor at its limits** (`--warm 40:105:80`) do not fall either (0 of 48).
+
+### Why people with drop foot fall
+
+January 1, 2027. `sturdy`, 48 walks each, 0.3 N·m per kg and a cool motor if nothing else is said. Each time, only one thing was changed.
+
+| What | Fell |
+| --- | --- |
+| 0.3 N·m per kg on both legs | 21 |
+| 0.3 on the healthy leg, 0.2 on the weak one | **0** |
+| 0.2 on the healthy leg, 0.3 on the weak one | **27** |
+| The weak leg gets 0.3 only while the ankle bends, or only while it pushes off | 5, 12 |
+| The shin is weak only in the air, or only on the floor | 4, 15 |
+| The shin is weak only in the first 0.12 s after the landing | 8 |
+| The shin is weak all the time but then | **0** |
+
+- **Only the push on the weak leg makes them fall.** So it is right that this leg gets 0.2, and the healthy one may keep 0.3.
+- **Nobody trips.** In the air, the toes stay 3 cm above the floor on average, at their lowest point. The trunk tips forward over the weak leg, by 36° with two healthy legs, 39° with a weak shin, and 41° with a strong push on top, until the walker cannot catch
+  it anymore. The walker leans forward much more than people do, so it has little left before that.
+- **Here, the shin is missed most right after the landing.** It holds against the floor then, and the motor lets go at that moment.
+- **But a motor that does that is no solution.** With a brake after the landing, 10 of 48 fell here instead of 21. In MyoAssist, more fell: 9 of 12 instead of 3 with a walker that knows drop foot, and 22 of 24 instead of 20 with walkers that do not.
+  There, a shin that is only strong right after the landing did not help anybody (7 and 8 of 8 fell), and one that is only weak then did little harm (1 and 3 of 8). So this was tried, and is not in the controller. Where the two
+  simulations disagree, only people can tell.
+
+**With a hot motor, it was something else.** The push on the *healthy* leg fell from 22 to 7 N·m within 8 steps, while the weak leg kept its own. With a cool motor and only the healthy leg at a third of its push, 12 of 48 fell. Whoever has one weak leg depends on
+both devices. So they tell each other now, and with `--warm 40:105:80`, 1 of 48 falls instead of 7.
 
 ### When the motor is hot
 

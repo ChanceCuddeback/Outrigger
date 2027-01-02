@@ -893,8 +893,10 @@ that begins at 105 and 80 °C, in air of 40 °C.
   | --- | --- | --- |
   | `course`, all three groups | 0 of 102 | 0 of 102 |
   | MyoAssist, learned with 0.17 | 3 of 12 | 0 of 12 |
-  | [With muscles](../sim/README.md#a-stronger-push) | 0 of 48 | 7 of 48 |
+  | [With muscles](../sim/README.md#a-stronger-push) | 0 of 48 | 1 of 48 |
 
+- **The devices tell each other how much their leg needs the lift.** With a hot motor, the healthy leg keeps its push as long as the weak one then. Before, 7 of 48 fell with muscles.
+- **Why they fall with more push** is in [`sim`](../sim/README.md#why-people-with-drop-foot-fall), and what MyoAssist says differently.
 - In all three simulators, only the right shin is weak. Nobody has tried a person with two weak shins yet.
 - 12 of the 14 healthy falls with a hot motor are one walker, `used_strong_2`. It falls after 1.5 s each time, as soon as the push is weaker than what it learned with.
 - **What reaches the motor** looks as much like the push of the ankle as before (similarity 0.89 to 0.95). Of its size, 75 to 86 % arrive, and it was 78 to 90 %.
