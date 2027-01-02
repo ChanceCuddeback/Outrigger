@@ -1,7 +1,7 @@
 //! When the device begins, and when not. Without any clock.
 
 use embassy_time::{Duration, Instant};
-use outrigger_ankle::Side;
+use outrigger_ankle::{LOOK, Side};
 use outrigger_firmware::{Brain, Event, Missing, Motion, Out, Picture, Stage, Word};
 use recordings::{
     made_up::Dice,
@@ -221,4 +221,16 @@ fn a_picture_that_is_too_old_gets_counted_and_not_used() {
     let status = bench.step().status.unwrap().value;
     assert_eq!(status.old_pictures, 1);
     assert_eq!(status.stage, Stage::Missing(Missing::Picture));
+}
+
+#[test]
+fn hears_of_a_step_that_only_the_other_lidar_sees() {
+    let mut bench = Bench::new();
+    bench.stage(1.0);
+    assert!(bench.brain.seeing().smooth().raise().abs() < 1e-3);
+    bench.other.rise = 0.18;
+    bench.stage(0.1);
+    // From 5 cm on, the toes go up in full.
+    let raise = bench.brain.seeing().smooth().raise();
+    assert!((raise - LOOK.raise).abs() < 1e-3, "{raise}");
 }
