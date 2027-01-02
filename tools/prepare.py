@@ -18,10 +18,17 @@ import scipy.io
 ACTIVITIES = ("treadmill", "levelground", "ramp", "stair")
 SENSORS = ("imu", "ik", "id", "gcRight", "conditions")
 IMU = [f"{part}_{kind}_{axis}" for part in ("foot", "shank") for kind in ("Gyro", "Accel") for axis in "XYZ"]
-COLUMNS = ["time", *(name.lower() for name in IMU), "ankle", "ankle_torque", "stride", "since_toe_off", "speed"]
+COLUMNS = ["time", *(name.lower() for name in IMU), "ankle", "ankle_torque", "stride", "since_toe_off", "speed", "doing"]
 GRAVITY = 9.81
-# Further than an ankle can go, in rad.
-ANKLE = np.radians([-50, 40])
+# Further than an ankle can go, in rad. On ramps and stairs, AB06 gets to 47.5° with the toes up.
+ANKLE = np.radians([-50, 50])
+# All IMUs are strapped on alike, so toes up is a turn around their -y, on the foot and on the shank. So the ankle moves up if the one on the foot
+# turns around -y, and if the one on the shank turns around +y. Checked with the markers of the cameras for AB07, 08, 09, 11 and 17.
+LIFTS = {"foot": -1, "shank": 1}
+# How much of the movement of the ankle the gyroscopes have to explain. Below that, the recordings do not fit together in time.
+EXPLAINED = 0.6
+# No leg turns one way this fast, in rad/s, and as fast the other way one reading later.
+JUMP = 1.5
 
 
 def read_table(path):
@@ -33,7 +40,10 @@ def read_table(path):
     hidden = "__function_workspace__"
     inner = scipy.io.loadmat(path)[hidden].tobytes()
     header = b" " * 116 + b"\0" * 8 + inner[:4]
-    table = table_in(scipy.io.loadmat(io.BytesIO(header + inner[8:]))[hidden])
+    # More nameless variables may follow, and SciPy would only keep the last one. Each says its size behind its type.
+    order = "little" if inner[2:4] == b"IM" else "big"
+    end = 16 + int.from_bytes(inner[12:16], order)
+    table = table_in(scipy.io.loadmat(io.BytesIO(header + inner[8:end]))[hidden])
     if table is None:
         raise ValueError(f"{path}: found no table with a column Header")
     return table
@@ -43,11 +53,11 @@ def table_in(content):
     """A table is a list of names and a list of columns, somewhere between other lists."""
     lists = [cell for cell in cells(content) if cell.size]
     names = [[text(entry) for entry in cell.flat] for cell in lists if all(text(entry) for entry in cell.flat)]
-    columns = [cell for cell in lists if all(is_numbers(entry) for entry in cell.flat)]
+    columns = [cell for cell in lists if all(is_numbers(entry) or is_texts(entry) for entry in cell.flat)]
     for column in columns:
         for name in names:
             if len(name) == column.size and "Header" in name:
-                return pd.DataFrame({n: np.asarray(c, float).ravel() for n, c in zip(name, column.flat)})
+                return pd.DataFrame({n: values(c) for n, c in zip(name, column.flat)})
     return None
 
 
@@ -76,6 +86,18 @@ def is_numbers(value):
     return isinstance(value, np.ndarray) and value.dtype.kind in "fiu" and value.size > 1
 
 
+def is_texts(value):
+    """A column of texts, such as what the person does at each moment."""
+    return isinstance(value, np.ndarray) and value.dtype == object and value.size > 1 and all(map(text, value.flat))
+
+
+def values(column):
+    """A column of a table as plain numbers or texts."""
+    if column.dtype == object:
+        return [text(entry) for entry in column.flat]
+    return np.asarray(column, float).ravel()
+
+
 def convert(tables):
     """One trial, from the tables of its sensors. `None` for a sensor without a file."""
     imu = tables["imu"]
@@ -93,15 +115,47 @@ def convert(tables):
     out["ankle"] = np.radians(resample(tables, "ik", "ankle_angle_r", time))
     low, high = np.nanmin(out["ankle"], initial=0), np.nanmax(out["ankle"], initial=0)
     if low < ANKLE[0] or high > ANKLE[1]:
-        raise ValueError(f"the ankle moves from {low:.2f} to {high:.2f} rad, so its unit is not degrees")
+        raise ValueError(f"the ankle moves from {low:.2f} to {high:.2f} rad. Either its unit is not degrees, or the cameras lost it")
+    for part, sign in signs(out).items():
+        out |= {f"{part}_gyro_{axis}": sign * out[f"{part}_gyro_{axis}"] for axis in "xyz"}
     out["ankle_torque"] = resample(tables, "id", "ankle_angle_r_moment", time)
     out["stride"] = resample(tables, "gcRight", "HeelStrike", time, latest=True) / 100
     out["since_toe_off"] = resample(tables, "gcRight", "ToeOff", time, latest=True) / 100
-    out["speed"] = resample(tables, "conditions", "Speed", time)
+    # On the treadmill, the lab has the speed of the belt. Elsewhere, it has what the person does, such as `walk`.
+    conditions = tables.get("conditions")
+    treadmill = conditions is not None and "Speed" in conditions
+    out["speed"] = resample(tables, "conditions", "Speed", time) if treadmill else np.full(len(time), np.nan)
+    out["doing"] = doing(conditions, time)
 
     out = pd.DataFrame(out)[COLUMNS]
     inside = (time >= time[0] + 1 - 1e-6) & (time <= time[-1] - 1 + 1e-6)
     return out[inside].reset_index(drop=True)
+
+
+def signs(out):
+    """What to multiply each gyroscope with: -1 if it turns the wrong way, all three axes together.
+
+    In some trials of the dataset the gyroscope of the shank does, and in some it changes its mind on the way. Those cannot be used. How the ankle
+    moves tells which is which. Without that, nobody knows, and it stays as it is.
+    """
+    for part in LIFTS:
+        gyro = np.stack([out[f"{part}_gyro_{axis}"] for axis in "xyz"])
+        before, after = gyro[:, :-1], gyro[:, 1:]
+        slower = np.minimum(np.linalg.norm(before, axis=0), np.linalg.norm(after, axis=0))
+        jumps = (slower > JUMP) & (np.linalg.norm(before + after, axis=0) < 0.4 * slower)
+        if jumps.any():
+            raise ValueError(f"the gyroscope of the {part} changes its sign at {out['time'][np.argmax(jumps)]:.2f} s")
+    rate = np.gradient(out["ankle"], out["time"])
+    turns = np.stack([out[f"{part}_gyro_y"] for part in LIFTS] + [np.ones(len(rate))])
+    known = np.isfinite(rate) & np.isfinite(turns).all(axis=0)
+    if known.sum() < 100:
+        return {}
+    rate, turns = rate[known], turns[:, known]
+    weights = np.linalg.lstsq(turns.T, rate, rcond=None)[0]
+    explained = 1 - np.var(rate - weights @ turns) / np.var(rate)
+    if explained < EXPLAINED:
+        raise ValueError(f"the gyroscopes explain only {explained:.0%} of how the ankle moves, so they do not fit to the cameras")
+    return {part: 1 if weight * lifts > 0 else -1 for (part, lifts), weight in zip(LIFTS.items(), weights)}
 
 
 def accel_unit(part, gyro, accel):
@@ -131,6 +185,16 @@ def resample(tables, sensor, column, time, latest=False):
     index = np.searchsorted(at, time + 1e-6, side="right") - 1
     found = value[np.maximum(index, 0)]
     return np.where((index >= 0) & (time <= at[-1] + 1e-6), found, np.nan)
+
+
+def doing(conditions, time):
+    """What the person does at other times, and an empty text where the lab does not say."""
+    if conditions is None or "Label" not in conditions:
+        return np.full(len(time), "")
+    at, label = conditions["Header"].to_numpy(float), conditions["Label"].to_numpy(str)
+    index = np.searchsorted(at, time + 1e-6, side="right") - 1
+    found = label[np.maximum(index, 0)]
+    return np.where((index >= 0) & (time <= at[-1] + 1e-6), found, "")
 
 
 def trials(dataset, subjects):

@@ -16,7 +16,9 @@
 //!   one recorded person and one simulated one to about 10 ms. Others may lower their foot sooner or later.
 //! - It cannot see the floor. A leg that swings in the air and stops looks like a step.
 //! - Steps in which the shank turns forward with less than 1 rad/s, such as shuffling, are not found.
-//! - It has only been tried in simulation, and not with real sensors yet.
+//! - **Going down stairs, it is wrong.** There the toes land first. They point down well before that, which looks like a heel strike, and it says so
+//!   about 0.2 s too early. Of 62 steps of a real person, 16 were within 0.1 s. Up the stairs, it was 54 of 62.
+//! - It has been tried on recordings of one healthy person, see `recordings/README.md`, and in simulation, but not on the sensors of a device.
 
 use trimline::skeg::{Controller, Elapsed};
 

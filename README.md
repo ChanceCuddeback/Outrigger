@@ -37,7 +37,9 @@ cargo run --release --bin steps -- data
 ```
 
 This prints how many heel strikes were found for each person, how far off they are, how soon they were noticed, and the error of the ankle's
-angle.
+angle. `cargo run --release --bin doing -- data/AB06` sorts the steps of one person by what they do, and says whether they would get a lift.
+
+[`recordings`](recordings) has the results for the first person.
 
 New work goes to the `dev` branch through pull requests.
 

@@ -69,31 +69,43 @@ pub struct Timing {
     pub late: f64,
 }
 
+/// Which event of the lab belongs to which one that was found, as their places in both lists. Each is used only once, and the closest ones first.
+#[must_use]
+pub fn pairs(lab: &[f64], found: &[Event], within: f64) -> Vec<(usize, usize)> {
+    let mut near = Vec::new();
+    for (i, at) in lab.iter().enumerate() {
+        for (j, event) in found.iter().enumerate() {
+            if (event.at - at).abs() <= within {
+                near.push(((event.at - at).abs(), i, j));
+            }
+        }
+    }
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut lab_used, mut found_used) = (vec![false; lab.len()], vec![false; found.len()]);
+    near.into_iter()
+        .filter_map(|(_, i, j)| {
+            let free = !lab_used[i] && !found_used[j];
+            if free {
+                (lab_used[i], found_used[j]) = (true, true);
+            }
+            free.then_some((i, j))
+        })
+        .collect()
+}
+
 /// Compares with the lab. An event fits if it is not further away than `within`, in s.
 ///
 /// Both have to be in order. What is found before the first event of the lab, or after its last one, does not count.
 #[must_use]
 pub fn compare(lab: &[f64], found: &[Event], within: f64) -> Timing {
-    let mut pairs = Vec::new();
-    for (i, at) in lab.iter().enumerate() {
-        for (j, event) in found.iter().enumerate() {
-            if (event.at - at).abs() <= within {
-                pairs.push((event.at - at, i, j));
-            }
-        }
-    }
-    // The closest ones first, and each only once.
-    pairs.sort_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
-    let (mut lab_used, mut found_used) = (vec![false; lab.len()], vec![false; found.len()]);
+    let mut found_used = vec![false; found.len()];
     let mut timing = Timing {
         lab: lab.len(),
         ..Timing::default()
     };
-    for (error, i, j) in pairs {
-        if lab_used[i] || found_used[j] {
-            continue;
-        }
-        (lab_used[i], found_used[j]) = (true, true);
+    for (i, j) in pairs(lab, found, within) {
+        found_used[j] = true;
+        let error = found[j].at - lab[i];
         timing.found += 1;
         timing.mean_error += error.abs();
         timing.bias += error;

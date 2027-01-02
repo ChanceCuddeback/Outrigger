@@ -137,3 +137,28 @@ fn reads_an_insole_if_there_is_one() {
         Some([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
     );
 }
+
+#[test]
+fn knows_what_the_person_does() {
+    let words = |time: f64| if time < 2.0 { "stand" } else { "walk" };
+    let file: String = five_seconds()
+        .lines()
+        .enumerate()
+        .map(|(i, line)| match i {
+            0 => format!("{line},doing\n"),
+            _ => format!("{line},{}\n", words(f64::from(i as u32 - 1) * 0.005)),
+        })
+        .collect();
+    let trial = Trial::parse("five", &file).unwrap();
+    assert_eq!(
+        trial.doing,
+        [(0.0, "stand".to_owned()), (2.0, "walk".to_owned())]
+    );
+    let at = [-1.0, 0.0, 1.999, 2.0, 9.0].map(|time| trial.doing_at(time));
+    assert_eq!(at, ["", "stand", "stand", "walk", "walk"]);
+    // Without that column, nobody knows.
+    assert_eq!(
+        Trial::parse("five", &five_seconds()).unwrap().doing_at(1.0),
+        ""
+    );
+}

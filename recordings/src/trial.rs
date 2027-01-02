@@ -41,6 +41,8 @@ pub struct Trial {
     pub heel_strikes: Vec<f64>,
     /// When it left the floor, in s.
     pub toe_offs: Vec<f64>,
+    /// What the person does from when on, in s, in the words of the lab, such as `walk` or `stairdescent`. Empty if it does not say.
+    pub doing: Vec<(f64, String)>,
     /// How far in front of the ankle each force sensor of the insole is, in m. `None` without an insole.
     pub insole_places: Option<[f32; CELLS]>,
 }
@@ -154,11 +156,14 @@ impl Trial {
         cells.sort_by(|a, b| a.1.total_cmp(&b.1));
         let cells: Option<[(usize, f32); CELLS]> = cells.try_into().ok();
 
+        let words = header.iter().position(|name| *name == "doing");
+
         let mut trial = Self {
             name: name.to_owned(),
             moments: Vec::new(),
             heel_strikes: Vec::new(),
             toe_offs: Vec::new(),
+            doing: Vec::new(),
             insole_places: cells.map(|cells| cells.map(|(_, place)| place)),
         };
         let mut last = [f64::NAN; COLUMNS.len()];
@@ -206,6 +211,11 @@ impl Trial {
                     })
                 }),
             });
+            if let Some(word) = words.and_then(|at| row.get(at))
+                && trial.doing.last().is_none_or(|(_, last)| last != word)
+            {
+                trial.doing.push((now[0], (*word).to_owned()));
+            }
             // Both phases go from 0 to 1 and start anew at the event. With NaN, nothing is smaller.
             let anew = |phase: usize| now[phase] < last[phase] - 0.5;
             if anew(16) {
@@ -217,5 +227,13 @@ impl Trial {
             last = now;
         }
         Ok(trial)
+    }
+
+    /// What the person does at this time, in s. Empty if the lab does not say.
+    #[must_use]
+    pub fn doing_at(&self, time: f64) -> &str {
+        let next = self.doing.partition_point(|(from, _)| *from <= time);
+        next.checked_sub(1)
+            .map_or("", |index| self.doing[index].1.as_str())
     }
 }
