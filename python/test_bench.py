@@ -75,6 +75,38 @@ class Motors(unittest.TestCase):
         self.assertAlmostEqual(torque[-1], 10, delta=0.1)
 
 
+class Muscles(unittest.TestCase):
+    def test_weak_and_tired_ones_pull_as_hard_as_they_should(self):
+        numbers, most = np.loadtxt(WALKERS / "level.txt"), {}
+        ways = {"strong": {}, "weak": {"strength": 0.6}, "tired": {"tired": 0.4}, "shin": {"strength": 0.6, "shin": 0.5}}
+        for name, how in ways.items():
+            walker = Walker(1, Device(), numbers=numbers, sensors=False, weak_from=0.0, **how)
+            model, data = walker.physics()
+            walker.walk()
+            # All muscles get asked for everything, in the same pose and without moving. What they do without being active does not count.
+            pulls = []
+            for asked in (0.0, 1.0):
+                data.qpos[:], data.qvel[:], data.act[:] = model.qpos0, 0, asked
+                if walker.fatigue:
+                    data.act[:] = walker.fatigue.allow(data.act)
+                mujoco.mj_forward(model, data)
+                pulls.append(data.actuator_force[: len(walker.names)].copy())
+            most[name] = pulls[1] - pulls[0]
+        shins = np.isin(walker.names, ["tibant_r", "edl_r"])
+        np.testing.assert_allclose(most["weak"] / most["strong"], 0.6, rtol=1e-6)
+        np.testing.assert_allclose(most["tired"] / most["strong"], 0.6, atol=0.01)
+        np.testing.assert_allclose(most["shin"] / most["strong"], np.where(shins, 0.3, 0.6), rtol=1e-6)
+
+    def test_tired_ones_never_do_more_than_what_is_left(self):
+        walker = Walker(3, Device(), numbers=np.loadtxt(WALKERS / "level.txt"), sensors=False, weak_from=0.0, tired=0.5)
+        data, highest = walker.physics()[1], []
+        walker.controllers = {"r": lambda *_: highest.append(data.act.max()) or 0.0}
+        walker.walk()
+        # The first moments still have the activity from before.
+        self.assertLess(max(highest[100:]), 0.51)
+        self.assertGreater(max(highest[100:]), 0.45)
+
+
 class Reactive(unittest.TestCase):
     def test_knows_the_torque_of_the_muscles(self):
         # The motors stay off, so the calf has to hold everything. Nothing of the controller was fitted to this walker's torque.

@@ -14,6 +14,8 @@ import mujoco
 import numpy as np
 from outrigger_python import Motor
 
+from bench.tired import Fatigue
+
 HOME = pathlib.Path(os.environ.get("MYOASSIST", "../myoassist")).resolve()
 sys.path.insert(0, str(HOME))
 try:
@@ -150,10 +152,12 @@ class ForceSensors:
 class Walker(myoLeg_reflex):
     """Walks with the reflexes of MyoAssist's tutorial, and wears a `Device` on each leg."""
 
-    def __init__(self, seconds, device=TUTORIAL, seed=0, numbers=None, sensors=True, slope=0.0, shin=1.0, weak_from=5.0):
+    def __init__(self, seconds, device=TUTORIAL, seed=0, numbers=None, sensors=True, slope=0.0, shin=1.0, weak_from=5.0, strength=1.0, tired=None):
         """`slope` is in degrees, and positive uphill. `shin` is how strong the muscles are that lift the toes of the right leg, as a share.
 
         With 0.1 or less, that is drop foot. They get weak after `weak_from` s, when the walk is steady and the devices trust their sensors.
+        `strength` is the same for all muscles of both legs. With 0.5, they are as weak as in the sarcopenia of MyoSuite. `tired` is the share of each
+        muscle that is tired from `weak_from` on, see `bench.tired`, one for all or one for each. Without it, nobody gets tired.
         """
         found = glob.glob(str(HOME / "ctrl_optim/results/optim_results/tutorial_example/*BestLast.txt"))
         # 81 numbers say how strong each reflex is. Without IMUs, it runs about twice as fast.
@@ -213,8 +217,13 @@ class Walker(myoLeg_reflex):
                 model.body_inertia[body] *= share
             model.dof_armature[model.joint(f"ankle_angle_{side}").dofadr[0]] += device.rotor * carries
         mujoco.mj_setConst(model, mujoco.MjData(model))
-        self.shin, self.weak_from = shin, weak_from
-        self.strength = {name: model.actuator(f"{name}_r").gainprm[2] for name in SHIN}
+        self.shin, self.weak_from, self.tired = shin, weak_from, tired
+        self.pulls = np.flatnonzero(model.actuator_dyntype == mujoco.mjtDyn.mjDYN_MUSCLE)
+        self.names = [model.actuator(i).name for i in self.pulls]
+        # The third number is the strength. What the muscle does without being active stays.
+        self.forces = model.actuator_gainprm[self.pulls, 2].copy()
+        self.left = strength * np.where(np.isin(self.names, [f"{name}_r" for name in SHIN]), shin, 1.0)
+        self.fatigue = None
         # The tutorial's motors only push the toes down. A motor that drives the ankle directly can lift them, too.
         self.lever = model.actuator_gear[:, 0].copy()
         for side in SIDES:
@@ -308,9 +317,13 @@ class Walker(myoLeg_reflex):
         model, data = self.physics()
         sim = self.env.sim
         seconds = model.opt.timestep
-        for name, strength in self.strength.items():
-            # The third number is the strength. What the muscle does without being active stays.
-            model.actuator_gainprm[model.actuator(f"{name}_r").id][2] = strength * (self.shin if data.time >= self.weak_from else 1.0)
+        weak = data.time >= self.weak_from
+        model.actuator_gainprm[self.pulls, 2] = self.forces * (self.left if weak else 1.0)
+        if weak and self.tired is not None:
+            self.fatigue = self.fatigue or Fatigue(self.names, self.tired)
+            self.fatigue.work(muscles[self.pulls], data.act, self.env.dt)
+            muscles = muscles.copy()
+            muscles[self.pulls] = self.fatigue.allow(muscles[self.pulls])
         sim.data.ctrl[:] = muscles
         late = round(self.device.delay / seconds)
         for _ in range(round(self.env.dt / seconds)):
@@ -376,7 +389,7 @@ class Walker(myoLeg_reflex):
             side: Motor(air, sticks=device.drag * carries, rubs=device.rubs * carries, hot=hot) if device.rotor else None
             for side, carries in (("r", 1.0), ("l", device.left))
         }
-        self.speeds = None
+        self.speeds = self.fatigue = None
         self.seen = {side: None for side in SIDES}
         self.effort.clear()
         self.muscles.clear()

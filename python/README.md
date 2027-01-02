@@ -12,7 +12,7 @@ The controllers of `outrigger` as a Python module, and two simulated persons to 
 cd python
 pip install maturin mujoco numpy scipy
 maturin develop --release
-python -m unittest test_module test_course test_checks
+python -m unittest test_module test_course test_checks test_tired
 ```
 
 | Command | What it does | How long on two cores |
