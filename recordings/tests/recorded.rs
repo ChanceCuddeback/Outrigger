@@ -1,11 +1,14 @@
 //! On a real person, AB06 of the dataset of Georgia Tech. See `data/README.md`.
 
+use outrigger::{ankle::JointAngle, steps::Steps};
 use outrigger_ankle::NEED;
 use recordings::{
     doing::by_doing,
     judge::{judge, learn},
+    score::{Found, run, run_feeling},
     trial::Trial,
 };
+use trimline::skeg::{Controller, Elapsed};
 
 fn ab06() -> Trial {
     Trial::read("tests/data/ab06.csv".as_ref()).unwrap()
@@ -29,6 +32,45 @@ fn finds_the_steps_of_a_real_person() {
         "{}°",
         row.ankle_error().to_degrees()
     );
+}
+
+#[test]
+fn feels_when_the_toes_land_down_stairs() {
+    let stairs = Trial::read("tests/data/ab06_stairs.csv".as_ref()).unwrap();
+    let (landings, _) = stairs.landings();
+    let down: Vec<_> = landings
+        .into_iter()
+        .filter(|at| stairs.doing_at(*at).contains("stairdescent"))
+        .collect();
+    assert!(down.len() >= 2, "{down:?}");
+
+    let mut ankle = JointAngle::new(learn([&ab06()]).unwrap());
+    let mut last = stairs.moments[0].time;
+    let readings: Vec<_> = stairs
+        .moments
+        .iter()
+        .filter_map(|moment| {
+            let time = Elapsed::seconds((moment.time - last) as f32);
+            last = moment.time;
+            let now = ankle.step(&[moment.foot, moment.shank], time)?;
+            Some((moment.time, now.turning, moment.foot.accel))
+        })
+        .collect();
+    let near = |found: &Found| {
+        let hits = down.iter().filter(|at| {
+            let mut strikes = found.strikes.iter();
+            strikes.any(|strike| (strike.at - **at).abs() < 0.03)
+        });
+        hits.count()
+    };
+    let feeling = run_feeling(&mut Steps::new(), readings.iter().copied());
+    assert_eq!(near(&feeling), down.len(), "{down:?} {feeling:?}");
+    // The gyroscopes alone take the toes that come down in the air for a landing.
+    let guessing = run(
+        &mut Steps::new(),
+        readings.iter().map(|(time, rates, _)| (*time, *rates)),
+    );
+    assert!(near(&guessing) < down.len(), "{down:?} {guessing:?}");
 }
 
 #[test]

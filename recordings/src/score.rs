@@ -1,7 +1,10 @@
 //! How well what was found fits what the lab measured.
 
 use outrigger::steps::{Phase, Steps};
-use trimline::skeg::{Controller, Elapsed};
+use trimline::{
+    nalgebra::Vector3,
+    skeg::{Controller, Elapsed},
+};
 
 /// Something that happened, such as a heel strike.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -21,14 +24,43 @@ pub struct Found {
     pub toe_offs: Vec<Event>,
 }
 
-/// Lets `steps` watch readings: the time in s, and how fast foot and shank turn in rad/s.
+/// Lets `steps` watch readings: the time in s, and how fast foot and shank turn in rad/s. It does not [feel](Steps::feel) landings.
 pub fn run(steps: &mut Steps, readings: impl IntoIterator<Item = (f64, [f32; 2])>) -> Found {
+    watch(
+        steps,
+        readings
+            .into_iter()
+            .map(|(time, rates)| (time, rates, None)),
+    )
+}
+
+/// The same, and it feels landings. The last part of a reading is what the accelerometer of the foot reads, in m/s².
+pub fn run_feeling(
+    steps: &mut Steps,
+    readings: impl IntoIterator<Item = (f64, [f32; 2], Vector3<f32>)>,
+) -> Found {
+    watch(
+        steps,
+        readings
+            .into_iter()
+            .map(|(time, rates, accel)| (time, rates, Some(accel))),
+    )
+}
+
+fn watch(
+    steps: &mut Steps,
+    readings: impl Iterator<Item = (f64, [f32; 2], Option<Vector3<f32>>)>,
+) -> Found {
     let mut found = Found::default();
     let (mut last, mut phase) = (None, Phase::Unknown);
-    for (time, rates) in readings {
+    for (time, rates, accel) in readings {
         // Counted from the last reading that made sense, so that a gap is seen as one.
         let since_last = last.map_or(0.0, |last| time - last);
-        let Some(gait) = steps.step(&rates, Elapsed::seconds(since_last as f32)) else {
+        let since_last = Elapsed::seconds(since_last as f32);
+        if let Some(accel) = accel {
+            steps.feel(&accel, since_last);
+        }
+        let Some(gait) = steps.step(&rates, since_last) else {
             continue;
         };
         last = Some(time);

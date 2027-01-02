@@ -16,9 +16,9 @@ import pandas as pd
 import scipy.io
 
 ACTIVITIES = ("treadmill", "levelground", "ramp", "stair")
-SENSORS = ("imu", "ik", "id", "gcRight", "conditions")
+SENSORS = ("imu", "ik", "id", "gcRight", "conditions", "fp")
 IMU = [f"{part}_{kind}_{axis}" for part in ("foot", "shank") for kind in ("Gyro", "Accel") for axis in "XYZ"]
-COLUMNS = ["time", *(name.lower() for name in IMU), "ankle", "ankle_torque", "stride", "since_toe_off", "speed", "doing"]
+COLUMNS = ["time", *(name.lower() for name in IMU), "ankle", "ankle_torque", "stride", "since_toe_off", "speed", "contact", "doing"]
 GRAVITY = 9.81
 # Further than an ankle can go, in rad. On ramps and stairs, AB06 gets to 47.5° with the toes up.
 ANKLE = np.radians([-50, 50])
@@ -27,6 +27,8 @@ ANKLE = np.radians([-50, 50])
 LIFTS = {"foot": -1, "shank": 1}
 # How much of the movement of the ankle the gyroscopes have to explain. Below that, the recordings do not fit together in time.
 EXPLAINED = 0.6
+# From this force on, in N, something touches a force plate, and above the second one, it carries a person.
+TOUCH, CARRIES = 20, 300
 # No leg turns one way this fast, in rad/s, and as fast the other way one reading later.
 JUMP = 1.5
 
@@ -125,6 +127,7 @@ def convert(tables):
     conditions = tables.get("conditions")
     treadmill = conditions is not None and "Speed" in conditions
     out["speed"] = resample(tables, "conditions", "Speed", time) if treadmill else np.full(len(time), np.nan)
+    out["contact"] = contacts(tables.get("fp"), tables.get("gcRight"), time)
     out["doing"] = doing(conditions, time)
 
     out = pd.DataFrame(out)[COLUMNS]
@@ -185,6 +188,30 @@ def resample(tables, sensor, column, time, latest=False):
     index = np.searchsorted(at, time + 1e-6, side="right") - 1
     found = value[np.maximum(index, 0)]
     return np.where((index >= 0) & (time <= at[-1] + 1e-6), found, np.nan)
+
+
+def contacts(plates, cycle, time):
+    """1 where the right foot touches a force plate, and 0 elsewhere.
+
+    A plate does not know whose foot it is. The other one lands about half a second later, so the right one is what comes close to a heel strike of
+    the lab. Each plate has to be free for 50 ms before, loaded for 100 ms after, and carry a person in the end.
+    """
+    out = np.zeros(len(time), int)
+    if plates is None or cycle is None:
+        return out
+    at, strikes = plates["Header"].to_numpy(float), cycle["HeelStrike"].to_numpy(float)
+    strikes = cycle["Header"].to_numpy(float)[1:][np.diff(strikes) < -50]
+    for name in plates:
+        if not re.fullmatch(r"FP\d+_vy", name) or not len(strikes):
+            continue
+        force = plates[name].to_numpy(float)
+        loaded = force > TOUCH
+        for start in np.flatnonzero(loaded[1:] & ~loaded[:-1]) + 1:
+            clean = start >= 50 and not loaded[start - 50 : start].any() and loaded[start : start + 100].all()
+            near = np.abs(strikes - at[start]).min() < 0.3
+            if clean and near and force[start : start + 400].max() > CARRIES and time[0] <= at[start] <= time[-1]:
+                out[np.searchsorted(time, at[start])] = 1
+    return out
 
 
 def doing(conditions, time):

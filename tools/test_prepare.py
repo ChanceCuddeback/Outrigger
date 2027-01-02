@@ -88,6 +88,15 @@ class Convert(unittest.TestCase):
         self.assertEqual(set(out.doing[out.time.between(5.01, 7.99)]), {"walk"})
         self.assertEqual(set(out.doing[out.time > 8.01]), {""})
 
+    def test_knows_when_the_foot_touches_a_plate(self):
+        given = tables()
+        t = np.arange(0, 10, 0.001)
+        # The right foot lands 0.1 s before the lab says so at 3 s, and the other one half a second later. At 6.9 s, something light falls down.
+        right, left, light = (np.where((t >= a) & (t < a + 0.6), force, 0) for a, force in ((2.9, 700), (3.45, 700), (6.9, 100)))
+        given["fp"] = pd.DataFrame({"Header": t, "FP1_vy": right + light, "FP2_vy": left, "FP1_vx": right})
+        out = prepare.convert(given)
+        np.testing.assert_allclose(out.time[out.contact == 1], [2.9], atol=0.006)
+
     def test_cuts_a_second_at_both_ends(self):
         out = prepare.convert(tables())
         self.assertAlmostEqual(out.time.min(), 1.0, places=6)

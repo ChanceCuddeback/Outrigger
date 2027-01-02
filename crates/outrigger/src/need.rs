@@ -15,7 +15,8 @@
 //! - It does not know why the toes hang. Somebody who points them on purpose gets a lift.
 //! - It goes down some minutes after the last time that the toes hung. Then they hang once more, before the lift comes back. On stairs, that may
 //!   be one time too many. For somebody who surely needs it, leave it off, and the lift is always there.
-//! - Going down stairs, healthy and weak shins look the same.
+//! - Going down stairs, healthy and weak shins look the same. On recordings of six healthy people, two got almost all of the lift there and two none, see
+//!   `recordings/README.md`.
 
 use trimline::nalgebra::ComplexField;
 

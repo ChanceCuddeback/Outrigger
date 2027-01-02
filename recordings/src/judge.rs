@@ -7,7 +7,7 @@ use outrigger::{
 use trimline::skeg::{Controller, Elapsed};
 
 use crate::{
-    score::{Event, Timing, compare, run},
+    score::{Event, Timing, compare, run_feeling},
     trial::Trial,
 };
 
@@ -117,7 +117,7 @@ pub fn judge(trial: &Trial, hinge: Hinge) -> Row {
             continue;
         };
         last = Some(moment.time);
-        turning.push((moment.time, now.turning));
+        turning.push((moment.time, now.turning, moment.foot.accel));
         if moment.ankle.is_finite() && moment.time > start + SETTLE {
             errors.push(f64::from(now.angle - moment.ankle));
         }
@@ -130,7 +130,7 @@ pub fn judge(trial: &Trial, hinge: Hinge) -> Row {
         let after = trial.moments.partition_point(|moment| moment.time < at);
         trial.moments.get(after).or_else(|| trial.moments.last())
     };
-    let found: Vec<Event> = run(&mut Steps::new(), turning)
+    let found: Vec<Event> = run_feeling(&mut Steps::new(), turning)
         .strikes
         .into_iter()
         .filter(|event| nearest(event.at).is_some_and(|moment| moment.stride.is_finite()))

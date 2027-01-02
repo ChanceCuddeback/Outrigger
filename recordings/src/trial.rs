@@ -41,11 +41,16 @@ pub struct Trial {
     pub heel_strikes: Vec<f64>,
     /// When it left the floor, in s.
     pub toe_offs: Vec<f64>,
+    /// When it touched a force plate, in s. Only for steps on one, and empty on the treadmill.
+    pub contacts: Vec<f64>,
     /// What the person does from when on, in s, in the words of the lab, such as `walk` or `stairdescent`. Empty if it does not say.
     pub doing: Vec<(f64, String)>,
     /// How far in front of the ankle each force sensor of the insole is, in m. `None` without an insole.
     pub insole_places: Option<[f32; CELLS]>,
 }
+
+/// A touch of a plate and a heel strike within this, in s, are the same step. The other foot lands about half a second later.
+const SAME_STEP: f64 = 0.3;
 
 /// Why a file is not a trial.
 #[derive(Debug, thiserror::Error)]
@@ -156,6 +161,7 @@ impl Trial {
         cells.sort_by(|a, b| a.1.total_cmp(&b.1));
         let cells: Option<[(usize, f32); CELLS]> = cells.try_into().ok();
 
+        let contact = header.iter().position(|name| *name == "contact");
         let words = header.iter().position(|name| *name == "doing");
 
         let mut trial = Self {
@@ -163,6 +169,7 @@ impl Trial {
             moments: Vec::new(),
             heel_strikes: Vec::new(),
             toe_offs: Vec::new(),
+            contacts: Vec::new(),
             doing: Vec::new(),
             insole_places: cells.map(|cells| cells.map(|(_, place)| place)),
         };
@@ -211,6 +218,9 @@ impl Trial {
                     })
                 }),
             });
+            if contact.and_then(|at| row.get(at)) == Some(&"1") {
+                trial.contacts.push(now[0]);
+            }
             if let Some(word) = words.and_then(|at| row.get(at))
                 && trial.doing.last().is_none_or(|(_, last)| last != word)
             {
@@ -227,6 +237,30 @@ impl Trial {
             last = now;
         }
         Ok(trial)
+    }
+
+    /// When the foot landed, in s, and the steps for which nobody knows.
+    ///
+    /// That is when it touched a force plate. Where there is none, it is the heel strike of the lab, which is within about 15 ms of that. But down
+    /// stairs, the toes land first, and the lab means the heel, about 0.16 s later. So there, a step without a plate is not known.
+    #[must_use]
+    pub fn landings(&self) -> (Vec<f64>, Vec<f64>) {
+        let (mut known, mut unclear) = (Vec::new(), Vec::new());
+        for strike in &self.heel_strikes {
+            let plate = self
+                .contacts
+                .iter()
+                .min_by(|a, b| (*a - strike).abs().total_cmp(&(*b - strike).abs()))
+                .filter(|contact| (*contact - strike).abs() < SAME_STEP);
+            if let Some(contact) = plate {
+                known.push(*contact);
+            } else if self.doing_at(*strike).contains("stairdescent") {
+                unclear.push(*strike);
+            } else {
+                known.push(*strike);
+            }
+        }
+        (known, unclear)
     }
 
     /// What the person does at this time, in s. Empty if the lab does not say.

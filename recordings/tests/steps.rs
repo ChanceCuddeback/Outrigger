@@ -3,9 +3,12 @@
 use outrigger::steps::{Gait, Phase, Steps};
 use recordings::{
     made_up::{Dice, TOE_OFF, Walker},
-    score::{compare, run},
+    score::{compare, run, run_feeling},
 };
-use trimline::skeg::{Controller, Elapsed};
+use trimline::{
+    nalgebra::Vector3,
+    skeg::{Controller, Elapsed},
+};
 
 const HZ: f64 = 200.0;
 
@@ -252,6 +255,59 @@ fn lifting_a_heel_while_standing_is_no_step() {
         )
     });
     let found = run(&mut Steps::new(), readings.collect::<Vec<_>>());
+    assert!(
+        found.strikes.is_empty() && found.toe_offs.is_empty(),
+        "{found:?}"
+    );
+}
+
+/// What the accelerometer of a foot reads that only shakes when it lands, `strength` in m/s².
+fn shaking(time: f64, walker: Walker, strength: f32) -> Vector3<f32> {
+    let since = time.rem_euclid(walker.stride);
+    let jolt = if since < 0.02 { strength } else { 0.0 };
+    Vector3::new(0.0, jolt, 9.81)
+}
+
+#[test]
+fn a_jolt_tells_when_the_foot_landed() {
+    for walker in WALKERS {
+        let readings = walk(walker, 60.0)
+            .into_iter()
+            .map(|(time, rates)| (time, rates, shaking(time, walker, 50.0)));
+        let found = run_feeling(&mut Steps::new(), readings);
+        let lab = strikes(walker, 60.0);
+        let timing = compare(&lab, &found.strikes, 0.1);
+        assert_eq!((timing.found, timing.made_up), (lab.len(), 0), "{walker:?}");
+        // Better than the 40 ms without it, and it never says so before the foot is down.
+        assert!(timing.mean_error < 0.015, "{walker:?} {timing:?}");
+        assert!(timing.late >= 0.0, "{walker:?} {timing:?}");
+    }
+}
+
+#[test]
+fn without_jolts_it_goes_back_to_guessing() {
+    // A soft sole, or an accelerometer that is broken.
+    for accel in [Vector3::new(0.0, 0.0, 9.81), Vector3::repeat(f32::NAN)] {
+        let walker = WALKERS[1];
+        let readings = walk(walker, 60.0);
+        let feeling = readings.iter().map(|(time, rates)| (*time, *rates, accel));
+        let found = run_feeling(&mut Steps::new(), feeling).strikes;
+        let guessed = run(&mut Steps::new(), readings).strikes;
+        let lab = strikes(walker, 60.0);
+        let timing = compare(&lab, &found, 0.1);
+        assert_eq!((timing.found, timing.made_up), (lab.len(), 0), "{timing:?}");
+        // After some steps, it is the same as without an accelerometer.
+        assert_eq!(found[5..], guessed[5..]);
+    }
+}
+
+#[test]
+fn bumps_while_standing_are_no_steps() {
+    let readings = (0..12_000).map(|i| {
+        let accel = if i % 300 < 4 { 60.0 } else { 9.81 };
+        (f64::from(i) / HZ, [0.0; 2], Vector3::new(0.0, 0.0, accel))
+    });
+    let found = run_feeling(&mut Steps::new(), readings);
     assert!(
         found.strikes.is_empty() && found.toe_offs.is_empty(),
         "{found:?}"

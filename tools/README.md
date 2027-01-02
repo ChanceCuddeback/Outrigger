@@ -5,7 +5,7 @@ It has 22 healthy adults on a treadmill, level ground, ramps and stairs.
 
 1. Get the dataset, from there or from Mendeley Data, in three parts: [1](https://doi.org/10.17632/fcgm3chfff.2),
    [2](https://doi.org/10.17632/k9kvm5tn3f.2), [3](https://doi.org/10.17632/jj3r5f9pnf.2). It is about 1 GB for each person, and one person is
-   enough to start with. Only the folders `imu`, `ik`, `id`, `gcRight` and `conditions` are needed, which are 0.3 GB.
+   enough to start with. Only the folders `imu`, `ik`, `id`, `gcRight`, `conditions` and `fp` are needed, which are 0.4 GB.
 2. Convert it. No MATLAB is needed.
 
 ```sh
@@ -28,6 +28,7 @@ One file `data/<person>/<activity>/<trial>.csv` for each trial, with 200 rows pe
 | `ankle_torque` | Torque of the ankle. The calf pushes the toes down, which is negative: -150 for AB06 at 1.3 m/s, who weighs 75 kg | N·m |
 | `stride` | Since the last heel strike of the right foot, as a share of the stride | 0 to 1 |
 | `since_toe_off` | The same since the last toe-off | 0 to 1 |
+| `contact` | 1 in the row in which the right foot touches a force plate, and 0 elsewhere. Not every step is on a plate, and none on the treadmill | |
 | `speed` | Of the belt. Only on the treadmill | m/s |
 | `doing` | What the person does, such as `stand`, `walk` or `stairdescent`. Not on the treadmill. `idle` also has steps at the start and the end | |
 
@@ -49,7 +50,11 @@ Of the 143 trials of AB06, 105 can be used. **These faults are in the dataset:**
 - **The IMUs and the cameras do not fit together.** In `treadmill_03_01`, the foot is 2.4 s behind the shank. 6 trials, and left out.
 - **The cameras lost the ankle** in one trial, where it reads -70°. Left out.
 
-So a count of steps from the raw files says more about the files than about the controller. Other people may have other faults. Look at what failed.
+**The heel strikes of the lab are not always landings.** On the floor and on ramps they come within about 15 ms of when the force plate is touched. Down
+stairs the toes land first, and the lab marks the heel, 0.16 s later in the median. Use `contact` there.
+
+So a count of steps from the raw files says more about the files than about the controller. Of AB07, 08, 11, 12, 17 and 25, 100 to 128 trials each can be used.
+AB09 and AB12 have none on the treadmill. Look at what failed.
 
 ## Credit
 

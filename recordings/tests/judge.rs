@@ -17,6 +17,7 @@ fn trial(walker: Walker, seconds: f64, speed: f32) -> Trial {
         moments: vec![],
         heel_strikes: vec![],
         toe_offs: vec![],
+        contacts: vec![],
         doing: vec![],
         insole_places: None,
     };

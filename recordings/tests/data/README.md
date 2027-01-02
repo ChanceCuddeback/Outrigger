@@ -12,6 +12,12 @@ than 20 N. The person hits the floor much harder than people do.
 `treadmill_07_01`, as `tools/prepare.py` converts it. That turns the gyroscope of the shank around, which has the wrong sign in this trial.
 Numbers are rounded to 5 digits, and the time starts with 0.
 
+# `ab06_stairs.csv`
+
+The whole trial `stair_2_r_01_02` of the same person, 11.7 s up and down stairs, converted and rounded in the same way.
+
+# Credit for both
+
 From J. Camargo, A. Ramanathan, W. Flanagan, A. Young: *A comprehensive, open-source dataset of lower limb biomechanics in multiple conditions of
 stairs, ramps, and level-ground ambulation and transitions*, Journal of Biomechanics 119 (2021) 110320,
 [doi:10.17632/fcgm3chfff.2](https://doi.org/10.17632/fcgm3chfff.2), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
