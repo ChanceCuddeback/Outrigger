@@ -385,6 +385,8 @@ fn the_insole_feels_the_calf_and_does_not_steer() {
                 (felt.calf - truth).abs() < 0.15 * truth,
                 "{felt:?}, {truth}"
             );
+            // It is never sure without the force on the other foot, which comes over the link.
+            assert!(felt.sure > 0.5, "{felt:?}");
             seen += 1;
         }
     }
