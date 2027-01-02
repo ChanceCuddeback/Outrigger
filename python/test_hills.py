@@ -5,7 +5,6 @@ import unittest
 import gymnasium
 import mujoco
 import numpy as np
-
 from course.person import SIDES
 from hills.walker import AXES, GROUNDS, NOTHING, Device, Walker, column
 

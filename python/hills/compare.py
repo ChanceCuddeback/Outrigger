@@ -11,7 +11,6 @@ import os
 import sys
 
 import numpy as np
-
 from course.exos import PUSH
 from course.person import SIDES
 from hills.walker import END, NOTHING, Device, Walker, column, trained
@@ -26,32 +25,29 @@ KINDS = {
 }
 SHAKE = 0.02  # rad
 TOUCHES = 100.0  # N, from which on a foot carries
-_policies = {}
 
 
 def walk(job):
     ground, kind, seed = job
-    if ground not in _policies:
-        _policies[ground] = trained(ground)
     device, helps, shin = KINDS[kind]
-    walker = Walker(_policies[ground], ground, device, seed, shin, SHAKE)
+    walker = Walker(trained(ground), ground, device, seed, shin, SHAKE)
     if helps:
         walker.wear()
     log, fell = walker.walk()
-    return judge(log, fell, walker.kg)
+    return judge(log, fell)
 
 
-def judge(log, fell, kg):
+def judge(log, fell):
     time = column(log, "time")
     late = time > 1.0  # until then, the push grows
-    out = {"fell": fell, "way": column(log, "way")[-1], "sums": np.zeros(4), "gaps": [], "trust": np.nan, "most": 0.0}
+    out = {"fell": fell, "way": column(log, "way")[-1], "sums": np.zeros(3), "gaps": [], "trust": np.nan, "most": 0.0}
     for side in SIDES:
         part = lambda name, side=side: column(log, f"{side}_{name}")[late]
         on = part("load") > TOUCHES
         torque, own = part("torque"), part("own")
         needs = np.maximum(torque - own, 0)
         push = np.maximum(torque, 0)
-        out["sums"] += [push[on] @ push[on], push[on] @ needs[on], needs[on] @ needs[on], np.maximum(-own[on], 0) @ np.maximum(-own[on], 0) / kg**2 / max(on.sum(), 1)]
+        out["sums"] += [push[on] @ push[on], push[on] @ needs[on], needs[on] @ needs[on]]
         # How far off the gap is that the lidar sees, in the air.
         air = part("load") == 0
         out["gaps"] += list(np.abs(part("seen") - part("gap"))[air])
@@ -75,7 +71,7 @@ def main():
     for ground in grounds:
         for kind in KINDS:
             mine = [found[ground, kind, seed] for seed in range(count)]
-            motor, both, needs, _ = sum(one["sums"] for one in mine)
+            motor, both, needs = sum(one["sums"] for one in mine)
             gaps = np.array([gap for one in mine for gap in one["gaps"]])
             gaps = gaps[np.isfinite(gaps)]
             helps = KINDS[kind][1] and motor > 0

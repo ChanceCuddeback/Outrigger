@@ -7,7 +7,7 @@ Control of exoskeletons in Rust, for several devices. It builds on [Skeg](https:
 
 - **`crates/outrigger`** knows about legs and steps: gait events, controllers, limits. It is `no_std`, and has no heap and no `unsafe`.
 - **`recordings`** runs it on recorded people, on a computer. **`tools`** turns the dataset into plain files.
-- **`python`** makes the controllers a Python module, and puts them on a simulated person in MyoAssist. MyoAssist itself never gets changed.
+- **`python`** makes the controllers a Python module, and puts them on simulated people in MyoAssist and MyoSuite. Neither of those gets changed.
 - **`sim`** has a simulated person with muscles and reflexes, in Rust, on MuJoCo. It is a workspace of its own, because nothing that runs on a chip may link to MuJoCo.
 - **Math that fits any system goes into Skeg**, bodies in space and their sensors into Trimline, moving data into Surf.
 - **Numbers of a particular device** stay out of the library. Those of the ankle device, such as where each sensor sits, are in **`crates/ankle`** and

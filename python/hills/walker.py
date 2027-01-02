@@ -10,16 +10,16 @@ In the room, the person walks along -y. Everything of the device is forward, lef
 
 import copy
 import dataclasses
+import functools
 
 import gymnasium
 import mujoco
 import myosuite  # noqa: F401, because it tells gymnasium about its grounds
 import numpy as np
-from outrigger_python import Motor
-
 from course.exos import LOOK, NEED, NEUTRAL_WITH_LIDAR, PUSH, SNUG, WEAK_PUSH, cool, places_on_device, smooth
 from course.lidar import OUTWARD, Lidar, ways
 from course.person import BAR_IMU, PLATE_IMU, SIDES, from_ankle
+from outrigger_python import Motor
 
 GRAVITY = 9.81
 GROUNDS = {"level": "myoLegWalk-v0", "hills": "myoLegHillyTerrainWalk-v0", "rough": "myoLegRoughTerrainWalk-v0", "stairs": "myoLegStairTerrainWalk-v0"}
@@ -357,11 +357,15 @@ def column(log, name):
     return log[:, COLUMNS.index(name)]
 
 
+@functools.cache
 def trained(ground):
     """The network that the makers of MyoSuite have trained for this ground. It gets downloaded from huggingface.co. For stairs, there is none."""
+    import torch
     from myosuite.core.hf_io import download_baseline_checkpoint
     from myosuite.utils.checkpoint_utils import load_policy
 
+    # The networks are small. With more threads, several walks at once get in each other's way.
+    torch.set_num_threads(1)
     folder = download_baseline_checkpoint(GROUNDS[ground], revision="v3.2.0")
     if folder is None:
         raise FileNotFoundError(f"there is no trained walker for {ground}, or huggingface.co cannot be reached")
