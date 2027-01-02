@@ -177,6 +177,16 @@ class Walks(unittest.TestCase):
         self.assertLess(needed[False], 0.1)
         self.assertGreater(needed[True], 0.9)
 
+    def test_toes_that_reach_for_the_next_stair_get_no_lift_but_hanging_ones_do(self):
+        needed = {}
+        for weak in (False, True):
+            walk, devices = put_on(nominal("stairs down", 0, weak), self.known, need=NEED)
+            _, fell = walk.go()
+            self.assertIsNone(fell)
+            needed[weak] = devices["r"].needed
+        self.assertLess(needed[False], 0.1)
+        self.assertGreater(needed[True], 0.9)
+
     def test_a_lidar_sees_the_first_stair_in_time(self):
         # All of the three worst errors at their limits. Without a view ahead, the toes catch on the first stair.
         errors = tuple({"foot": -1.0, "slack": 1.0, "drag": 1.0}.get(name, 0.0) for name in RANGES)

@@ -171,7 +171,10 @@ impl<L: Law> Assist<L> {
         }
         let since_used = Elapsed::seconds(self.missed + time.since_last);
         let ankle = self.angle.step(imus, since_used);
-        let gait = ankle.and_then(|ankle| self.steps.step(&ankle.turning, since_used));
+        let gait = ankle.and_then(|ankle| {
+            self.steps.feel(&imus[0].accel, since_used);
+            self.steps.step(&ankle.turning, since_used)
+        });
         self.missed = if gait.is_some() {
             0.0
         } else {

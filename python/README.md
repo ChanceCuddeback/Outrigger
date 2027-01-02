@@ -482,11 +482,11 @@ with about 20 N·m, and the lift added up to 10 N·m to that. It also held the t
 | Not once the foot has landed | 10 of 18 |
 | **Only as far as the toes hang (`need`)** | **0 of 18** |
 
-`need` looks at the angle of the ankle while the leg swings forward, on average over a swing. Below 12° down, it takes all of the lift, and above 4° down none.
+`need` looks at the angle of the ankle early in each swing. When this table was made, it looked at the whole swing. Below 12° down, it takes all of the lift, and above 4° down none.
 
 - **It needs one swing to notice.** In MyoAssist, the shin gets weak all of a sudden at 5 s, and all 9 walkers fell in that swing. For somebody who is known to have drop foot, the last
   number of `NEED` has to be 1. Then 4 of 9 fell, and 6 of 9 without `need`. So a shin with a tenth of its strength is still not solved there.
-- Healthy people going down stairs still got a third of the lift at times, because there the toes point down on purpose.
+- Healthy people going down stairs get nothing now. With the whole swing, they got a third to three quarters of the lift, because there the toes point down on purpose at the end.
 - The motor could also feel what the shin does itself, from how the foot speeds up (correlation 0.87 in MyoAssist). With 0.75 N·m of friction in the motor, that did not work any more.
 - After some minutes without hanging toes, the lift is gone, and the toes hang once more before it comes back. No walk here was long enough to show that.
 

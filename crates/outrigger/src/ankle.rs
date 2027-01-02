@@ -25,7 +25,8 @@
 //! - While somebody walks, all angles are off by a few degrees that hardly change. The shank is never quite calm, and its push looks
 //!   like a tilt. On a made-up leg, it was up to 6° for a brisk walk, and 1° for a slow one.
 //! - If an IMU slips, the hinge has to be found again.
-//! - It has only been tried in simulation, and not with real sensors yet.
+//! - On recordings of one healthy person, it was off by 5.4° (RMS) on a treadmill, after the average was taken away. It has not been tried on the
+//!   sensors of a device.
 
 use trimline::{
     imu::{GRAVITY, Imu},

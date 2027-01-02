@@ -422,7 +422,7 @@ pub const LOOK: Look = Look {
     keeps: 1.5,
     from: 0.12,
 };
-/// It takes all of the lift if the ankle hangs by 12° on average while the leg swings, and none from 4° on.
+/// It takes all of the lift if the ankle hangs by 12° on average early in the swing, and none from 4° on.
 pub const NEED: Need = Need {
     hangs: -0.21,
     fine: -0.07,
