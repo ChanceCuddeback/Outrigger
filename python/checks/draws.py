@@ -10,6 +10,7 @@ import numpy as np
 
 from course.drop import WEAK
 from course.exos import LOOK, NEED, NEUTRAL, NEUTRAL_WITH_LIDAR, PUSH, SHARE, SNUG, WEAK_PUSH, cool, lift_for, places_on_device, smooth
+from course.insole import calves
 from course.lidar import Lidar, wear
 from course.people import PEOPLE, TESTED
 from course.person import PLATE_IMU, SIDES, Exo
@@ -68,8 +69,10 @@ def with_lidar(weak):
     return {"need": [*NEED[:2], float(weak)], "look": LOOK, "lidar": Lidar(), "sees": True}
 
 
-def put_on(draw, known, lifts=True, share=None, returns=0.15, clearance=None, need=None, square=0.0, look=None, lidar=None, sees=False, tells=True):
+def put_on(draw, known, lifts=True, share=None, returns=0.15, clearance=None, need=None, square=0.0, look=None, lidar=None, sees=False, tells=True, insole=None, scales=None):
     """The walk of a draw, and its devices. `known` is `fit` of the person.
+
+    `insole` are two `Sheet`s, for the right and the left leg, and `scales` what they found in an earlier walk. `None` is a device without them.
 
     With `sees`, the lidar takes the place of the distance sensor, see `with_lidar`. Without it, the distance sensor is what the lidar gets compared to.
     """
@@ -115,6 +118,9 @@ def put_on(draw, known, lifts=True, share=None, returns=0.15, clearance=None, ne
         for device in devices.values():
             device.spare(WEAK_PUSH)
         run.controllers = cool(run.controllers, devices, lambda: getattr(run, "motors", {}), draw.seed)
+    if insole:
+        sheets = dict(zip(SIDES, insole))
+        run.controllers, run.calves, run.felt = calves(run.controllers, devices, settings[0], body.heel, lambda side: (run.pushes[side], run.held[side]), sheets, scales)
     return run, devices
 
 

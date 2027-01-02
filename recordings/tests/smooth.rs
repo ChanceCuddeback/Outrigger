@@ -1,5 +1,6 @@
 //! The controller without states: one smooth formula, with a distance sensor.
 
+use outrigger::calf::Felt;
 use outrigger::warmth::Warmth;
 use outrigger::{
     ahead::Look,
@@ -1685,4 +1686,145 @@ fn a_healthy_leg_keeps_more_of_its_push_if_the_other_one_is_weak() {
     for nonsense in [f32::NAN, -1.0] {
         assert!((push(nonsense) - alone).abs() < 1e-6);
     }
+}
+
+/// Walks with an insole that feels this share of what the calf really does, and is so sure of it. Gives how far the first device is off from statics, as a
+/// share, with settings that are 30 % off.
+fn with_insole(felt: impl Fn(f64) -> Option<Felt>, seconds: f64) -> (Vec<Answer>, f64) {
+    with_insole_on(&Smooth::new(hinge(), TOO_LIGHT, LIMITS), felt, seconds)
+}
+
+const TOO_LIGHT: Settings = Settings {
+    kg: 0.7 * SETTINGS.kg,
+    ..SETTINGS
+};
+
+/// The same with this device on both legs.
+fn with_insole_on(
+    device: &Smooth,
+    felt: impl Fn(f64) -> Option<Felt>,
+    seconds: f64,
+) -> (Vec<Answer>, f64) {
+    let (mut devices, mut dice) = ([*device; 2], Dice(6));
+    let mut last = [None::<Answer>; 2];
+    let mut answers = Vec::new();
+    for i in 0..((STAND + seconds) / DT) as usize {
+        let time = i as f64 * DT;
+        let mut pair = senses(&LEG, time, &mut dice);
+        for k in [0, 1] {
+            pair[k].other = last[1 - k].map_or(Some(1.0), |other| other.hold);
+            // What the ankle holds without the motor is left for the calf.
+            let motor = last[k].map_or(0.0, |answer| answer.torque);
+            let truth = truth(&LEG, time + k as f64 * ROLLS[3] / 2.0).unwrap_or(0.0);
+            devices[k].feel_calf(felt(time).map(|felt| Felt {
+                calf: felt.calf * (truth as f32 - motor),
+                ..felt
+            }));
+        }
+        last = [0, 1].map(|k| devices[k].step(&pair[k], Elapsed::seconds(DT as f32)));
+        if i == 500 {
+            assert!(devices.iter_mut().all(Smooth::stand));
+        }
+        answers.push(last[0].unwrap());
+    }
+    let (mut error, mut size) = (0.0, 0.0);
+    for (i, answer) in answers.iter().enumerate().skip(3000) {
+        if let Some(truth) = truth(&LEG, i as f64 * DT).filter(|truth| *truth > 10.0) {
+            error += (f64::from(answer.torque) - 0.15 * truth).powi(2);
+            size += (0.15 * truth).powi(2);
+        }
+    }
+    (answers, (error / size).sqrt())
+}
+
+const FELT: Felt = Felt {
+    calf: 1.0,
+    force: Some(1.0),
+    sure: 1.0,
+};
+
+#[test]
+fn an_insole_that_is_sure_makes_up_for_wrong_settings() {
+    let (_, without) = with_insole(|_| None, 12.0);
+    let (_, with) = with_insole(|_| Some(FELT), 12.0);
+    let (_, unsure) = with_insole(|_| Some(Felt { sure: 0.0, ..FELT }), 12.0);
+    println!("{without} {with} {unsure}");
+    assert!(without > 0.25, "{without}");
+    assert!(with < 0.1, "{with}");
+    assert!((unsure - without).abs() < 1e-6);
+}
+
+#[test]
+fn it_goes_over_smoothly_if_the_insole_breaks() {
+    let (good, _) = with_insole(|_| None, 12.0);
+    // While this foot carries everything, and the calf works hard.
+    let breaks_at = (4_000..12_000_i32)
+        .map(|i| f64::from(i) * DT)
+        .find(|time| truth(&LEG, *time).is_some_and(|truth| truth > 60.0))
+        .unwrap();
+    for broken in [
+        None,
+        Some(Felt {
+            calf: f32::NAN,
+            ..FELT
+        }),
+        Some(Felt {
+            sure: f32::NAN,
+            ..FELT
+        }),
+        Some(Felt {
+            sure: 0.0,
+            calf: 50.0,
+            ..FELT
+        }),
+    ] {
+        let (answers, _) = with_insole(
+            |time| if time < breaks_at { Some(FELT) } else { broken },
+            12.0,
+        );
+        // It breaks while this foot carries everything, and the motor pushes.
+        let breaks = (breaks_at / DT) as usize;
+        assert!(answers[breaks].torque > 4.0, "{}", answers[breaks].torque);
+        for (i, pair) in answers.windows(6).enumerate().skip(breaks - 10).take(100) {
+            let change = f64::from(pair[5].torque - pair[0].torque) / (5.0 * DT);
+            assert!(
+                change.abs() < 200.0,
+                "{change} N·m/s at {i} with {broken:?}"
+            );
+        }
+        for (with, without) in answers.iter().zip(&good).skip(4500) {
+            assert!((with.torque - without.torque).abs() < 0.1);
+        }
+    }
+}
+
+#[test]
+fn what_it_feels_does_not_feed_itself() {
+    // Each newton metre that the motor makes comes back with the next reading. That has to die out.
+    let (answers, _) = with_insole(|_| Some(FELT), 30.0);
+    assert!(
+        answers
+            .iter()
+            .all(|answer| answer.torque.abs() < 0.15 * 1.1 * 75.0 * 9.81 * 0.145)
+    );
+}
+
+#[test]
+fn an_insole_does_not_change_the_push_on_a_leg_that_needs_the_lift() {
+    let errors = [0.0, 0.5, 1.0].map(|share| {
+        let device = Smooth::new(hinge(), TOO_LIGHT, LIMITS).lifting(Lift { share, ..LIFT });
+        let (with, error) = with_insole_on(&device, |_| Some(FELT), 12.0);
+        let (without, _) = with_insole_on(&device, |_| None, 12.0);
+        let most = with
+            .iter()
+            .zip(&without)
+            .map(|(with, without)| (with.torque - without.torque).abs())
+            .fold(0.0, f32::max);
+        println!("{share}: {error:.3}, {most:.2} N·m");
+        (error, most)
+    });
+    // Somebody healthy gets the right torque, a weak leg the same as without an insole, and there is something in between.
+    assert!(errors[0].0 < 0.1 && errors[0].1 > 2.0);
+    assert!(errors[1].0 > errors[0].0 && errors[1].0 < errors[2].0);
+    assert!(errors[2].1 < 0.05);
 }

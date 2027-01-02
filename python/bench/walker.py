@@ -117,21 +117,28 @@ class ForceSensors:
 
     def __init__(self, random):
         self.gain = random.uniform(0.85, 1.15, len(PLACES))
+        # Where the floor pushed last on foot and plate, in m in front of the ankle, and how hard, in N.
+        self.pushes = []
 
     def read(self, model, data, side, random):
-        heel, toes = model.body(f"calcn_{side}").id, model.body(f"toes_{side}").id
+        heel, toes, plate = (model.body(f"{name}_{side}").id for name in ("calcn", "toes", "Tutorial_L1_foot_attachment"))
         cells, force = np.zeros(len(PLACES)), np.zeros(6)
         turn, origin = data.xmat[heel].reshape(3, 3), data.xpos[heel]
+        self.pushes = []
         for i in range(data.ncon):
             contact = data.contact[i]
             bodies = model.geom_bodyid[contact.geom1], model.geom_bodyid[contact.geom2]
-            if heel not in bodies and toes not in bodies:
+            if heel not in bodies and toes not in bodies and plate not in bodies:
                 continue
             mujoco.mj_contactForce(model, data, i, force)
             if not 0 <= force[0] < 1e5:
                 raise RuntimeError(f"a contact cannot push with {force[0]} N, so contacts and forces do not belong together")
             # Between two sensors, both feel a part of it.
             place = np.clip(turn[:, 0] @ (contact.pos - origin) - ANKLE, PLACES[0], PLACES[-1])
+            self.pushes.append((turn[:, 0] @ (contact.pos - origin) - ANKLE, force[0]))
+            if plate in bodies:
+                # These cells lie below the foot, and not between foot and plate. So they miss a part, as they always did here.
+                continue
             at = min(int((place - PLACES[0]) / (PLACES[1] - PLACES[0])), len(PLACES) - 2)
             share = (place - PLACES[at]) / (PLACES[1] - PLACES[0])
             cells[at] += force[0] * (1 - share)
@@ -175,6 +182,8 @@ class Walker(myoLeg_reflex):
             "l": (Sensor(place=(0.12, 0.05, 0.0), turned=(-0.3, 0.8, 0.1)), Sensor(place=(0.05, -0.18, 0.0), turned=(0.2, -0.4, 2.9))),
         }
         self.insoles = {side: ForceSensors(self.random) for side in SIDES}
+        # What each motor did last, in N·m.
+        self.pushed = {side: 0.0 for side in SIDES}
         # For each leg: called with foot, shank, insole and s since the last reading. Gives N·m that push the toes down.
         self.controllers = {}
         # The angle of each ankle in rad as the encoder of the motor reads it, for controllers that need it. The motor sits right on the
@@ -344,6 +353,7 @@ class Walker(myoLeg_reflex):
                     kind = mujoco.mjtConstraint.mjCNSTR_FRICTION_DOF
                     data.efc_frictionloss[(data.efc_type == kind) & (data.efc_id == at)] = hold
                     data.iefc_frictionloss[(data.iefc_type == kind) & (data.iefc_id == at)] = hold
+                self.pushed[side] = torque
                 # What the muscles did in the last step. Toes up is positive, for both.
                 own = data.qfrc_actuator[model.joint(f"ankle_angle_{side}").dofadr[0]] - data.actuator_force[motor] * self.lever[motor]
                 # The motor of the model pushes the toes down with 100 N·m at -1.

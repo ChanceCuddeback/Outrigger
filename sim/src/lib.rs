@@ -10,6 +10,7 @@ pub mod nerves;
 pub mod reflex;
 pub mod sensors;
 pub mod setup;
+pub mod sheet;
 mod side;
 pub mod stride;
 pub mod trial;

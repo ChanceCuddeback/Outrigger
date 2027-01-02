@@ -13,6 +13,7 @@ import outrigger_python as outrigger
 
 from bench.walker import ANKLE, PLACES, SIDES, SOLE, Walker, readings
 from course import exos as course
+from course.insole import calves
 from course.learn import FILE
 from course.lidar import MOUNTS, Lidar, ways
 
@@ -152,7 +153,8 @@ def start_standing(walker, both):
     walker.controllers = {side: lambda *readings, side=side: step(side, *readings) for side in SIDES}
 
 
-def put_on(walker, fits, kind, amount):
+def put_on(walker, fits, kind, amount, insole=None, scales=None):
+    """`insole` are two `Sheet`s for the kind "lidar", for the right and the left leg, and `scales` what they found in an earlier walk."""
     if kind == "pjmc" and amount:
         both = course.pjmc(None, fits, amount * KG)
         walker.controllers = {side: lambda f, s, insole, seconds, side=side: both[side](f, s, insole, None, seconds) for side in SIDES}
@@ -181,6 +183,13 @@ def put_on(walker, fits, kind, amount):
         for device in walker.devices.values():
             device.spare(course.WEAK_PUSH)
         both = course.cool(both, walker.devices, lambda: getattr(walker, "motors", {}))
+        if insole:
+
+            def feel(side):
+                # Only from the first step of the simulation on.
+                return (walker.insoles[side].pushes, walker.pushed[side]) if walker.shown is walker.physics()[1] else None
+
+            both, walker.calves, walker.felt = calves(both, walker.devices, settings[0], heel, feel, dict(zip(SIDES, insole)), scales)
         start_standing(walker, wear(walker, both))
         return
     if kind in ("smooth", "lifting", "clearing", "needing") and amount:

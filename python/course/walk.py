@@ -227,6 +227,7 @@ class Run:
         self.eyes = np.random.default_rng(seed + 500)
         self.eye_gains = 1 + self.eyes.uniform(-1, 1, 2) * self.sensors.distance_error
         self.before = {}  # what the floor and the aid did in the last moment
+        self.held = {side: 0.0 for side in SIDES}  # what comes through each cuff, in N·m
         self.poses = []
         names = ["x", "z", "lean", *(f"{joint}_{s}" for s in SIDES for joint in ("hip", "knee", "ankle"))]
         self.human = [self.model.joint(name).dofadr[0] for name in names]
@@ -435,6 +436,7 @@ class Run:
                 over = beyond(angle, exo.slack)
                 cuff = exo.stiffness * over + (exo.damping * rate if over else 0.0)
                 d.qfrc_applied[self.frame[s]] = pushed - cuff
+                self.held[side] = cuff
                 needed = -self.true[side]
                 # Without help, the person makes all of it. The help is known with some delay.
                 own = needed + felt[side]

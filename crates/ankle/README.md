@@ -24,6 +24,7 @@ In mm from the origin. *Outward* is away from the other leg, so the left device 
 | Middle of the ankle | | 0 | -82 | 0 | |
 | Force and torque sensor | between actuator and bar | 0 | -27 | 0 | Its middle axis is y |
 | Lower side of the plate | plate | | | -80 | |
+| Insole | between foot and plate | rows at 13, 38, 63 and 88 % of its length, a guess | | | Heel at the back. It starts 15 mm behind where the heel pushes on the floor, a guess |
 | IMU of the foot | plate | 60 | -22 | -60 | Its axes are x, y and z of the plate |
 | IMU of the shank | bar | 0 | -32 | 190 | Its axes are x, y and z of the bar |
 | Lidar | bar | 0 | 38 | 220 | The middle of its view points forward and 44° down. Its long side (55°) is the way of walking, its short one (42°) goes across |
@@ -75,8 +76,28 @@ It has more sensors than the controller needs, to find out what matters. The con
 | Angle of the ankle, how foot and shank move | Encoder, IMUs | axis, plate, bar |
 | Whether the encoder or an IMU has slipped, from 6° on | Both IMUs, by the push at the joint ([`joint`](../outrigger/src/joint.rs)) | plate, bar |
 | Floor below and ahead | Lidar | bar |
+| Torque of the calf, weight on the foot | Insole ([`calf::Calf`](../outrigger/src/calf.rs)) | between foot and plate |
 
-**What it still does not measure:** how hard the cuff presses on the skin, how much weight is on the foot, and what the muscles do.
+**What it still does not measure:** how hard the cuff presses on the skin, and what single muscles do.
+
+### The insole
+
+An [Insole FSR-12 of FSRTEK](https://www.fsrtek.com/flexible-gait-analysis-piezoresistive-insole-force-sensitive-resistor) lies on the plate, **between foot and plate**. It feels how hard the calf works
+([`calf::Calf`](../outrigger/src/calf.rs)), which no IMU can see while the foot is flat. The motor is not in it, because that pushes on the plate.
+
+| What | Number | From |
+| --- | --- | --- |
+| Cells | 12, as a matrix of 3 and 4 wires, 20.5 x 11 mm each | Its maker |
+| Size | 243 x 80 mm, for a foot of about 24 cm. There is no other size | Its maker |
+| Range of a cell, error, life | 50 g to 20 kg, ±10 %, 2 million steps | Its maker |
+| Creep and hysteresis | 5 % in the simulation | A guess. Its maker says nothing |
+| **Where the cells are** | 13, 38, 63 and 88 % of the length (`INSOLE.rows`) | **A guess. Measure them with a ruler** |
+
+- **It measures, and does not steer.** In simulation, a push that follows the insole made healthy people fall, see [`python`](../../python/README.md#an-insole-that-feels-the-calf).
+- **Nobody has to calibrate it.** Both feet together carry the weight, so each device finds its scales in the first 10 to 20 s of walking. They need to tell each other how much is on their foot.
+- **It notices a dead row at the ball** within some steps, and which foot it is on. It does not notice the same fault in both insoles.
+- **Wires:** the 3 wires of one side go to outputs, one of them at 3.3 V and the others at 0 V. The 4 of the other side go to the ADC, each with a resistor to ground. If the other outputs are left open, cells mix.
+  [`conducts`](src/lib.rs) makes a number out of the voltage that grows evenly with the force.
 
 ### The motor
 

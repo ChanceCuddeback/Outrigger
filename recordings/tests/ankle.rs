@@ -3,7 +3,8 @@
 use outrigger::ankle::FindHinge;
 use outrigger_ankle::{
     BAR_IMU, BAR_LOAD, CUFF_IMU, CUFF_KG, HEIGHT, LIDAR, Mount, OUTSIDE, PLATE_IMU, Part, RANGES,
-    SENSOR, Side, VIEW, Wearer, controller, hinge, places, point, reach, shown, upright,
+    SENSOR, Side, VIEW, Wearer, conducts, controller, hinge, places, point, reach, row_sums, rows,
+    shown, upright,
 };
 use recordings::made_up::Roller;
 use trimline::{imu::Imu, nalgebra::Vector3, skeg::Elapsed};
@@ -223,5 +224,42 @@ fn the_device_checks_its_encoder() {
         }
         let angle = device.smooth().checked().unwrap().to_degrees();
         assert!((angle - 10.0).abs() < 0.1, "{angle}°");
+    }
+}
+
+#[test]
+fn the_rows_of_the_insole_lie_between_heel_and_toes() {
+    // The heel and the ball of somebody of 1.63 m, in m in front of the ankle, as in `python/course`.
+    let (heel, ball) = (-0.055, 0.126);
+    let places = rows(heel);
+    assert!(places.windows(2).all(|pair| pair[1] - pair[0] > 0.05));
+    assert!(places[0] > heel && places[0] < 0.0);
+    // One row near the ball, where the calf pushes, and one in front of it, below the toes.
+    assert!((places[2] - ball).abs() < 0.05 && places[3] > ball);
+    // A cell counts for its own row.
+    let mut cells = [0.0; 12];
+    cells[7] = 5.0;
+    assert_eq!(row_sums(&cells), [0.0, 0.0, 5.0, 0.0]);
+}
+
+#[test]
+fn a_cell_conducts_as_ohm_says() {
+    // 3.3 V over 10 kΩ and then 10 kΩ: half of it is left, and 10 kΩ conduct 100 µS.
+    assert!((conducts(1.65, 3.3, 1e4).unwrap() - 100.0).abs() < 0.01);
+    for ohm in [500.0_f32, 2e3, 3e4, 2e6] {
+        let volts = 3.3 * 1e4 / (1e4 + ohm);
+        let found = conducts(volts, 3.3, 1e4).unwrap();
+        assert!((found / (1e6 / ohm) - 1.0).abs() < 0.01, "{ohm}");
+    }
+    assert_eq!(conducts(0.0, 3.3, 1e4), Some(0.0));
+    for (volts, supply, resistor) in [
+        (3.3, 3.3, 1e4),
+        (-0.1, 3.3, 1e4),
+        (f32::NAN, 3.3, 1e4),
+        (1.0, f32::NAN, 1e4),
+        (1.0, 3.3, 0.0),
+        (1.0, 3.3, f32::NAN),
+    ] {
+        assert_eq!(conducts(volts, supply, resistor), None);
     }
 }

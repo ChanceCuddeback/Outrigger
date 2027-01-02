@@ -132,6 +132,67 @@ pub const RANGES: [f32; 6] = [200.0, 300.0, 200.0, 22.0, 30.0, 22.0];
 /// How far the axis is above the lower side of the plate, in m.
 pub const HEIGHT: f32 = 0.08;
 
+/// The insole with force sensors, an [Insole FSR-12 of FSRTEK](https://www.fsrtek.com/flexible-gait-analysis-piezoresistive-insole-force-sensitive-resistor).
+/// It lies on top of the plate, **between the foot and the plate**, with its end at the end of the heel. There, it feels the calf without the motor, see
+/// [`outrigger::calf`].
+///
+/// - **There is only one size,** for a foot of about 24 cm. On larger feet, the toes reach beyond it.
+/// - Its maker says ±10 % from part to part, and 2 million steps. Nothing about creep and hysteresis.
+/// - The 12 cells are a matrix of 3 and 4 wires. Connect the wires that are not read to ground, or other cells mix in.
+pub const INSOLE: Sheet = Sheet {
+    size: [0.243, 0.08],
+    cell: [0.0205, 0.011],
+    rows: [0.125, 0.375, 0.625, 0.875],
+    range: [0.5, 196.0],
+};
+/// How many cells the [insole](INSOLE) has, and in how many rows from heel to toes.
+pub const CELLS: usize = 12;
+/// See [`CELLS`].
+pub const ROWS: usize = 4;
+/// How far the insole reaches behind the point where the heel pushes on the floor, in m. A guess.
+const BEHIND: f32 = 0.015;
+
+/// The numbers of an [insole](INSOLE).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sheet {
+    /// Length and width, in m.
+    pub size: [f32; 2],
+    /// The long and the short side of a cell, in m.
+    pub cell: [f32; 2],
+    /// Where the middle of each row of cells is, as a share of the length from the heel.
+    ///
+    /// **A guess.** The maker only says that they are spread evenly. Measure them with a ruler, because a gap between two rows right below the ball is bad: with these
+    /// numbers, a simulated person whose ball pushes there fell in 7 of 48 walks, and with rows at heel, arch, ball and toes in none.
+    pub rows: [f32; ROWS],
+    /// The least and the most that one cell feels, in N.
+    pub range: [f32; 2],
+}
+
+/// How far in front of the ankle each row of the [insole](INSOLE) is, in m. `heel` is where the heel pushes on the floor, in m in front of the ankle, so negative.
+#[must_use]
+pub fn rows(heel: f32) -> [f32; ROWS] {
+    INSOLE
+        .rows
+        .map(|share| heel - BEHIND + share * INSOLE.size[0])
+}
+
+/// Adds up the three cells of each row. The cells come row by row, from the heel on.
+#[must_use]
+pub fn row_sums(cells: &[f32; CELLS]) -> [f32; ROWS] {
+    core::array::from_fn(|row| cells[3 * row..3 * row + 3].iter().sum())
+}
+
+/// Turns the voltage of a cell into something that grows evenly with the force: how well it conducts, in µS.
+///
+/// The cell sits between the `supply` and the ADC, and a `resistor` in Ω between the ADC and ground. Its resistance falls with 1 / force, more or less, so the
+/// voltage alone would say little above some N. `None` if the numbers make no sense, such as NaN, or a voltage at the supply. Then there is a short circuit.
+#[must_use]
+pub fn conducts(volts: f32, supply: f32, resistor: f32) -> Option<f32> {
+    let sane = resistor > 0.0 && (0.0..0.99 * supply).contains(&volts);
+    Some(1e6 * volts / (resistor * (supply - volts)))
+        .filter(|conducts| sane && conducts.is_finite())
+}
+
 /// The IMU on the plate, right below the actuator. Its axes are those of the device.
 pub const PLATE_IMU: Mount = Mount {
     part: Part::Plate,

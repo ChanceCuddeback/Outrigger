@@ -6,6 +6,7 @@ use outrigger::{
     ahead::Look,
     ankle::{Ankle, FindHinge, Hinge},
     assist::{Assist, Follow, Law, Profile, Rest},
+    calf,
     clearance::Clearance,
     doubt::Doubts,
     feel,
@@ -596,6 +597,16 @@ impl Smooth {
         self.device.smooth_mut().hear_need(share);
     }
 
+    /// What an insole says: the torque of the calf in N·m, and how sure it is, from 0 to 1. `None` if it says nothing.
+    fn feel_calf(&mut self, felt: Option<(f32, f32)>) {
+        let felt = felt.map(|(calf, sure)| calf::Felt {
+            calf,
+            force: None,
+            sure,
+        });
+        self.device.smooth_mut().feel_calf(felt);
+    }
+
     /// A reading of the thermistor in the motor, in °C. Only counts after `cool`.
     fn warm(&mut self, celsius: f32) {
         self.device.smooth_mut().feel_warmth(celsius);
@@ -1080,6 +1091,9 @@ fn device(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
     all.set_item("look", [look.raise, from, to, look.keeps, look.from])?;
     all.set_item("need", [need.hangs, need.fine, need.starts])?;
     all.set_item("neutral", outrigger_ankle::NEUTRAL)?;
+    let insole = outrigger_ankle::INSOLE;
+    all.set_item("insole", (insole.size, insole.cell, insole.range))?;
+    all.set_item("rows", outrigger_ankle::rows(0.0))?;
     Ok(all)
 }
 
@@ -1087,6 +1101,54 @@ fn device(py: Python<'_>) -> PyResult<Bound<'_, pyo3::types::PyDict>> {
 #[pyfunction]
 fn point(along: f32, across: f32, far: f32) -> Option<[f32; 2]> {
     outrigger_ankle::point(along, across, far)
+}
+
+/// The insole of the ankle device, see `outrigger::calf`. Needs the weight in kg, and where the heel pushes, in m in front of the ankle.
+#[pyclass]
+struct Calf(calf::Calf<{ outrigger_ankle::ROWS }>);
+
+#[pymethods]
+impl Calf {
+    /// `rows` says where the rows are, in m in front of the ankle, if not where the device has them.
+    #[new]
+    #[pyo3(signature = (kg, heel, rows=None))]
+    fn new(kg: f32, heel: f32, rows: Option<[f32; outrigger_ankle::ROWS]>) -> Self {
+        Self(calf::Calf::new(
+            rows.unwrap_or_else(|| outrigger_ankle::rows(heel)),
+            kg,
+        ))
+    }
+
+    /// Starts with the `scales` of an earlier walk.
+    fn knowing(&mut self, scales: [f32; outrigger_ankle::ROWS]) {
+        self.0 = self.0.knowing(scales);
+    }
+
+    /// What each row is multiplied with to get a share of the weight. `None` before it knows.
+    #[getter]
+    fn scales(&self) -> Option<[f32; outrigger_ankle::ROWS]> {
+        self.0.scales()
+    }
+
+    /// How much of the weight is on the other foot, from its own insole.
+    fn hear(&mut self, force: Option<f32>) {
+        self.0.hear(force);
+    }
+
+    /// Takes what the 12 cells read, row by row from the heel on. Gives the torque of the calf in N·m, the share of the weight on this foot, and how sure it is,
+    /// from 0 to 1. `None` if a reading makes no sense.
+    fn step(
+        &mut self,
+        cells: [f32; outrigger_ankle::CELLS],
+        seconds: f32,
+    ) -> Option<(f32, Option<f32>, f32)> {
+        self.0
+            .step(
+                &outrigger_ankle::row_sums(&cells),
+                Elapsed::seconds(seconds),
+            )
+            .map(|felt| (felt.calf, felt.force, felt.sure))
+    }
 }
 
 /// The motor of the ankle device in a simulator, see `outrigger::motor`. The board asks for the current that would give the torque on a cold motor of the datasheet.
@@ -1178,6 +1240,7 @@ fn outrigger_python(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Reactive>()?;
     module.add_class::<Rolling>()?;
     module.add_class::<Smooth>()?;
+    module.add_class::<Calf>()?;
     module.add_class::<Meter>()?;
     module.add_class::<Prefer>()?;
     module.add_class::<Feel>()?;

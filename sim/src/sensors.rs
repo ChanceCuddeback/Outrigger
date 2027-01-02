@@ -14,13 +14,14 @@
 use mujoco_rs::prelude::MjtObjBase;
 
 use outrigger_ankle::{
-    BAR_IMU, CUFF_IMU, CUFF_KG, LIDAR, Mount, OUTSIDE, PLATE_IMU, RANGES, SENSOR, VIEW, point,
-    upright as on_bar,
+    BAR_IMU, CELLS, CUFF_IMU, CUFF_KG, LIDAR, Mount, OUTSIDE, PLATE_IMU, RANGES, SENSOR, VIEW,
+    point, upright as on_bar,
 };
 
 use crate::{
     GRAVITY, PerSide, Side,
     exo::Readings,
+    sheet::Sheet,
     world::{Blueprint, Body, Error, Joint, World},
 };
 
@@ -220,37 +221,47 @@ impl Insole {
     }
 
     fn read(&self, world: &World, leg: &Leg, random: &mut Random) -> Result<[f64; 8], Error> {
-        let (axes, origin) = (world.axes(leg.heel), world.place(leg.heel));
-        let forward = [axes[0], axes[3], axes[6]];
         let apart = PLACES[1] - PLACES[0];
         let mut cells = [0.0; 8];
-        for contact in world.contacts() {
-            if !contact
-                .bodies
-                .iter()
-                .any(|body| [leg.heel.0, leg.toes.0].contains(body))
-            {
-                continue;
-            }
-            if !(0.0..HARDEST).contains(&contact.force) {
-                return Err(Error::Input(format!(
-                    "a contact cannot push with {} N, so contacts and forces do not belong together. Call `World::peek` before",
-                    contact.force
-                )));
-            }
+        // Without the plate. So it reads too little, as in `python/bench`.
+        for [place, force] in pushes(world, leg, &[leg.heel, leg.toes])? {
             // Between two sensors, both feel a part of it.
-            let from_heel = std::array::from_fn(|i| contact.place[i] - origin[i]);
-            let place = (dot(forward, from_heel) - ANKLE).clamp(PLACES[0], PLACES[7]);
+            let place = place.clamp(PLACES[0], PLACES[7]);
             let at = (((place - PLACES[0]) / apart) as usize).min(PLACES.len() - 2);
             let share = (place - PLACES[at]) / apart;
-            cells[at] += contact.force * (1.0 - share);
-            cells[at + 1] += contact.force * share;
+            cells[at] += force * (1.0 - share);
+            cells[at + 1] += force * share;
         }
         Ok(std::array::from_fn(|i| {
             let read = self.gain[i] * cells[i] / (1.0 + cells[i] / BENDS);
             (read + self.noise * random.normal()).max(0.0)
         }))
     }
+}
+
+/// Where the floor pushes on these parts of a foot, in m in front of the ankle along the sole, and how hard, in N.
+fn pushes(world: &World, leg: &Leg, on: &[Body]) -> Result<Vec<[f64; 2]>, Error> {
+    let (axes, origin) = (world.axes(leg.heel), world.place(leg.heel));
+    let forward = [axes[0], axes[3], axes[6]];
+    let mut pushes = Vec::new();
+    for contact in world.contacts() {
+        if !contact
+            .bodies
+            .iter()
+            .any(|body| on.iter().any(|on| on.0 == *body))
+        {
+            continue;
+        }
+        if !(0.0..HARDEST).contains(&contact.force) {
+            return Err(Error::Input(format!(
+                "a contact cannot push with {} N, so contacts and forces do not belong together. Call `World::peek` before",
+                contact.force
+            )));
+        }
+        let from_heel = std::array::from_fn(|i| contact.place[i] - origin[i]);
+        pushes.push([dot(forward, from_heel) - ANKLE, contact.force]);
+    }
+    Ok(pushes)
 }
 
 /// A small laser beside the ball of the foot, 5 cm above the sole, that looks straight down along the foot.
@@ -608,6 +619,8 @@ impl Strained {
 struct Leg {
     heel: Body,
     toes: Body,
+    /// The plate of the device. It is welded to the foot, and touches the floor as well.
+    plate: Body,
     shank: Body,
     ankle: Joint,
 }
@@ -618,6 +631,7 @@ impl Leg {
         Ok(Self {
             heel: world.body(&format!("calcn_{letter}"))?,
             toes: world.body(&format!("toes_{letter}"))?,
+            plate: world.body(&format!("Tutorial_L1_foot_attachment_{letter}"))?,
             shank: world.body(&format!("tibia_{letter}"))?,
             ankle: world.joint(&format!("ankle_angle_{letter}"))?,
         })
@@ -651,6 +665,9 @@ pub struct Sensors {
     pub pushes: PerSide<CuffPush>,
     strained: PerSide<Option<Strained>>,
     on_bars: PerSide<Option<OnBar>>,
+    /// The insoles between foot and plate, if there are any, and what their cells read last, in N.
+    pub sheets: PerSide<Option<Sheet>>,
+    cells: PerSide<Option<[f64; CELLS]>>,
 }
 
 impl std::fmt::Debug for Sensors {
@@ -702,6 +719,8 @@ impl Sensors {
             pushes: PerSide::default(),
             strained: PerSide::default(),
             on_bars: PerSide::default(),
+            sheets: PerSide::default(),
+            cells: PerSide::default(),
         })
     }
 
@@ -779,6 +798,11 @@ impl Sensors {
         self.on_bars[side].as_ref()
     }
 
+    /// What the cells of the insole between foot and plate read in the last [`read`](Self::read), in N. `None` without one.
+    pub fn cells(&self, side: Side) -> Option<&[f64; CELLS]> {
+        self.cells[side].as_ref()
+    }
+
     /// The picture of the lidar that has arrived with the last [`read`](Self::read), if there is one.
     pub fn picture(&self, side: Side) -> Option<&Picture> {
         self.pictures[side].as_ref()
@@ -853,6 +877,15 @@ impl Sensors {
         let (legs, mut random) = (self.legs, self.random);
         let insoles =
             PerSide::try_new(|side| self.insoles[side].read(world, &legs[side], &mut random))?;
+        for side in Side::BOTH {
+            self.cells[side] = if let Some(sheet) = &mut self.sheets[side] {
+                let leg = &legs[side];
+                let floor = pushes(world, leg, &[leg.heel, leg.toes, leg.plate])?;
+                Some(sheet.read(&floor, self.pushes[side].torque, seconds))
+            } else {
+                None
+            };
+        }
         // Half a step makes up for rounding.
         if self.until < 0.5 * seconds {
             for side in Side::BOTH {
@@ -975,10 +1008,10 @@ pub fn ankle_height(blueprint: &Blueprint) -> Result<f64, Error> {
 
 /// Random numbers: `SplitMix64` by Steele, Lea and Flood, which is short, fast and good enough for noise. Not for secrets.
 #[derive(Clone, Copy, Debug)]
-struct Random(u64);
+pub(crate) struct Random(u64);
 
 impl Random {
-    const fn new(seed: u64) -> Self {
+    pub(crate) const fn new(seed: u64) -> Self {
         Self(seed)
     }
 
@@ -991,12 +1024,12 @@ impl Random {
     }
 
     /// From 0 to 1, without the 1.
-    fn uniform(&mut self) -> f64 {
+    pub(crate) fn uniform(&mut self) -> f64 {
         (self.next() >> 11) as f64 / (1_u64 << 53) as f64
     }
 
     /// With an average of 0 and a standard deviation of 1, by the way of Box and Muller.
-    fn normal(&mut self) -> f64 {
+    pub(crate) fn normal(&mut self) -> f64 {
         let far = (-2.0 * (1.0 - self.uniform()).ln()).sqrt();
         far * (std::f64::consts::TAU * self.uniform()).cos()
     }

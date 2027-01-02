@@ -24,6 +24,7 @@ use std::borrow::Borrow;
 use outrigger::{
     ankle::{FindHinge, Hinge},
     assist::{Assist, Law, Profile},
+    calf::{Calf, Felt},
     footing::{Contact, Sole},
     insole::{Amplified, FLOOR_TERMS, FitInsole, Insole},
     limits::Limits,
@@ -38,9 +39,12 @@ use trimline::{
     skeg::{Controller, Elapsed},
 };
 
+use outrigger_ankle::{CELLS, ROWS};
+
 use crate::{
     PerSide, Side,
     sensors::{ANKLE, LIFT, OnBar, PLACES, SOLE, Sensors, ankle_height, upright},
+    walker::TURN,
     world::{Blueprint, Error, World},
 };
 
@@ -73,6 +77,9 @@ pub trait Exo {
 
     /// What the sensor between actuator and bar and the IMU on the cuff of this leg read. It comes right before the torque of the same step.
     fn touch(&mut self, _side: Side, _on_bar: &OnBar) {}
+
+    /// What the cells of the insole between foot and plate read on this leg, in N, row by row from the heel on. It comes right before the torque of the same step.
+    fn press(&mut self, _side: Side, _cells: &[f64; CELLS]) {}
 
     /// What the thermistor in the motor of this leg reads, in °C. It comes once per second, right after the torque. Without a [motor](outrigger::motor), it
     /// never comes.
@@ -593,6 +600,9 @@ impl Exo for Smooth {
 pub struct Seeing {
     devices: PerSide<seeing::Seeing>,
     last: PerSide<Option<smooth::Answer>>,
+    /// The insoles, and what they say. They only count once there are [cells](Exo::press).
+    calves: PerSide<Calf<ROWS>>,
+    felt: PerSide<Option<Felt>>,
     first: PerSide<bool>,
 }
 
@@ -624,6 +634,10 @@ impl Seeing {
                 outrigger_ankle::controller(leg, &worn(side), share as f32)
             }),
             last: PerSide::default(),
+            calves: PerSide::new(|_| {
+                Calf::new(outrigger_ankle::rows(heel as f32), wearer.kg as f32)
+            }),
+            felt: PerSide::default(),
             first: PerSide::default(),
         };
         for i in 1..=STANDS.0 {
@@ -648,9 +662,21 @@ impl Seeing {
         Ok(both)
     }
 
+    /// Tells it where the rows of cells are, in m in front of the ankle, if the insole is not that of the device.
+    #[must_use]
+    pub fn on_rows(mut self, rows: [f64; ROWS], kg: f64) -> Self {
+        self.calves = PerSide::new(|_| Calf::new(rows.map(|row| row as f32), kg as f32));
+        self
+    }
+
     /// What came out last on this leg, and why. `None` before the first reading.
     pub fn last(&self, side: Side) -> Option<&smooth::Answer> {
         self.last[side].as_ref()
+    }
+
+    /// What the insole on this leg said last. `None` without one.
+    pub fn felt(&self, side: Side) -> Option<&Felt> {
+        self.felt[side].as_ref()
     }
 
     /// The device on this leg, to look at.
@@ -686,6 +712,15 @@ impl Exo for Seeing {
 
     fn warm(&mut self, side: Side, celsius: f64) {
         self.devices[side].smooth_mut().feel_warmth(celsius as f32);
+    }
+
+    fn press(&mut self, side: Side, cells: &[f64; CELLS]) {
+        let other = self.felt[side.other()].and_then(|felt| felt.force);
+        let calf = &mut self.calves[side];
+        calf.hear(other);
+        let rows = outrigger_ankle::row_sums(&cells.map(|cell| cell as f32));
+        self.felt[side] = calf.step(&rows, time(TURN));
+        self.devices[side].smooth_mut().feel_calf(self.felt[side]);
     }
 }
 

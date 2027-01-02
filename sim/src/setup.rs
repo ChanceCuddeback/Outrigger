@@ -11,10 +11,12 @@ use crate::exo::{
 use crate::ground::Ground;
 use crate::muscle::{Speeds, Traits};
 use crate::nerves::Nerves;
-use crate::sensors::Lidar;
+use crate::sensors::{Lidar, OnBar};
+use crate::sheet::usual;
 use crate::walker::{Device, Muscles, Numbers, Person, Settings, Walk, Walker};
 use crate::world::Error;
 use crate::{PerSide, Side};
+use outrigger_ankle::{CELLS, ROWS};
 
 /// What the options are, for a program to print.
 pub const OPTIONS: &str = "Options:
@@ -42,6 +44,8 @@ pub const OPTIONS: &str = "Options:
   --warm A:W:H  how warm the air is, and winding and housing of the motors at the start, in °C. 25:25:25 at first
   --drop SHARE  the right leg has drop foot from 5 s on: the muscle on its shin only gets this share of what the nerves send, such as 0.1
   --known yes   the device knows about the drop foot from the start
+  --insole yes  an insole with force sensors lies on the plate, for --exo lidar. It finds its scales in the first 10 to 20 s of walking.
+                -0.04:0.04:0.12:0.18 has its four rows there, in m in front of the ankle
   --fit FILE    another walker of the same body, who finds out on level ground how the sensors sit. For walkers who only walk elsewhere
   --after S     the motors start so many s after the person
   --ramp S      the motors take so many s until they do all that the controller wants. 0 at first
@@ -194,6 +198,8 @@ pub struct Setup {
     pub kind: Kind,
     /// Whether the ankle device knows from the start that the right leg has drop foot.
     pub known: bool,
+    /// Where the rows of the insole between foot and plate of the ankle device are, in m in front of the ankle, if there is one.
+    pub insole: Option<[f64; ROWS]>,
     /// The motors start so many s after the person.
     pub after: f64,
     /// So many s the motors take until they do all that the controller wants. They grow evenly.
@@ -221,6 +227,7 @@ impl Default for Setup {
             settings: Settings::default(),
             kind: Kind::Off,
             known: false,
+            insole: None,
             after: 0.0,
             ramp: 0.0,
             until: f64::INFINITY,
@@ -430,6 +437,21 @@ impl Setup {
                     ]);
                 }
                 "known" => setup.known = yes(name, &value)?,
+                "insole" => {
+                    setup.insole = if value.contains(':') {
+                        let rows: Vec<f64> = value
+                            .split(':')
+                            .map(|row| finite(name, row))
+                            .collect::<Result<_, _>>()?;
+                        let rows = <[f64; ROWS]>::try_from(rows).map_err(|_| unknown())?;
+                        if rows.windows(2).any(|pair| pair[0] >= pair[1]) {
+                            return Err(unknown());
+                        }
+                        Some(rows)
+                    } else {
+                        yes(name, &value)?.then(usual)
+                    };
+                }
                 "after" => setup.after = amount(name, &value, false)?,
                 "ramp" => setup.ramp = amount(name, &value, false)?,
                 "until" => setup.until = amount(name, &value, true)?,
@@ -530,6 +552,9 @@ impl Setup {
         }
         if matches!(self.kind, Kind::Lidar(_)) {
             walker.sit_on_device(Lidar::default());
+            if let Some(rows) = self.insole {
+                walker.lie_on_plate(self.settings.seed, rows);
+            }
         }
         let mut exo: Box<dyn Exo> = if self.kind == Kind::Off {
             Box::new(Off)
@@ -572,7 +597,11 @@ impl Setup {
                     right: self.known,
                     left: false,
                 };
-                Box::new(Seeing::new(&wearer, share, drop_foot)?)
+                let seeing = Seeing::new(&wearer, share, drop_foot)?;
+                Box::new(match self.insole {
+                    Some(rows) => seeing.on_rows(rows, wearer.kg),
+                    None => seeing,
+                })
             }
         })
     }
@@ -635,6 +664,14 @@ impl Exo for Later<'_> {
 
     fn warm(&mut self, side: Side, celsius: f64) {
         self.exo.warm(side, celsius);
+    }
+
+    fn press(&mut self, side: Side, cells: &[f64; CELLS]) {
+        self.exo.press(side, cells);
+    }
+
+    fn touch(&mut self, side: Side, on_bar: &OnBar) {
+        self.exo.touch(side, on_bar);
     }
 
     fn feels(&self) -> bool {

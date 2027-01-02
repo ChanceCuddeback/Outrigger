@@ -85,6 +85,12 @@ impl Exo for Notes<'_> {
         }
     }
 
+    fn press(&mut self, side: Side, cells: &[f64; outrigger_ankle::CELLS]) {
+        if let Some(device) = self.device.as_mut() {
+            device.press(side, cells);
+        }
+    }
+
     fn touch(&mut self, side: Side, on_bar: &OnBar) {
         self.now[side] = *on_bar;
     }
