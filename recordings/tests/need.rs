@@ -31,6 +31,35 @@ fn healthy_toes_need_nothing() {
 }
 
 #[test]
+fn toes_that_reach_for_the_next_stair_need_nothing() {
+    // What healthy people of the Georgia Tech dataset do down stairs, in degrees, each 40 ms: toes up first, and then far down.
+    let way = [5.0, 4.0, -1.0, -9.0, -18.0, -25.0];
+    let down = |x: f32| {
+        let (i, rest) = ((x * 5.0) as usize, (x * 5.0).fract());
+        way[i] + (way[i + 1] - way[i]) * rest
+    };
+    // On average over the swing, they hang, so that is not what counts.
+    assert!((0..100).map(|i| down(i as f32 / 100.0)).sum::<f32>() / 100.0 < -5.0);
+    let after = swings(NEED.start(), 500, down);
+    assert!(after.share < 0.05, "{}", after.share);
+}
+
+#[test]
+fn a_short_stop_does_not_begin_a_new_swing() {
+    // The toes reach down at the end, and for some ms the swing is not sure.
+    let mut last = swings(NEED.start(), 1, |_| 5.0);
+    for i in 0..100 {
+        let (angle, swings) = match i {
+            0..50 => (5.0_f32, 1.0),
+            50..60 => (-25.0, 0.0),
+            _ => (-25.0, 1.0),
+        };
+        last = NEED.step(last, angle.to_radians(), swings, DT);
+    }
+    assert!(last.share < 0.01, "{}", last.share);
+}
+
+#[test]
 fn hanging_toes_get_all_of_it_within_one_swing() {
     let after = swings(NEED.start(), 1, |_| -25.0);
     assert!(after.share > 0.9, "{}", after.share);
@@ -64,10 +93,8 @@ fn it_never_leaves_0_to_1_and_does_not_jump() {
 
 #[test]
 fn bad_numbers_change_nothing() {
-    let last = Needed {
-        angle: 0.1,
-        share: 0.4,
-    };
+    let last = swings(NEED.start(), 20, |_| -6.0);
+    assert!(last.share > 0.1 && last.share < 0.9);
     assert_eq!(NEED.step(last, f32::NAN, 1.0, DT), last);
     assert_eq!(NEED.step(last, 0.0, f32::NAN, DT), last);
     assert_eq!(NEED.step(last, 0.0, 1.0, f32::INFINITY), last);

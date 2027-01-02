@@ -368,10 +368,7 @@ impl Smooth {
             ahead: Ahead::new(Look::NONE),
             raised: 0.0,
             need: None,
-            needed: Needed {
-                angle: 0.0,
-                share: 0.0,
-            },
+            needed: Needed::NONE,
             check: None,
             foot: None,
             tilted: None,
