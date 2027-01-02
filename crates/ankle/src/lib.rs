@@ -23,8 +23,8 @@
 //!
 //! # The cuff
 //!
-//! **The cuff may slide on the bar, for people of any size.** All sensors that the controller needs sit below it, on the part that stays, so nothing here
-//! changes with it. Only an IMU on its fabric moves along, to show how far the leg moves in it. The
+//! **The cuff may slide on the bar, for people of any size.** All sensors sit below it, on the part that stays, so nothing here
+//! changes with it. No sensor is on the cuff itself. The
 //! controller does not need to know where it is. Somebody of 1.50 m has about 37 cm from the ankle to the knee. So the lowest place of the cuff has to be
 //! above the lidar at 22 cm, and still well below that knee. A higher cuff presses less on the leg for the same torque.
 //!
@@ -38,7 +38,6 @@
 use outrigger::{
     ahead::Look,
     ankle::Hinge,
-    bar::{Held, Load, Upright},
     floor::Foot,
     joint::Places,
     limits::Limits,
@@ -67,8 +66,6 @@ pub enum Part {
     Bar,
     /// Under the foot.
     Plate,
-    /// Strapped to the leg. It slides on the bar, and gives.
-    Cuff,
 }
 
 /// Where a sensor sits, and how it is turned.
@@ -110,25 +107,13 @@ impl Mount {
 
 /// How far the middle of the actuator is outside of the middle of the ankle, in m.
 ///
-/// From the leg outward: 42 mm of ankle, shoe and air, 6 mm of bar, 3 mm of adapter, 9.5 mm of [sensor](SENSOR), and 44 mm of actuator. The ankle, the bar
-/// and the adapter are guesses.
-pub const OUTSIDE: f32 = 0.082;
-/// The force and torque sensor, an SRI M3535E. It sits between the output flange of the actuator, which faces the leg, and the bar. The body of the actuator is
-/// screwed to the plate. The middle axis of the sensor is the axis of the ankle.
+/// From the leg outward: 42 mm of ankle, shoe and air, 6 mm of bar, 3 mm of adapter, and 44 mm of actuator. The ankle, the bar and the adapter are
+/// guesses.
 ///
-/// # Why there
-///
-/// - **All that the leg gets goes through it,** and nothing else but the weight of the bar and the cuff. The weight of the motor does not.
-/// - **On the side of the leg,** it is 56 mm from the middle of the leg. On the outer side of the actuator it would be 91 mm, and the cuff would twist it
-///   1.6 times as hard.
-/// - Its cable stays on the bar, with those of the IMU and the lidar. Only the cables of the motor and of the IMU on the plate cross the joint.
-pub const SENSOR: Mount = Mount {
-    part: Part::Bar,
-    place: [0.0, -0.027, 0.0],
-    turn: [0.0; 3],
-};
-/// What the sensor can measure along x, y and z of the device, in N, and around them, in N·m. It survives three times as much.
-pub const RANGES: [f32; 6] = [200.0, 300.0, 200.0, 22.0, 30.0, 22.0];
+/// **Until January 1, 2027, it was 82 mm,** because a force and torque sensor of 9.5 mm was between the adapter and the actuator. Without it, the
+/// actuator came 9 mm closer to the leg, and the IMU on the plate with it. The bar stayed where it is on the leg. So what is on the bar is now 9 mm
+/// further out from the actuator: its [IMU](BAR_IMU) and the [lidar](LIDAR).
+pub const OUTSIDE: f32 = 0.073;
 /// How far the axis is above the lower side of the plate, in m.
 pub const HEIGHT: f32 = 0.08;
 
@@ -142,7 +127,7 @@ pub const PLATE_IMU: Mount = Mount {
 /// the same while the ankle is at a right angle. How high it sits does not matter for how fast it turns, but the check of the encoder has to know it to about a cm.
 pub const BAR_IMU: Mount = Mount {
     part: Part::Bar,
-    place: [0.0, -0.032, 0.19],
+    place: [0.0, -0.023, 0.19],
     turn: [0.0; 3],
 };
 /// The lidar, on the outside of the bar, on the part that does not slide with the cuff. Its x is the middle of its view, which points forward and 44° down.
@@ -162,7 +147,7 @@ pub const BAR_IMU: Mount = Mount {
 /// Below 21.5 cm, no angle does all three. 22 cm leave 44°. **If it sits higher, it has to look down more:** 45 to 50° at 25 cm, and 47 to 55° at 28 cm.
 pub const LIDAR: Mount = Mount {
     part: Part::Bar,
-    place: [0.0, 0.038, 0.22],
+    place: [0.0, 0.047, 0.22],
     turn: [0.0, 0.768, 0.0],
 };
 /// How much the lidar sees along the way of walking and across it, in rad. Those are 55° and 42°, of an ST VL53L9CX.
@@ -172,51 +157,6 @@ pub const CLEAR: [f32; 2] = [0.35, 1.0];
 
 /// Where the middle of the cuff is above the axis for somebody of 1.63 to 1.75 m, in m. It slides.
 pub const CUFF: f32 = 0.30;
-/// The IMU on the fabric of the cuff, at the front of the shin, where the skin is thin. Against the one on the bar, it shows how far the leg moves in the cuff.
-/// Nobody knows how it sits after the cuff was put on, so a short walk has to show it (`FindHinge`).
-pub const CUFF_IMU: Mount = Mount {
-    part: Part::Cuff,
-    place: [0.05, -OUTSIDE, CUFF],
-    turn: [0.0; 3],
-};
-/// How heavy the cuff with its slider is, in kg. A guess.
-pub const CUFF_KG: f32 = 0.25;
-/// The bar with the adapter, the IMU and the lidar. A guess, so weigh it.
-pub const BAR_LOAD: Load = Load {
-    kg: 0.25,
-    middle: 0.18,
-    turns: 0.003,
-};
-
-/// What the sensor carries if the middle of the cuff is so far above the axis, in m.
-#[must_use]
-pub fn upright(cuff: f32) -> Upright {
-    let kg = BAR_LOAD.kg + CUFF_KG;
-    let middle = (BAR_LOAD.kg * BAR_LOAD.middle + CUFF_KG * cuff) / kg;
-    let apart = cuff - BAR_LOAD.middle;
-    Upright {
-        imu: BAR_IMU.place[2],
-        load: Load {
-            kg,
-            middle,
-            // Parallel axes. The cuff on its own is about as hard to turn as a box of 10 cm.
-            turns: BAR_LOAD.turns
-                + CUFF_KG * 0.1 * 0.1 / 12.0
-                + BAR_LOAD.kg * CUFF_KG / kg * apart * apart,
-        },
-    }
-}
-
-/// What the sensor shows, for [`outrigger::bar`]. `wrench` is what the actuator does to the bar: forces along x, y and z of the device in N, then torques around
-/// them in N·m.
-#[must_use]
-pub const fn shown(wrench: &[f32; 6]) -> Held {
-    // Around y, positive leans the bar forward.
-    Held {
-        torque: -wrench[4],
-        force: -wrench[0],
-    }
-}
 
 /// How the two IMUs sit, for [`outrigger`]. Nobody has to walk first to find that out.
 #[must_use]
