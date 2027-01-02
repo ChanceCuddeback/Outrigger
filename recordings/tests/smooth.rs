@@ -1651,3 +1651,38 @@ fn who_needs_the_lift_gets_a_smaller_push() {
             .all(|torque| *torque < 0.5)
     );
 }
+
+#[test]
+fn a_healthy_leg_keeps_more_of_its_push_if_the_other_one_is_weak() {
+    // The winding is cool, and the housing at its limit. That only counts for somebody who can do without the device.
+    let push = |needs: f32| {
+        let mut warmth = Warmth::new(COOLING);
+        for _ in 0..600 {
+            warmth.feel(COOLING.housing + 5.0);
+            for _ in 0..100 {
+                warmth.spend(0.0, 0.01);
+            }
+        }
+        let settings = Settings {
+            share: 0.3,
+            ..SETTINGS
+        };
+        let mut device = Smooth::new(hinge(), settings, LIMITS).cooled(warmth);
+        device.hear_need(needs);
+        let least = std::cell::Cell::new(1.0_f32);
+        walk_and_look(
+            &device,
+            &LEG,
+            20.0,
+            |_, _| {},
+            |device| least.set(least.get().min(device.shares()[0])),
+        );
+        least.get()
+    };
+    let (alone, half, told) = (push(0.0), push(0.5), push(1.0));
+    println!("{alone} {half} {told}");
+    assert!(alone < 0.8 && alone < half && half <= told && told > 0.9);
+    for nonsense in [f32::NAN, -1.0] {
+        assert!((push(nonsense) - alone).abs() < 1e-6);
+    }
+}

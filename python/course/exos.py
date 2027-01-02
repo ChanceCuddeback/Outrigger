@@ -139,6 +139,7 @@ def smooth(settings, foot, hinges, distances, harm=None, lift=None, clearance=No
             if harm:
                 foot, shank, encoder, distance = harm(side, count[0] * seconds, foot, shank, encoder, distance)
             device.hear(other.rise if tells else 0.0)
+            device.hear_need(other.needed if tells else 0.0)
             torque = device.step(foot, shank, encoder, seconds, other.hold if count[0] > 1 else 1.0, distance)
             if count[0] == round(1.6 / seconds):
                 device.stand() if square is None else device.stand_square(square)

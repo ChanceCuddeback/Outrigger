@@ -343,8 +343,8 @@ pub const PUSH: f32 = 0.3;
 /// The share of the push that it takes over for that. People who walk make up to about 1.16 N·m per kg with their own ankle, by what the controller itself measures on all
 /// grounds of `python/course`.
 pub const SHARE: f32 = PUSH / 1.16;
-/// The same for somebody with drop foot, for 0.2 N·m per kg. In the simulation with muscles, none of 48 walks ended in a fall with that, and 21 of 48 with 0.3. Nobody knows why
-/// yet. The more somebody needs the lift, the closer the push gets to this.
+/// The same for somebody with drop foot, for 0.2 N·m per kg. In the simulation with muscles, none of 48 walks ended in a fall with that, and 21 of 48 with 0.3. Only the push
+/// on the weak leg does that, see `sim/README.md`. The more somebody needs the lift, the closer the push gets to this.
 pub const WEAK_SHARE: f32 = 0.2 / 1.16;
 /// It pushes at least so hard while the foot carries, in N·m. That is twice the friction of the motor.
 pub const SNUG: f32 = 1.5;

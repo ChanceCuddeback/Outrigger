@@ -150,6 +150,8 @@ pub struct Smooth {
     shares: [f32; 2],
     /// The share of the push for somebody who needs all of the lift. `None` if it is the same for all.
     weak: Option<f32>,
+    /// How much the other leg needs the lift, from 0 to 1.
+    other_needs: f32,
 }
 
 /// What changes from moment to moment. None of it is a decision.
@@ -367,6 +369,7 @@ impl Smooth {
             warmth: None,
             shares: [1.0; 2],
             weak: None,
+            other_needs: 0.0,
         }
     }
 
@@ -443,6 +446,14 @@ impl Smooth {
         self.need = Some(need);
         self.needed = need.start();
         self
+    }
+
+    /// Takes how much the other leg [needs](Self::needed) the lift, from its device. Tell it in every moment.
+    ///
+    /// Whoever has one weak leg depends on both devices. So with a warm motor, the push on the healthy leg may not fall faster than on the weak one, see
+    /// [`Warmth::shares`].
+    pub const fn hear_need(&mut self, share: f32) {
+        self.other_needs = if share > 0.0 { share.min(1.0) } else { 0.0 };
     }
 
     /// How much of the lift the person needs, from 0 to 1. Always 1 without [`as_needed`](Self::as_needed).
@@ -753,14 +764,14 @@ impl Smooth {
             1.0
         };
         let lift = needed * state.air * lift.torque(tilt, bend, ankle.rate, state.pushed);
-        // Who needs the lift cannot do without the device.
+        // Who needs the lift cannot do without the device. That goes for both legs.
         let depends = needed * self.lift.share.clamp(0.0, 1.0);
         let weak = self.weak.map_or(share, |weak| weak.min(share));
         let push = ((share + (weak - share) * depends) * needs).max(snug * state.load);
         if let Some(warmth) = &mut self.warmth {
             self.shares = warmth.shares(
                 [push, lift].map(|torque| trust * help * torque),
-                depends,
+                depends.max(self.other_needs),
                 seconds,
             );
         }

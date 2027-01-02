@@ -591,6 +591,11 @@ impl Smooth {
         *smooth = smooth.sparing(share);
     }
 
+    /// Hears how much the other leg needs the lift, which is its `needed`.
+    fn hear_need(&mut self, share: f32) {
+        self.device.smooth_mut().hear_need(share);
+    }
+
     /// A reading of the thermistor in the motor, in °C. Only counts after `cool`.
     fn warm(&mut self, celsius: f32) {
         self.device.smooth_mut().feel_warmth(celsius);

@@ -663,9 +663,11 @@ impl Seeing {
     }
 
     fn step(&mut self, side: Side, readings: &Readings, other: Option<f32>, seconds: f64) -> f64 {
-        let rise = self.devices[side.other()].smooth().rise();
+        let other_device = self.devices[side.other()].smooth();
+        let (rise, needed) = (other_device.rise(), other_device.needed());
         let device = &mut self.devices[side];
         device.smooth_mut().hear(rise);
+        device.smooth_mut().hear_need(needed);
         let encoder = readings.encoder as f32;
         self.last[side] = device.step(&imus(readings), encoder, other, time(seconds));
         self.last[side].map_or(0.0, |answer| f64::from(answer.torque))
